@@ -12,6 +12,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
+import { File as ExpoFile } from "expo-file-system";
 import { theme } from "@/src/theme";
 import { useIPTV } from "@/src/store/iptv-store";
 import { FPressable } from "@/src/components/FPressable";
@@ -104,8 +105,14 @@ export default function SourcesScreen() {
       });
       if (res.canceled || !res.assets?.[0]) return;
       const asset = res.assets[0];
-      const r = await fetch(asset.uri);
-      const text = await r.text();
+      let text: string;
+      try {
+        // file:// URIs must be read with expo-file-system, not fetch().
+        text = await new ExpoFile(asset.uri).text();
+      } catch {
+        const r = await fetch(asset.uri);
+        text = await r.text();
+      }
       await loadM3URaw(text);
       showToast("File parsed");
     } catch (e: any) {

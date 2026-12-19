@@ -46,6 +46,40 @@ const STORAGE_KEYS = {
 
 const DEFAULT_BACKEND = (process.env.EXPO_PUBLIC_BACKEND_URL || "").trim();
 
+// Xtream channel URLs embed user/password. In memory we keep them playable,
+// but on disk (AsyncStorage) those two path segments are replaced with tokens;
+// the real credentials live encrypted in SecureStore (source).
+const XTREAM_USER_TOKEN = "__JARVIS_XTREAM_USER__";
+const XTREAM_PASS_TOKEN = "__JARVIS_XTREAM_PASS__";
+const XTREAM_URL_RE = /^(.+?\/(?:live|movie|series)\/)([^/]+)\/([^/]+)(\/.*)$/;
+
+function redactXtreamChannels(source: SourceConfig | null, channels: Channel[]): Channel[] {
+  if (!source || source.type !== "xtream") return channels;
+  return channels.map((channel) => {
+    const match = channel.url ? channel.url.match(XTREAM_URL_RE) : null;
+    if (!match) return channel;
+    return {
+      ...channel,
+      url: `${match[1]}${XTREAM_USER_TOKEN}/${XTREAM_PASS_TOKEN}${match[4]}`,
+    };
+  });
+}
+
+function restoreXtreamChannels(source: SourceConfig | null, channels: Channel[]): Channel[] {
+  if (!source || source.type !== "xtream") return channels;
+  const user = encodeURIComponent(source.username);
+  const pass = encodeURIComponent(source.password);
+  return channels.map((channel) => {
+    if (!channel.url || !channel.url.includes(XTREAM_USER_TOKEN)) return channel;
+    return {
+      ...channel,
+      url: channel.url
+        .replace(XTREAM_USER_TOKEN, user)
+        .replace(XTREAM_PASS_TOKEN, pass),
+    };
+  });
+}
+
 type ChannelsResponse = { source_id: string; count: number; channels: Channel[] };
 type StalkerResponse = ChannelsResponse & {
   portal?: string;
@@ -109,8 +143,6 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
           ]);
         if (!mounted) return;
         if (savedBackend !== null && savedBackend.trim()) setBackendUrlState(savedBackend);
-        const loadedChannels = parseJson<Channel[]>(channelsRaw, []);
-        if (Array.isArray(loadedChannels)) setChannels(loadedChannels);
         const loadedFavorites = parseJson<string[]>(favoritesRaw, []);
         if (Array.isArray(loadedFavorites)) setFavorites(loadedFavorites);
 
@@ -121,9 +153,22 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
           await SecureStore.setItemAsync(STORAGE_KEYS.sourceSecure, legacySource).catch(() => {});
           await AsyncStorage.removeItem(STORAGE_KEYS.sourceLegacy).catch(() => {});
         }
-        const loadedSource = parseJson<SourceConfig | null>(sourceRaw, null);
-        if (loadedSource && typeof loadedSource === "object" && "type" in loadedSource) {
-          setSource(loadedSource);
+        const parsedSource = parseJson<SourceConfig | null>(sourceRaw, null);
+        const loadedSource =
+          parsedSource && typeof parsedSource === "object" && "type" in parsedSource
+            ? parsedSource
+            : null;
+        if (loadedSource) setSource(loadedSource);
+
+        const storedChannels = parseJson<Channel[]>(channelsRaw, []);
+        const loadedChannels = Array.isArray(storedChannels) ? storedChannels : [];
+        setChannels(restoreXtreamChannels(loadedSource, loadedChannels));
+        if (loadedSource?.type === "xtream" && channelsRaw) {
+          // Rewrite any legacy plaintext credentials out of AsyncStorage.
+          AsyncStorage.setItem(
+            STORAGE_KEYS.channels,
+            JSON.stringify(redactXtreamChannels(loadedSource, loadedChannels))
+          ).catch(() => {});
         }
       } catch (error) {
         console.warn("hydrate error", error);
@@ -144,9 +189,12 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
     await AsyncStorage.removeItem(STORAGE_KEYS.sourceLegacy).catch(() => {});
   }, []);
 
-  const persistChannels = useCallback(async (next: Channel[]) => {
+  const persistChannels = useCallback(async (next: Channel[], forSource: SourceConfig | null) => {
     try {
-      await AsyncStorage.setItem(STORAGE_KEYS.channels, JSON.stringify(next));
+      await AsyncStorage.setItem(
+        STORAGE_KEYS.channels,
+        JSON.stringify(redactXtreamChannels(forSource, next))
+      );
     } catch (error) {
       // Large playlists can exceed AsyncStorage limits; keep the in-memory copy.
       console.warn("persist channels error", error);
@@ -168,7 +216,7 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
       setChannels(nextChannels);
       setSource(nextSource);
       setActiveChannel(null);
-      await Promise.all([persistChannels(nextChannels), persistSource(nextSource)]);
+      await Promise.all([persistChannels(nextChannels, nextSource), persistSource(nextSource)]);
     },
     [persistChannels, persistSource]
   );
