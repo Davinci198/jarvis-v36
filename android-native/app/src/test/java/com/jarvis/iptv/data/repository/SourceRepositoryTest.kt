@@ -1,0 +1,461 @@
+package com.jarvis.iptv.data.repository
+
+import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.data.model.SourceMode
+import com.jarvis.iptv.data.remote.M3uRemote
+import com.jarvis.iptv.data.remote.StalkerLoadResult
+import com.jarvis.iptv.data.remote.StalkerRemote
+import com.jarvis.iptv.data.remote.XtreamLoadResult
+import com.jarvis.iptv.data.remote.XtreamRemote
+import com.jarvis.iptv.data.storage.PersistedData
+import com.jarvis.iptv.data.storage.SourceStorage
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SourceRepositoryTest {
+    private class FakeStorage(
+        initial: PersistedData = PersistedData(null, emptyList(), emptySet(), null),
+    ) : SourceStorage {
+        var data: PersistedData = initial
+        var loadAllCalls = 0
+        val savedDrafts = mutableListOf<FormDraft>()
+        val savedSources = mutableListOf<SourceConfig?>()
+        val savedChannels = mutableListOf<Pair<SourceConfig?, List<Channel>>>()
+        val savedFavorites = mutableListOf<Set<String>>()
+        val order = mutableListOf<String>()
+        var clearCount = 0
+
+        override suspend fun loadAll(): PersistedData {
+            loadAllCalls++
+            return data
+        }
+
+        override suspend fun saveDraft(draft: FormDraft) {
+            savedDrafts += draft
+            data = data.copy(draft = draft)
+        }
+
+        override suspend fun saveSource(source: SourceConfig?) {
+            order += "source"
+            savedSources += source
+            data = data.copy(source = source)
+        }
+
+        override suspend fun saveChannels(source: SourceConfig?, channels: List<Channel>) {
+            order += "channels"
+            savedChannels += source to channels
+            data = data.copy(channels = channels)
+        }
+
+        override suspend fun saveFavorites(ids: Set<String>) {
+            savedFavorites += ids
+            data = data.copy(favorites = ids)
+        }
+
+        override suspend fun clearSourceAndChannels() {
+            clearCount++
+            data = data.copy(source = null, channels = emptyList())
+        }
+    }
+
+    private class FakeM3u : M3uRemote {
+        var content: String = ""
+        var error: Throwable? = null
+        val calls = mutableListOf<Pair<String, String?>>()
+
+        override suspend fun fetch(url: String, mac: String?): String {
+            calls += url to mac
+            error?.let { throw it }
+            return content
+        }
+    }
+
+    private class FakeXtream : XtreamRemote {
+        var result: XtreamLoadResult = XtreamLoadResult(emptyList(), emptyList())
+        var error: Throwable? = null
+        val calls = mutableListOf<Triple<String, String, String>>()
+
+        override suspend fun load(
+            host: String,
+            username: String,
+            password: String,
+            onProgress: (String, String?) -> Unit,
+        ): XtreamLoadResult {
+            calls += Triple(host, username, password)
+            error?.let { throw it }
+            return result
+        }
+    }
+
+    data class ResolveCall(
+        val portal: String,
+        val mac: String,
+        val kind: ChannelKind,
+        val cmd: String,
+    )
+
+    private class FakeStalker : StalkerRemote {
+        var result: StalkerLoadResult = StalkerLoadResult("", "", emptyList(), emptyList())
+        var error: Throwable? = null
+        var resolvedLink: String = ""
+        val loadCalls = mutableListOf<Pair<String, String>>()
+        val resolveCalls = mutableListOf<ResolveCall>()
+
+        override suspend fun load(
+            portalRaw: String,
+            macRaw: String,
+            onProgress: (String, String?) -> Unit,
+        ): StalkerLoadResult {
+            loadCalls += portalRaw to macRaw
+            error?.let { throw it }
+            return result
+        }
+
+        override suspend fun resolveLink(
+            portalRaw: String,
+            macRaw: String,
+            kind: ChannelKind,
+            cmd: String,
+        ): String {
+            resolveCalls += ResolveCall(portalRaw, macRaw, kind, cmd)
+            return resolvedLink
+        }
+    }
+
+    private fun channel(
+        id: String,
+        name: String = id,
+        url: String = "",
+        kind: ChannelKind = ChannelKind.LIVE,
+        cmd: String? = null,
+        stalker: Boolean = false,
+    ) = Channel(id = id, name = name, url = url, kind = kind, cmd = cmd, stalker = stalker)
+
+    private val m3uContent = """
+        #EXTINF:-1 tvg-id="one",One
+        http://example.com/one
+        #EXTINF:-1 tvg-id="two",Two
+        http://example.com/two
+    """.trimIndent()
+
+    private val xtreamSource = SourceConfig.Xtream(
+        host = "http://xtream.example:8080",
+        username = "user",
+        password = "pass",
+        sourceId = "xtream-old",
+    )
+
+    @Test
+    fun hydrateLoadsStoredStateAndRestoresXtream() = runTest {
+        val channels = listOf(
+            channel("live-1", "One", "http://xtream.example/live/1.m3u8"),
+            channel("vod-2", "Two", "http://xtream.example/movie/2.mp4", ChannelKind.VOD),
+        )
+        val draft = FormDraft(
+            mode = SourceMode.XTREAM,
+            host = xtreamSource.host,
+            username = xtreamSource.username,
+            password = xtreamSource.password,
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = xtreamSource,
+                channels = channels,
+                favorites = setOf("live-1", "vod-2"),
+                draft = draft,
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+
+        repo.hydrate()
+
+        val state = repo.state.value
+        assertTrue(state.hydrated)
+        assertEquals(xtreamSource, state.source)
+        assertEquals(channels, state.channels)
+        assertEquals(setOf("live-1", "vod-2"), state.favorites)
+        assertFalse(state.loading)
+        assertNull(state.error)
+        assertEquals(draft, repo.loadStoredDraft())
+        assertEquals(1, storage.loadAllCalls)
+    }
+
+    @Test
+    fun loadM3uUrlSuccessPersistsAndClearsError() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val url = "http://example.com/list.m3u"
+
+        val result = repo.loadM3uUrl(url, "00:1a:79:aa:bb:cc")
+
+        assertTrue(result.isSuccess)
+        val state = repo.state.value
+        val source = state.source as SourceConfig.M3uUrl
+        assertEquals(url, source.url)
+        assertEquals("00:1A:79:AA:BB:CC", source.mac)
+        assertTrue(source.sourceId.startsWith("local-m3u-"))
+        assertEquals(2, state.channels.size)
+        assertEquals(listOf("One", "Two"), state.channels.map { it.name })
+        assertFalse(state.loading)
+        assertNull(state.error)
+        assertEquals(listOf(url to "00:1A:79:AA:BB:CC"), m3u.calls)
+        assertEquals(listOf("channels", "source"), storage.order)
+        assertEquals(listOf(source), storage.savedSources)
+        assertEquals(listOf(source to state.channels), storage.savedChannels)
+    }
+
+    @Test
+    fun loadM3uUrlFailureKeepsPreviousSource() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/list.m3u", null).isSuccess)
+        val previous = repo.state.value
+        m3u.error = IllegalStateException("Playlist-ul a răspuns HTTP 454")
+
+        val result = repo.loadM3uUrl("http://example.com/other.m3u", null)
+
+        assertTrue(result.isFailure)
+        assertEquals("Playlist-ul a răspuns HTTP 454", result.exceptionOrNull()?.message)
+        val state = repo.state.value
+        assertEquals(previous.source, state.source)
+        assertEquals(previous.channels, state.channels)
+        assertEquals("Playlist-ul a răspuns HTTP 454", state.error)
+        assertFalse(state.loading)
+        assertEquals(1, storage.savedSources.size)
+        assertEquals(1, storage.savedChannels.size)
+    }
+
+    @Test
+    fun loadStalkerFailureKeepsPreviousSourceAndMessage() = runTest {
+        val previousSource = SourceConfig.M3uUrl(
+            url = "http://example.com/list.m3u",
+            mac = "00:1A:79:AA:BB:CC",
+            sourceId = "local-m3u-1",
+        )
+        val previousChannels = listOf(channel("one", "One", "http://example.com/one"))
+        val storage = FakeStorage(
+            PersistedData(previousSource, previousChannels, setOf("one"), null),
+        )
+        val stalker = FakeStalker().apply {
+            error = IllegalStateException("Portalul a răspuns HTTP 503")
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+
+        val result = repo.loadStalker("http://portal.example/c/", "00:1A:79:AA:BB:CC")
+
+        assertTrue(result.isFailure)
+        assertEquals("Portalul a răspuns HTTP 503", result.exceptionOrNull()?.message)
+        val state = repo.state.value
+        assertEquals(previousSource, state.source)
+        assertEquals(previousChannels, state.channels)
+        assertEquals("Portalul a răspuns HTTP 503", state.error)
+        assertFalse(state.loading)
+        assertTrue(storage.savedSources.isEmpty())
+    }
+
+    @Test
+    fun clearSourceRemovesOnlySourceAndChannels() = runTest {
+        val source = SourceConfig.Xtream("http://x", "u", "p", "xtream-1")
+        val channels = listOf(channel("live-1", "One", "http://x/1"))
+        val storage = FakeStorage(
+            PersistedData(source, channels, setOf("live-1", "live-2"), null),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        repo.clearSource()
+
+        val state = repo.state.value
+        assertNull(state.source)
+        assertTrue(state.channels.isEmpty())
+        assertEquals(setOf("live-1", "live-2"), state.favorites)
+        assertTrue(state.hydrated)
+        assertEquals(1, storage.clearCount)
+        assertNull(storage.data.source)
+        assertTrue(storage.data.channels.isEmpty())
+        assertEquals(setOf("live-1", "live-2"), storage.data.favorites)
+        assertTrue(storage.savedFavorites.isEmpty())
+    }
+
+    @Test
+    fun resolveStreamHandlesDirectStalkerAndMissing() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val source = SourceConfig.Stalker(portal = portal, mac = mac, sourceId = "stalker-1")
+        val storage = FakeStorage(
+            PersistedData(source, emptyList(), emptySet(), null),
+        )
+        val stalker = FakeStalker().apply { resolvedLink = "http://cdn.example/live/1.m3u8" }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+
+        val direct = channel("direct", "Direct", "http://example.com/stream.m3u8")
+        assertEquals("http://example.com/stream.m3u8", repo.resolveStream(direct))
+        assertTrue(stalker.resolveCalls.isEmpty())
+
+        val cmd = "create_link ffrt http://portal.example/1"
+        val stalkerChannel = channel("stalker-1", "Stalker", kind = ChannelKind.VOD, cmd = cmd, stalker = true)
+        assertEquals("http://cdn.example/live/1.m3u8", repo.resolveStream(stalkerChannel))
+        assertEquals(listOf(ResolveCall(portal, mac, ChannelKind.VOD, cmd)), stalker.resolveCalls)
+
+        val missing = channel("missing", "Missing")
+        val missingError = runCatching { repo.resolveStream(missing) }.exceptionOrNull()
+        assertEquals("Canalul nu are un stream valid.", missingError?.message)
+
+        val series = channel("series", "Series", kind = ChannelKind.SERIES, stalker = true)
+        val seriesError = runCatching { repo.resolveStream(series) }.exceptionOrNull()
+        assertEquals("Seriile nu au episoade încă — alege un canal Live sau VOD.", seriesError?.message)
+
+        stalker.resolvedLink = ""
+        val blankLinkError = runCatching { repo.resolveStream(stalkerChannel) }.exceptionOrNull()
+        assertEquals("Portalul nu a returnat un link de redare.", blankLinkError?.message)
+    }
+
+    @Test
+    fun resolveStreamRequiresActiveStalkerSource() = runTest {
+        val repo = SourceRepository(FakeStorage(), FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val stalkerChannel = channel("s", "Stalker", kind = ChannelKind.LIVE, cmd = "create_link x", stalker = true)
+
+        val error = runCatching { repo.resolveStream(stalkerChannel) }.exceptionOrNull()
+
+        assertEquals("Sursa Stalker nu este activă — reîncarcă portalul din SRC.", error?.message)
+    }
+
+    @Test
+    fun toggleFavoritePersists() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+
+        repo.toggleFavorite("a")
+        assertTrue(repo.isFavorite("a"))
+        assertEquals(setOf("a"), repo.state.value.favorites)
+        advanceUntilIdle()
+        assertEquals(listOf(setOf("a")), storage.savedFavorites)
+
+        repo.toggleFavorite("b")
+        advanceUntilIdle()
+        assertEquals(setOf("a", "b"), storage.savedFavorites.last())
+
+        repo.toggleFavorite("a")
+        assertFalse(repo.isFavorite("a"))
+        advanceUntilIdle()
+        assertEquals(setOf("b"), repo.state.value.favorites)
+        assertEquals(setOf("b"), storage.savedFavorites.last())
+        assertEquals(setOf("b"), storage.data.favorites)
+    }
+
+    @Test
+    fun draftDelegatesToStorage() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val draft = FormDraft(
+            mode = SourceMode.STALKER,
+            portal = "http://portal.example/c/",
+            mac = "00:1A:79:AA:BB:CC",
+        )
+
+        repo.saveDraft(draft)
+
+        assertEquals(listOf(draft), storage.savedDrafts)
+        assertEquals(draft, repo.loadStoredDraft())
+        assertEquals(1, storage.loadAllCalls)
+    }
+
+    @Test
+    fun loadM3uRawParsesAndPersistsLocalFile() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+
+        val result = repo.loadM3uRaw(m3uContent)
+
+        assertTrue(result.isSuccess)
+        val state = repo.state.value
+        val source = state.source as SourceConfig.M3uFile
+        assertEquals("local-file", source.url)
+        assertTrue(source.sourceId.startsWith("local-file-"))
+        assertEquals(2, state.channels.size)
+        assertEquals(listOf("channels", "source"), storage.order)
+        assertFalse(state.loading)
+        assertNull(state.error)
+    }
+
+    @Test
+    fun loadM3uRawRejectsInvalidContent() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+
+        val result = repo.loadM3uRaw("not a playlist")
+
+        assertTrue(result.isFailure)
+        val state = repo.state.value
+        assertNull(state.source)
+        assertTrue(state.channels.isEmpty())
+        assertEquals("Fișierul nu conține canale M3U valide (#EXTINF + URL).", state.error)
+        assertFalse(state.loading)
+    }
+
+    @Test
+    fun loadXtreamPersistsSource() = runTest {
+        val storage = FakeStorage()
+        val channels = listOf(channel("live-1", "One", "http://xtream.example/live/1.m3u8"))
+        val xtream = FakeXtream().apply { result = XtreamLoadResult(channels, emptyList()) }
+        val repo = SourceRepository(storage, FakeM3u(), xtream, FakeStalker(), scope = this)
+
+        val result = repo.loadXtream("http://xtream.example:8080", "user", "pass")
+
+        assertTrue(result.isSuccess)
+        val state = repo.state.value
+        val source = state.source as SourceConfig.Xtream
+        assertEquals("http://xtream.example:8080", source.host)
+        assertEquals("user", source.username)
+        assertEquals("pass", source.password)
+        assertTrue(source.sourceId.startsWith("xtream-"))
+        assertEquals(channels, state.channels)
+        assertEquals(listOf(Triple("http://xtream.example:8080", "user", "pass")), xtream.calls)
+        assertEquals(listOf("channels", "source"), storage.order)
+    }
+
+    @Test
+    fun loadStalkerPersistsNormalizedResult() = runTest {
+        val storage = FakeStorage()
+        val channels = listOf(
+            channel("stalker-live-1", "One", kind = ChannelKind.LIVE, cmd = "create_link x", stalker = true),
+            channel("stalker-series-2", "Two", kind = ChannelKind.SERIES, stalker = true),
+        )
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.example/c/",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = channels,
+                warnings = listOf("series: empty"),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+
+        val result = repo.loadStalker("portal.example/c/", "00-1a-79-aa-bb-cc")
+
+        assertTrue(result.isSuccess)
+        val state = repo.state.value
+        val source = state.source as SourceConfig.Stalker
+        assertEquals("http://portal.example/c/", source.portal)
+        assertEquals("00:1A:79:AA:BB:CC", source.mac)
+        assertTrue(source.sourceId.startsWith("stalker-"))
+        assertEquals(channels, state.channels)
+        assertNull(state.error)
+        assertEquals(listOf("portal.example/c/" to "00-1a-79-aa-bb-cc"), stalker.loadCalls)
+        assertEquals(listOf("channels", "source"), storage.order)
+    }
+}
