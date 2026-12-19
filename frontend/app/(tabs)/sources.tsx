@@ -77,13 +77,26 @@ export default function SourcesScreen() {
   };
 
   const onSaveServer = async () => {
-    log.info("SOURCES_ACTION", "save server pressed", `raw=${serverUrl ? safeUrl(serverUrl.trim()) : "(empty)"}`);
-    if (!serverUrl.trim()) {
+    const trimmed = serverUrl.trim();
+    log.info("SOURCES_ACTION", "save server pressed", `raw=${trimmed ? safeUrl(trimmed) : "(empty)"}`);
+    if (!trimmed) {
       showToast("Completează URL-ul serverului");
       return;
     }
+    // Users often paste the playlist link into SERVER URL. Move it where it belongs.
+    const looksLikePlaylistUrl = /get\.php|player_api\.php|\.m3u(\?|$)|[?&](?:type=m3u|output=m3u)/i.test(
+      trimmed
+    );
+    if (looksLikePlaylistUrl) {
+      log.info("SOURCES_ACTION", "playlist URL pasted in server field - moved to M3U URL field");
+      setM3uUrl(trimmed);
+      setServerUrl("");
+      setMode("m3u_url");
+      showToast("E link de playlist, nu server — l-am mutat în M3U PLAYLIST URL. Apasă LOAD URL.");
+      return;
+    }
     try {
-      await setBackendUrl(serverUrl.trim());
+      await setBackendUrl(trimmed);
       showToast("Server URL salvat");
     } catch (e: any) {
       log.error("SOURCES_ACTION", "save server failed", e);
@@ -188,7 +201,7 @@ export default function SourcesScreen() {
 
   const sourceLabel = (() => {
     if (!source) return null;
-    if (source.type === "m3u_url") return `M3U${source.mac ? " + MAC" : ""} · ${source.url}`;
+    if (source.type === "m3u_url") return `M3U${source.mac ? " + MAC" : ""} · ${safeUrl(source.url)}`;
     if (source.type === "m3u_file") return "M3U · LOCAL FILE";
     if (source.type === "xtream") return `XTREAM · ${source.username}@${source.host}`;
     return `STALKER · ${source.mac} @ ${source.portal}`;
@@ -215,7 +228,7 @@ export default function SourcesScreen() {
       >
         {/* Backend server */}
         <View style={s.panel}>
-          <Text style={s.panelLabel}>SERVER URL</Text>
+          <Text style={s.panelLabel}>SERVER URL (OPȚIONAL PENTRU M3U)</Text>
           <TextInput
             testID="backend-url-input"
             value={serverUrl}
@@ -235,6 +248,10 @@ export default function SourcesScreen() {
             <Ionicons name="save-outline" size={14} color={theme.colors.accent} />
             <Text style={s.btnText}>SAVE SERVER URL</Text>
           </FPressable>
+          <Text style={s.formHint}>
+            Lasă gol pentru M3U din URL sau fișier local (se încarcă direct în aplicație).
+            Completează-l doar pentru XTREAM / STALKER MAC.
+          </Text>
         </View>
 
         {/* Active source card */}
@@ -318,8 +335,8 @@ export default function SourcesScreen() {
               maxLength={17}
             />
             <Text style={s.formHint}>
-              Completează MAC-ul doar dacă linkul M3U îl cere (portal/MAG). Se trimite împreună cu
-              User-Agent de MAG către serverul linkului; altfel lasă gol.
+              M3U din URL se încarcă direct în aplicație (fără server). Completează MAC-ul doar dacă
+              linkul e „M3U cu MAC” (portal/MAG); altfel lasă gol.
             </Text>
             <FPressable
               testID="load-m3u-url-btn"

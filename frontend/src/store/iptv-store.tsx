@@ -10,6 +10,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { apiRequest } from "@/src/api";
 import { log, safeUrl } from "@/src/utils/log";
+import { parseM3U } from "@/src/utils/m3u";
 
 export type Channel = {
   id: string;
@@ -79,6 +80,70 @@ function restoreXtreamChannels(source: SourceConfig | null, channels: Channel[])
         .replace(XTREAM_PASS_TOKEN, pass),
     };
   });
+}
+
+const DIRECT_M3U_MAX_CHARS = 25 * 1024 * 1024;
+const STALKER_MAG_UA =
+  "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) Mag200 stbapp ver: 2 rev: 250 Safari/533.3";
+
+function localSourceId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function magHeadersForUrl(url: string, mac: string): Record<string, string> {
+  try {
+    const parsed = new URL(url);
+    const origin = `${parsed.protocol}//${parsed.host}`;
+    return {
+      "User-Agent": STALKER_MAG_UA,
+      Referer: `${origin}/c/`,
+      "X-User-Agent": "Model: MAG250; Link: WiFi",
+      Cookie: `mac=${mac.toUpperCase()}; stb_lang=en; timezone=Europe/Bucharest`,
+    };
+  } catch {
+    return {};
+  }
+}
+
+async function fetchM3UDirect(url: string, mac?: string): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 90000);
+  try {
+    const headers: Record<string, string> = { Accept: "*/*" };
+    if (mac) Object.assign(headers, magHeadersForUrl(url, mac));
+    log.info("M3U_DIRECT_REQ", `url=${safeUrl(url)}`, `mac=${mac ? "set" : "none"}`);
+    const response = await fetch(url, { method: "GET", headers, signal: controller.signal });
+    const text = await response.text();
+    log.info("M3U_DIRECT_RES", `status=${response.status}`, `chars=${text.length}`);
+    if (!response.ok) {
+      throw new Error(`Playlist-ul a răspuns HTTP ${response.status}. Verifică linkul M3U.`);
+    }
+    if (text.length > DIRECT_M3U_MAX_CHARS) {
+      throw new Error("Playlist-ul M3U este prea mare pentru aplicație.");
+    }
+    if (!/#EXTINF:/i.test(text)) {
+      const looksHtml = /<html|<!doctype/i.test(text.slice(0, 500));
+      throw new Error(
+        looksHtml
+          ? "URL-ul a returnat o pagină HTML, nu un playlist M3U. Verifică linkul."
+          : "Răspunsul nu pare a fi un playlist M3U (#EXTINF lipsește)."
+      );
+    }
+    return text;
+  } catch (error: any) {
+    if (error?.name === "AbortError") {
+      log.error("M3U_DIRECT_TIMEOUT", safeUrl(url));
+      throw new Error("Descărcarea playlist-ului a durat prea mult — verifică linkul.");
+    }
+    if (error instanceof TypeError && /network request failed/i.test(error.message || "")) {
+      log.error("M3U_DIRECT_NET_ERR", safeUrl(url), error);
+      throw new Error("Nu mă pot conecta la URL-ul playlist-ului — verifică linkul și conexiunea.");
+    }
+    log.error("M3U_DIRECT_ERR", safeUrl(url), error);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 type ChannelsResponse = { source_id: string; count: number; channels: Channel[] };
@@ -259,20 +324,34 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
       setLoading(true);
       setLoadError(null);
       try {
-        const body: { url: string; mac?: string } = { url };
-        if (mac) body.mac = mac;
-        const data = await apiRequest<ChannelsResponse>(backendUrl, "/api/playlist/parse", {
-          method: "POST",
-          body,
-          timeoutMs: 90000,
-        });
-        const nextChannels = Array.isArray(data.channels) ? data.channels : [];
-        log.info("LOAD_M3U_URL_OK", `channels=${nextChannels.length}`, `sourceId=${data.source_id}`);
+        let nextChannels: Channel[];
+        let sourceId: string;
+        if (!backendUrl) {
+          // Standalone mode: M3U works directly in the app, no backend server needed.
+          log.info("LOAD_M3U_URL_SOURCE", "direct (SERVER URL is empty)");
+          const content = await fetchM3UDirect(url, mac);
+          nextChannels = parseM3U(content) as Channel[];
+          sourceId = localSourceId("local-m3u");
+          if (nextChannels.length === 0) {
+            throw new Error("Playlist-ul M3U nu conține niciun canal.");
+          }
+        } else {
+          const body: { url: string; mac?: string } = { url };
+          if (mac) body.mac = mac;
+          const data = await apiRequest<ChannelsResponse>(backendUrl, "/api/playlist/parse", {
+            method: "POST",
+            body,
+            timeoutMs: 90000,
+          });
+          nextChannels = Array.isArray(data.channels) ? data.channels : [];
+          sourceId = data.source_id;
+        }
+        log.info("LOAD_M3U_URL_OK", `channels=${nextChannels.length}`, `sourceId=${sourceId}`);
         await applyLoaded(nextChannels, {
           type: "m3u_url",
           url,
           ...(mac ? { mac } : {}),
-          sourceId: data.source_id,
+          sourceId,
         });
       } catch (error: any) {
         const message = error?.message || "Failed to load playlist";
@@ -288,21 +367,21 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
 
   const loadM3URaw = useCallback(
     async (content: string) => {
-      log.info("LOAD_M3U_RAW_START", `bytes=${content.length}`, `backend=${backendUrl ? safeUrl(backendUrl) : "(empty)"}`);
+      log.info("LOAD_M3U_RAW_START", `chars=${content.length}`);
       setLoading(true);
       setLoadError(null);
       try {
-        const data = await apiRequest<ChannelsResponse>(backendUrl, "/api/playlist/parse-raw", {
-          method: "POST",
-          body: { content },
-          timeoutMs: 90000,
-        });
-        const nextChannels = Array.isArray(data.channels) ? data.channels : [];
-        log.info("LOAD_M3U_RAW_OK", `channels=${nextChannels.length}`, `sourceId=${data.source_id}`);
+        // Local file parsing runs fully on-device (no backend server needed).
+        const nextChannels = parseM3U(content) as Channel[];
+        if (nextChannels.length === 0) {
+          throw new Error("Fișierul nu conține canale M3U valide (#EXTINF + URL).");
+        }
+        const sourceId = localSourceId("local-file");
+        log.info("LOAD_M3U_RAW_OK", `channels=${nextChannels.length}`, `sourceId=${sourceId}`);
         await applyLoaded(nextChannels, {
           type: "m3u_file",
           url: "local-file",
-          sourceId: data.source_id,
+          sourceId,
         });
       } catch (error: any) {
         const message = error?.message || "Failed to parse file";
@@ -313,7 +392,7 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
         setLoading(false);
       }
     },
-    [applyLoaded, backendUrl]
+    [applyLoaded]
   );
 
   const loadXtream = useCallback(
@@ -442,7 +521,12 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
       persistSource(null),
       AsyncStorage.removeItem(STORAGE_KEYS.channels).catch(() => {}),
     ]);
-    if (previous && (previous.type === "m3u_url" || previous.type === "m3u_file")) {
+    if (
+      backendUrl &&
+      previous &&
+      (previous.type === "m3u_url" || previous.type === "m3u_file") &&
+      !previous.sourceId.startsWith("local-")
+    ) {
       try {
         await apiRequest(backendUrl, `/api/playlist/${encodeURIComponent(previous.sourceId)}`, {
           method: "DELETE",

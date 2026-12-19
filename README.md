@@ -4,7 +4,7 @@ IPTV HUD player pentru Android TV / Xiaomi TV Box și telefon: playlist-uri **M3
 
 ## Ce știe să facă
 
-- Încarcă surse: M3U din URL (cu câmp **MAC opțional** pentru linkuri M3U cu MAC — trimite User-Agent/Referer/Cookie de MAG), fișier `.m3u` local, Xtream (host/user/par), **Stalker Portal cu MAC** (`portal.php` / `server/load.php`).
+- Încarcă surse: **M3U din URL direct în aplicație** (fără server; câmp **MAC opțional** pentru linkuri M3U cu MAC — trimite User-Agent/Referer/Cookie de MAG), fișier `.m3u` local (parsat local), Xtream (host/user/par), **Stalker Portal cu MAC** (`portal.php` / `server/load.php`).
 - Liste Live / VOD / Serii cu căutare, filtre pe categorii și favorite (ID-uri stabile pentru M3U, deci favoritele rezistă la re-încărcare).
 - Player intern (expo-video, HLS) + butoane **VLC** și **ALTE PLAYERE** (chooser Android: VLC, MX Player, Kodi, Just Player etc.).
 - Navigare cu telecomanda (D-pad) pentru Android TV: inel de focus vizibil, butoane focusabile, `play/pause` de pe telecomandă.
