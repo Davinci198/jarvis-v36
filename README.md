@@ -36,7 +36,7 @@ Variabile utile din `backend/.env`:
 | Variabilă | Rol |
 |---|---|
 | `API_KEY` | dacă e setată, toate apelurile `/api/*` (în afară de `GET /api/`) cer headerul `X-API-Key` |
-| `ALLOWED_ORIGINS` | CORS (implicit `*`; fără credentials) |
+| `ALLOWED_ORIGINS` | listă explicită de origini CORS permise (implicit niciuna; `*` este ignorat) |
 | `PLAYLIST_CACHE_DAYS` | câte zile păstrează playlists M3U în Mongo (TTL index) |
 | `ALLOW_PRIVATE_URLS` | `1` permite backend-ului să facă fetch la IP-uri din LAN (implicit blocate — protecție SSRF) |
 

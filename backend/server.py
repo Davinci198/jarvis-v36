@@ -64,8 +64,12 @@ MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
 DB_NAME = os.environ.get("DB_NAME", "jarvis_iptv")
 API_KEY = os.environ.get("API_KEY", "")
 CACHE_TTL_DAYS = int(os.environ.get("PLAYLIST_CACHE_DAYS", "7"))
-_ORIGINS_RAW = os.environ.get("ALLOWED_ORIGINS", "*").strip()
-ALLOWED_ORIGINS = ["*"] if _ORIGINS_RAW in ("", "*") else [o.strip() for o in _ORIGINS_RAW.split(",") if o.strip()]
+# Deny cross-origin browser requests by default; set ALLOWED_ORIGINS to an
+# explicit comma-separated allowlist if a browser frontend needs the API.
+_ORIGINS_RAW = os.environ.get("ALLOWED_ORIGINS", "").strip()
+ALLOWED_ORIGINS = [
+    origin.strip() for origin in _ORIGINS_RAW.split(",") if origin.strip() and origin.strip() != "*"
+]
 
 MAX_URL_LENGTH = 4096
 MAX_M3U_BYTES = MAX_PLAYLIST_BYTES
