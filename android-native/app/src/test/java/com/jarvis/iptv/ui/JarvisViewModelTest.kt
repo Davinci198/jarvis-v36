@@ -1,0 +1,345 @@
+package com.jarvis.iptv.ui
+
+import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.data.model.SourceMode
+import com.jarvis.iptv.data.remote.M3uRemote
+import com.jarvis.iptv.data.remote.StalkerLoadResult
+import com.jarvis.iptv.data.remote.StalkerRemote
+import com.jarvis.iptv.data.remote.XtreamLoadResult
+import com.jarvis.iptv.data.remote.XtreamRemote
+import com.jarvis.iptv.data.repository.SourceRepository
+import com.jarvis.iptv.data.storage.PersistedData
+import com.jarvis.iptv.data.storage.SourceStorage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MainDispatcherRule(
+    val testDispatcher: TestDispatcher = StandardTestDispatcher(),
+) : TestWatcher() {
+    override fun starting(description: Description) {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    override fun finished(description: Description) {
+        Dispatchers.resetMain()
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class JarvisViewModelTest {
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private class FakeStorage(
+        initial: PersistedData = PersistedData(null, emptyList(), emptySet(), null),
+    ) : SourceStorage {
+        var data: PersistedData = initial
+        var loadAllCalls = 0
+        var loadGate: CompletableDeferred<Unit>? = null
+        val savedDrafts = mutableListOf<FormDraft>()
+        val events = mutableListOf<String>()
+
+        override suspend fun loadAll(): PersistedData {
+            loadAllCalls++
+            loadGate?.await()
+            return data
+        }
+
+        override suspend fun saveDraft(draft: FormDraft) {
+            events += "saveDraft"
+            savedDrafts += draft
+            data = data.copy(draft = draft)
+        }
+
+        override suspend fun saveSource(source: SourceConfig?) {
+            data = data.copy(source = source)
+        }
+
+        override suspend fun saveChannels(source: SourceConfig?, channels: List<Channel>) {
+            data = data.copy(channels = channels)
+        }
+
+        override suspend fun saveFavorites(ids: Set<String>) {
+            data = data.copy(favorites = ids)
+        }
+
+        override suspend fun clearSourceAndChannels() {
+            data = data.copy(source = null, channels = emptyList())
+        }
+    }
+
+    private class FakeM3u : M3uRemote {
+        var content: String = ""
+        var error: Throwable? = null
+        val calls = mutableListOf<Pair<String, String?>>()
+
+        override suspend fun fetch(url: String, mac: String?): String {
+            calls += url to mac
+            error?.let { throw it }
+            return content
+        }
+    }
+
+    private class FakeXtream : XtreamRemote {
+        var result: XtreamLoadResult = XtreamLoadResult(emptyList(), emptyList())
+        var error: Throwable? = null
+        val calls = mutableListOf<Triple<String, String, String>>()
+
+        override suspend fun load(
+            host: String,
+            username: String,
+            password: String,
+            onProgress: (String, String?) -> Unit,
+        ): XtreamLoadResult {
+            calls += Triple(host, username, password)
+            error?.let { throw it }
+            return result
+        }
+    }
+
+    private class FakeStalker(
+        private val events: MutableList<String>? = null,
+    ) : StalkerRemote {
+        var result: StalkerLoadResult = StalkerLoadResult("", "", emptyList(), emptyList())
+        var error: Throwable? = null
+        val loadCalls = mutableListOf<Pair<String, String>>()
+
+        override suspend fun load(
+            portalRaw: String,
+            macRaw: String,
+            onProgress: (String, String?) -> Unit,
+        ): StalkerLoadResult {
+            events?.add("stalker.load")
+            loadCalls += portalRaw to macRaw
+            error?.let { throw it }
+            return result
+        }
+
+        override suspend fun resolveLink(
+            portalRaw: String,
+            macRaw: String,
+            kind: ChannelKind,
+            cmd: String,
+        ): String = ""
+    }
+
+    @Test
+    fun restoresSavedDraftOverActiveSource() = runTest {
+        val activeSource = SourceConfig.M3uUrl(
+            url = "http://old.example/playlist.m3u",
+            mac = "00:1A:79:11:22:33",
+            sourceId = "m3u-old",
+        )
+        val savedDraft = FormDraft(
+            mode = SourceMode.STALKER,
+            portal = "http://portal.example/c/",
+            mac = "00:1A:79:AA:BB:CC",
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = activeSource,
+                channels = emptyList(),
+                favorites = emptySet(),
+                draft = savedDraft,
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        val draft = vm.ui.value.draft
+        assertTrue(draft.formReady)
+        assertEquals(SourceMode.STALKER, draft.mode)
+        assertEquals("http://portal.example/c/", draft.portal)
+        assertEquals("00:1A:79:AA:BB:CC", draft.mac)
+        assertEquals(activeSource, vm.ui.value.source.source)
+        assertTrue(storage.savedDrafts.isEmpty())
+    }
+
+    @Test
+    fun prefillsFormFromActiveSourceWhenNoDraft() = runTest {
+        val activeSource = SourceConfig.M3uUrl(
+            url = "http://active.example/list.m3u",
+            mac = "00:1A:79:11:22:33",
+            sourceId = "m3u-active",
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = activeSource,
+                channels = emptyList(),
+                favorites = emptySet(),
+                draft = null,
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        val draft = vm.ui.value.draft
+        assertTrue(draft.formReady)
+        assertEquals(SourceMode.M3U_URL, draft.mode)
+        assertEquals("http://active.example/list.m3u", draft.m3uUrl)
+        assertEquals("00:1A:79:11:22:33", draft.m3uMac)
+        assertTrue(storage.savedDrafts.isEmpty())
+    }
+
+    @Test
+    fun doesNotPersistBlankDraftBeforeHydration() = runTest {
+        val storedDraft = FormDraft(
+            mode = SourceMode.STALKER,
+            portal = "http://portal.example/c/",
+            mac = "00:1A:79:AA:BB:CC",
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = null,
+                channels = emptyList(),
+                favorites = emptySet(),
+                draft = storedDraft,
+            ),
+        ).apply {
+            loadGate = CompletableDeferred()
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+
+        val vm = JarvisViewModel(repo)
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertFalse(vm.ui.value.draft.formReady)
+        assertTrue(storage.savedDrafts.isEmpty())
+
+        storage.loadGate?.complete(Unit)
+        advanceUntilIdle()
+
+        val restored = vm.ui.value.draft
+        assertTrue(restored.formReady)
+        assertEquals(SourceMode.STALKER, restored.mode)
+        assertEquals("http://portal.example/c/", restored.portal)
+        assertEquals("00:1A:79:AA:BB:CC", restored.mac)
+
+        vm.onPortalChange("http://portal2.example/c/")
+        advanceUntilIdle()
+
+        val saved = storage.savedDrafts.last()
+        assertEquals(SourceMode.STALKER, saved.mode)
+        assertEquals("http://portal2.example/c/", saved.portal)
+        assertEquals("00:1A:79:AA:BB:CC", saved.mac)
+    }
+
+    @Test
+    fun debouncesAndPersistsDraftEdits() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.onMacChange("00:1A:79:AA:BB:CC")
+        assertEquals("00:1A:79:AA:BB:CC", vm.ui.value.draft.mac)
+
+        advanceTimeBy(299)
+        runCurrent()
+        assertTrue(storage.savedDrafts.isEmpty())
+
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(1, storage.savedDrafts.size)
+        assertEquals("00:1A:79:AA:BB:CC", storage.savedDrafts.single().mac)
+    }
+
+    @Test
+    fun failedStalkerSubmitStillSavesDraft() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val storedDraft = FormDraft(
+            mode = SourceMode.STALKER,
+            portal = portal,
+            mac = mac,
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = null,
+                channels = emptyList(),
+                favorites = emptySet(),
+                draft = storedDraft,
+            ),
+        )
+        val stalker = FakeStalker(events = storage.events).apply {
+            error = IllegalStateException("HTTP 503")
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.submit()
+        advanceUntilIdle()
+
+        assertTrue(storage.savedDrafts.isNotEmpty())
+        assertEquals(storedDraft, storage.savedDrafts.last())
+        val saveEvent = storage.events.indexOf("saveDraft")
+        val loadEvent = storage.events.indexOf("stalker.load")
+        assertTrue(saveEvent >= 0)
+        assertTrue(loadEvent >= 0)
+        assertTrue(saveEvent < loadEvent)
+        assertTrue(vm.ui.value.source.error.orEmpty().contains("HTTP 503"))
+        assertTrue(vm.ui.value.draft.toast.orEmpty().contains("HTTP 503"))
+        val draft = vm.ui.value.draft
+        assertEquals(SourceMode.STALKER, draft.mode)
+        assertEquals(portal, draft.portal)
+        assertEquals(mac, draft.mac)
+        assertNull(vm.ui.value.source.source)
+    }
+
+    @Test
+    fun successfulSubmitUpdatesSourceAndToast() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply {
+            content = """
+                #EXTINF:-1 tvg-id="one",One
+                http://example.com/one
+                #EXTINF:-1 tvg-id="two",Two
+                http://example.com/two
+            """.trimIndent()
+        }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.onM3uUrlChange("http://example.com/list.m3u")
+        vm.submit()
+        advanceUntilIdle()
+
+        val ui = vm.ui.value
+        assertEquals("Playlist loaded", ui.draft.toast)
+        val source = ui.source.source as SourceConfig.M3uUrl
+        assertEquals("http://example.com/list.m3u", source.url)
+        assertEquals(2, ui.source.channels.size)
+        assertNull(ui.source.error)
+        assertFalse(ui.source.loading)
+        assertEquals("http://example.com/list.m3u", storage.savedDrafts.last().m3uUrl)
+    }
+}

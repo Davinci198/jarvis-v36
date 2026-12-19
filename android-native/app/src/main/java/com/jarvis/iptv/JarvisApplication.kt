@@ -1,0 +1,35 @@
+package com.jarvis.iptv
+
+import android.app.Application
+import android.content.Context
+import com.jarvis.iptv.data.remote.HttpFetcher
+import com.jarvis.iptv.data.remote.M3uClient
+import com.jarvis.iptv.data.remote.M3uRemote
+import com.jarvis.iptv.data.remote.StalkerClient
+import com.jarvis.iptv.data.remote.StalkerRemote
+import com.jarvis.iptv.data.remote.XtreamClient
+import com.jarvis.iptv.data.remote.XtreamRemote
+import com.jarvis.iptv.data.repository.SourceRepository
+import com.jarvis.iptv.data.storage.EncryptedSourceStorage
+import com.jarvis.iptv.data.storage.KeystoreCrypto
+import com.jarvis.iptv.data.storage.SharedPrefsKeyValueStore
+import com.jarvis.iptv.data.storage.SourceStorage
+
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+    private val http = HttpFetcher()
+
+    val storage: SourceStorage = EncryptedSourceStorage(
+        crypto = KeystoreCrypto(),
+        prefs = SharedPrefsKeyValueStore(appContext),
+        filesDir = appContext.filesDir,
+    )
+    val m3u: M3uRemote = M3uClient(http)
+    val xtream: XtreamRemote = XtreamClient(http)
+    val stalker: StalkerRemote = StalkerClient(http)
+    val repo: SourceRepository = SourceRepository(storage, m3u, xtream, stalker)
+}
+
+class JarvisApplication : Application() {
+    val container: AppContainer by lazy { AppContainer(this) }
+}
