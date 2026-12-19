@@ -4,6 +4,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import socket
+import time
 from typing import Dict, Optional
 from urllib.parse import urljoin, urlparse
 
@@ -13,6 +14,10 @@ MAX_PLAYLIST_BYTES = 5 * 1024 * 1024
 DEFAULT_TIMEOUT = 15
 MAX_REDIRECTS = 5
 DEFAULT_USER_AGENT = "VLC/3.0.18 LibVLC/3.0.18"
+RETRYABLE_STATUSES = {429, 502, 503, 504}
+DEFAULT_RETRIES = 2
+DEFAULT_BACKOFF_SECONDS = 1.0
+MAX_RETRY_DELAY_SECONDS = 5.0
 
 _BLOCKED_HOSTNAMES = {"localhost", "metadata.google.internal"}
 _BLOCKED_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
@@ -106,25 +111,31 @@ def _http_get(url: str, **kwargs) -> requests.Response:
     return requests.get(url, **kwargs)
 
 
-def safe_get(
+def _sleep(seconds: float) -> None:
+    """Indirection point for tests."""
+    time.sleep(seconds)
+
+
+def _retry_delay(response: requests.Response, attempt: int, backoff_seconds: float) -> float:
+    retry_after = response.headers.get("Retry-After", "")
+    if retry_after.isdigit():
+        return min(float(retry_after), MAX_RETRY_DELAY_SECONDS)
+    return min(backoff_seconds * (2 ** attempt), MAX_RETRY_DELAY_SECONDS)
+
+
+def _open_with_redirects(
     url: str,
-    *,
-    headers: Optional[Dict[str, str]] = None,
-    timeout: float = DEFAULT_TIMEOUT,
-    max_bytes: int = MAX_PLAYLIST_BYTES,
-    max_redirects: int = MAX_REDIRECTS,
+    headers: Dict[str, str],
+    timeout: float,
+    max_redirects: int,
 ) -> requests.Response:
-    """GET a URL with SSRF validation on every redirect hop and a size cap."""
     current = validate_public_url(url)
-    request_headers = {"User-Agent": DEFAULT_USER_AGENT}
-    if headers:
-        request_headers.update(headers)
     response: Optional[requests.Response] = None
-    for _ in range(max_redirects + 1):
+    for hop in range(max_redirects + 1):
         try:
             response = _http_get(
                 current,
-                headers=request_headers,
+                headers=headers,
                 timeout=timeout,
                 stream=True,
                 allow_redirects=False,
@@ -132,6 +143,12 @@ def safe_get(
         except requests.RequestException as exc:
             raise FetchError(str(exc)) from exc
         if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("Location"):
+            if hop >= max_redirects:
+                try:
+                    response.close()
+                except Exception:
+                    pass
+                raise FetchError("Too many redirects")
             location = urljoin(current, response.headers["Location"])
             try:
                 response.close()
@@ -141,29 +158,54 @@ def safe_get(
                 raise UnsafeURLError("Redirect to an unsupported scheme")
             current = validate_public_url(location)
             continue
-        break
-    else:
-        raise FetchError("Too many redirects")
-
-    assert response is not None
-    try:
-        if response.status_code >= 400:
-            raise FetchError(f"Upstream returned HTTP {response.status_code}")
-        data = bytearray()
-        for chunk in response.iter_content(chunk_size=64 * 1024):
-            if not chunk:
-                continue
-            data.extend(chunk)
-            if len(data) > max_bytes:
-                raise FetchError("Response exceeds the size limit")
-        response._content = bytes(data)  # type: ignore[attr-defined]
-        response._content_consumed = True  # type: ignore[attr-defined]
         return response
-    finally:
+    raise FetchError("Too many redirects")
+
+
+def safe_get(
+    url: str,
+    *,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: float = DEFAULT_TIMEOUT,
+    max_bytes: int = MAX_PLAYLIST_BYTES,
+    max_redirects: int = MAX_REDIRECTS,
+    retries: int = DEFAULT_RETRIES,
+    backoff_seconds: float = DEFAULT_BACKOFF_SECONDS,
+) -> requests.Response:
+    """GET a URL with SSRF validation on every redirect hop, a size cap and
+    retry with backoff for transient upstream 429/502/503/504 responses."""
+    request_headers = {"User-Agent": DEFAULT_USER_AGENT}
+    if headers:
+        request_headers.update(headers)
+    for attempt in range(retries + 1):
+        response = _open_with_redirects(url, request_headers, timeout, max_redirects)
         try:
-            response.close()
-        except Exception:
-            pass
+            if response.status_code in RETRYABLE_STATUSES and attempt < retries:
+                delay = _retry_delay(response, attempt, backoff_seconds)
+                try:
+                    response.close()
+                except Exception:
+                    pass
+                _sleep(delay)
+                continue
+            if response.status_code >= 400:
+                raise FetchError(f"Upstream returned HTTP {response.status_code}")
+            data = bytearray()
+            for chunk in response.iter_content(chunk_size=64 * 1024):
+                if not chunk:
+                    continue
+                data.extend(chunk)
+                if len(data) > max_bytes:
+                    raise FetchError("Response exceeds the size limit")
+            response._content = bytes(data)  # type: ignore[attr-defined]
+            response._content_consumed = True  # type: ignore[attr-defined]
+            return response
+        finally:
+            try:
+                response.close()
+            except Exception:
+                pass
+    raise FetchError("Upstream failed after retries")
 
 
 def response_text(response: requests.Response) -> str:

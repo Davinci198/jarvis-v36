@@ -112,6 +112,39 @@ def test_safe_get_reports_http_errors(monkeypatch):
         safe_get("https://93.184.216.34/broken")
 
 
+def test_safe_get_retries_503_then_succeeds(monkeypatch):
+    responses = [FakeResponse(503), FakeResponse(200, content=b"ok")]
+    calls = []
+    sleeps = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        return responses[len(calls) - 1]
+
+    monkeypatch.setattr(security, "_http_get", fake_get)
+    monkeypatch.setattr(security, "_sleep", lambda seconds: sleeps.append(seconds))
+    response = safe_get("https://93.184.216.34/flaky", backoff_seconds=0.5)
+    assert response.content == b"ok"
+    assert len(calls) == 2
+    assert sleeps == [0.5]
+
+
+def test_safe_get_gives_up_after_retries(monkeypatch):
+    calls = []
+    monkeypatch.setattr(security, "_http_get", lambda url, **kw: calls.append(url) or FakeResponse(503))
+    monkeypatch.setattr(security, "_sleep", lambda seconds: None)
+    with pytest.raises(FetchError, match="503"):
+        safe_get("https://93.184.216.34/down", backoff_seconds=0.1)
+    assert len(calls) == security.DEFAULT_RETRIES + 1
+
+
+def test_retry_after_header_is_capped():
+    response = FakeResponse(503, headers={"Retry-After": "60"})
+    assert security._retry_delay(response, 0, 1.0) == security.MAX_RETRY_DELAY_SECONDS
+    response = FakeResponse(503, headers={"Retry-After": "2"})
+    assert security._retry_delay(response, 0, 1.0) == 2.0
+
+
 def test_safe_get_reports_too_many_redirects(monkeypatch):
     monkeypatch.setattr(
         security,
