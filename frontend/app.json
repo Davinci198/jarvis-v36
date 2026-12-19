@@ -1,17 +1,19 @@
 {
   "expo": {
-    "name": "frontend",
-    "slug": "frontend",
-    "version": "1.0.0",
-    "orientation": "portrait",
+    "name": "JARVIS IPTV",
+    "slug": "jarvis-iptv",
+    "version": "36.2.0",
+    "orientation": "default",
     "icon": "./assets/images/icon.png",
-    "scheme": "frontend",
-    "userInterfaceStyle": "automatic",
+    "scheme": "jarvis",
+    "userInterfaceStyle": "dark",
     "newArchEnabled": true,
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.jarvis.iptv"
     },
     "android": {
+      "package": "com.jarvis.iptv",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#000"
@@ -35,7 +37,27 @@
         }
       ],
       "expo-font",
-      "expo-video"
+      "expo-video",
+      "expo-secure-store",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      [
+        "@react-native-tvos/config-tv",
+        {
+          "isTV": true,
+          "androidTVRequired": false,
+          "removeFlipperOnAndroid": true,
+          "androidTVBanner": "assets/images/tv_banner.png",
+          "androidTVIcon": "assets/images/tv_icon.png"
+        }
+      ],
+      "./plugins/withJarvisAndroid"
     ],
     "experiments": {
       "typedRoutes": true

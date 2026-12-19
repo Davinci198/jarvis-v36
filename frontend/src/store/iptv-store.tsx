@@ -1,5 +1,14 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as SecureStore from "expo-secure-store";
+import { apiRequest } from "@/src/api";
 
 export type Channel = {
   id: string;
@@ -11,27 +20,43 @@ export type Channel = {
   kind: "live" | "vod" | "series";
   stream_id?: number;
   series_id?: number;
+  cmd?: string;
+  stalker?: boolean;
 };
 
 export type SourceConfig =
   | { type: "m3u_url"; url: string; sourceId: string }
+  | { type: "m3u_file"; url: string; sourceId: string }
   | {
       type: "xtream";
       host: string;
       username: string;
       password: string;
       sourceId: string;
-    };
+    }
+  | { type: "stalker"; portal: string; mac: string; sourceId: string };
 
 const STORAGE_KEYS = {
-  source: "@jarvis/source",
+  sourceSecure: "jarvis.source.v2",
+  sourceLegacy: "@jarvis/source",
   channels: "@jarvis/channels",
   favorites: "@jarvis/favorites",
+  backend: "@jarvis/backend",
 };
 
-const BACKEND = process.env.EXPO_PUBLIC_BACKEND_URL;
+const DEFAULT_BACKEND = (process.env.EXPO_PUBLIC_BACKEND_URL || "").trim();
+
+type ChannelsResponse = { source_id: string; count: number; channels: Channel[] };
+type StalkerResponse = ChannelsResponse & {
+  portal?: string;
+  mac?: string;
+  account?: Record<string, unknown>;
+  warnings?: string[];
+};
 
 type IPTVContextType = {
+  backendUrl: string;
+  setBackendUrl: (url: string) => Promise<void>;
   source: SourceConfig | null;
   channels: Channel[];
   favorites: string[];
@@ -39,7 +64,9 @@ type IPTVContextType = {
   loadError: string | null;
   loadM3UUrl: (url: string) => Promise<void>;
   loadXtream: (host: string, username: string, password: string) => Promise<void>;
+  loadStalker: (portal: string, mac: string) => Promise<void>;
   loadM3URaw: (content: string) => Promise<void>;
+  resolveStreamUrl: (channel: Channel) => Promise<string>;
   clearSource: () => Promise<void>;
   toggleFavorite: (channelId: string) => void;
   isFavorite: (channelId: string) => boolean;
@@ -49,7 +76,17 @@ type IPTVContextType = {
 
 const IPTVContext = createContext<IPTVContextType | null>(null);
 
+function parseJson<T>(raw: string | null, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 export function IPTVProvider({ children }: { children: React.ReactNode }) {
+  const [backendUrl, setBackendUrlState] = useState<string>(DEFAULT_BACKEND);
   const [source, setSource] = useState<SourceConfig | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [favorites, setFavorites] = useState<string[]>([]);
@@ -57,146 +94,259 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeChannel, setActiveChannel] = useState<Channel | null>(null);
 
-  // Hydrate
+  // Hydrate: source (with credentials) from SecureStore, everything else from AsyncStorage.
   useEffect(() => {
+    let mounted = true;
     (async () => {
       try {
-        const [s, c, f] = await Promise.all([
-          AsyncStorage.getItem(STORAGE_KEYS.source),
-          AsyncStorage.getItem(STORAGE_KEYS.channels),
-          AsyncStorage.getItem(STORAGE_KEYS.favorites),
-        ]);
-        if (s) setSource(JSON.parse(s));
-        if (c) setChannels(JSON.parse(c));
-        if (f) setFavorites(JSON.parse(f));
-      } catch (e) {
-        console.warn("hydrate error", e);
+        const [savedBackend, channelsRaw, favoritesRaw, secureSource, legacySource] =
+          await Promise.all([
+            AsyncStorage.getItem(STORAGE_KEYS.backend),
+            AsyncStorage.getItem(STORAGE_KEYS.channels),
+            AsyncStorage.getItem(STORAGE_KEYS.favorites),
+            SecureStore.getItemAsync(STORAGE_KEYS.sourceSecure).catch(() => null),
+            AsyncStorage.getItem(STORAGE_KEYS.sourceLegacy),
+          ]);
+        if (!mounted) return;
+        if (savedBackend !== null && savedBackend.trim()) setBackendUrlState(savedBackend);
+        const loadedChannels = parseJson<Channel[]>(channelsRaw, []);
+        if (Array.isArray(loadedChannels)) setChannels(loadedChannels);
+        const loadedFavorites = parseJson<string[]>(favoritesRaw, []);
+        if (Array.isArray(loadedFavorites)) setFavorites(loadedFavorites);
+
+        let sourceRaw = secureSource;
+        if (!sourceRaw && legacySource) {
+          // Migrate the old plaintext AsyncStorage source into SecureStore.
+          sourceRaw = legacySource;
+          await SecureStore.setItemAsync(STORAGE_KEYS.sourceSecure, legacySource).catch(() => {});
+          await AsyncStorage.removeItem(STORAGE_KEYS.sourceLegacy).catch(() => {});
+        }
+        const loadedSource = parseJson<SourceConfig | null>(sourceRaw, null);
+        if (loadedSource && typeof loadedSource === "object" && "type" in loadedSource) {
+          setSource(loadedSource);
+        }
+      } catch (error) {
+        console.warn("hydrate error", error);
       }
     })();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
-  const persistSource = async (s: SourceConfig | null) => {
-    if (s) await AsyncStorage.setItem(STORAGE_KEYS.source, JSON.stringify(s));
-    else await AsyncStorage.removeItem(STORAGE_KEYS.source);
-  };
-  const persistChannels = async (c: Channel[]) => {
-    await AsyncStorage.setItem(STORAGE_KEYS.channels, JSON.stringify(c));
-  };
-
-  const loadM3UUrl = useCallback(async (url: string) => {
-    setLoading(true);
-    setLoadError(null);
+  const persistSource = useCallback(async (next: SourceConfig | null) => {
     try {
-      const res = await fetch(`${BACKEND}/api/playlist/parse`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || `HTTP ${res.status}`);
-      }
-      const data = await res.json();
-      const newChans: Channel[] = data.channels || [];
-      const newSource: SourceConfig = { type: "m3u_url", url, sourceId: data.source_id };
-      setChannels(newChans);
-      setSource(newSource);
-      await Promise.all([persistChannels(newChans), persistSource(newSource)]);
-    } catch (e: any) {
-      setLoadError(e.message || "Failed to load playlist");
-      throw e;
-    } finally {
-      setLoading(false);
+      if (next) await SecureStore.setItemAsync(STORAGE_KEYS.sourceSecure, JSON.stringify(next));
+      else await SecureStore.deleteItemAsync(STORAGE_KEYS.sourceSecure);
+    } catch (error) {
+      console.warn("persist source error", error);
+    }
+    await AsyncStorage.removeItem(STORAGE_KEYS.sourceLegacy).catch(() => {});
+  }, []);
+
+  const persistChannels = useCallback(async (next: Channel[]) => {
+    try {
+      await AsyncStorage.setItem(STORAGE_KEYS.channels, JSON.stringify(next));
+    } catch (error) {
+      // Large playlists can exceed AsyncStorage limits; keep the in-memory copy.
+      console.warn("persist channels error", error);
     }
   }, []);
 
-  const loadM3URaw = useCallback(async (content: string) => {
-    setLoading(true);
-    setLoadError(null);
+  const setBackendUrl = useCallback(async (url: string) => {
+    const clean = (url || "").trim().replace(/\/+$/, "");
+    setBackendUrlState(clean);
     try {
-      const res = await fetch(`${BACKEND}/api/playlist/parse-raw`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || `HTTP ${res.status}`);
-      }
-      const data = await res.json();
-      const newChans: Channel[] = data.channels || [];
-      const newSource: SourceConfig = { type: "m3u_url", url: "local-file", sourceId: data.source_id };
-      setChannels(newChans);
-      setSource(newSource);
-      await Promise.all([persistChannels(newChans), persistSource(newSource)]);
-    } catch (e: any) {
-      setLoadError(e.message || "Failed to parse file");
-      throw e;
-    } finally {
-      setLoading(false);
+      await AsyncStorage.setItem(STORAGE_KEYS.backend, clean);
+    } catch (error) {
+      console.warn("persist backend error", error);
     }
   }, []);
+
+  const applyLoaded = useCallback(
+    async (nextChannels: Channel[], nextSource: SourceConfig) => {
+      setChannels(nextChannels);
+      setSource(nextSource);
+      setActiveChannel(null);
+      await Promise.all([persistChannels(nextChannels), persistSource(nextSource)]);
+    },
+    [persistChannels, persistSource]
+  );
+
+  const loadM3UUrl = useCallback(
+    async (url: string) => {
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const data = await apiRequest<ChannelsResponse>(backendUrl, "/api/playlist/parse", {
+          method: "POST",
+          body: { url },
+          timeoutMs: 90000,
+        });
+        const nextChannels = Array.isArray(data.channels) ? data.channels : [];
+        await applyLoaded(nextChannels, {
+          type: "m3u_url",
+          url,
+          sourceId: data.source_id,
+        });
+      } catch (error: any) {
+        const message = error?.message || "Failed to load playlist";
+        setLoadError(message);
+        throw error;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyLoaded, backendUrl]
+  );
+
+  const loadM3URaw = useCallback(
+    async (content: string) => {
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const data = await apiRequest<ChannelsResponse>(backendUrl, "/api/playlist/parse-raw", {
+          method: "POST",
+          body: { content },
+          timeoutMs: 90000,
+        });
+        const nextChannels = Array.isArray(data.channels) ? data.channels : [];
+        await applyLoaded(nextChannels, {
+          type: "m3u_file",
+          url: "local-file",
+          sourceId: data.source_id,
+        });
+      } catch (error: any) {
+        const message = error?.message || "Failed to parse file";
+        setLoadError(message);
+        throw error;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyLoaded, backendUrl]
+  );
 
   const loadXtream = useCallback(
     async (host: string, username: string, password: string) => {
       setLoading(true);
       setLoadError(null);
       try {
-        const res = await fetch(`${BACKEND}/api/xtream/load`, {
+        const data = await apiRequest<ChannelsResponse>(backendUrl, "/api/xtream/load", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ host, username, password }),
+          body: { host, username, password },
+          timeoutMs: 120000,
         });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.detail || `HTTP ${res.status}`);
-        }
-        const data = await res.json();
-        const newChans: Channel[] = data.channels || [];
-        const newSource: SourceConfig = {
+        const nextChannels = Array.isArray(data.channels) ? data.channels : [];
+        await applyLoaded(nextChannels, {
           type: "xtream",
           host,
           username,
           password,
           sourceId: data.source_id,
-        };
-        setChannels(newChans);
-        setSource(newSource);
-        await Promise.all([persistChannels(newChans), persistSource(newSource)]);
-      } catch (e: any) {
-        setLoadError(e.message || "Failed to load Xtream");
-        throw e;
+        });
+      } catch (error: any) {
+        const message = error?.message || "Failed to load Xtream";
+        setLoadError(message);
+        throw error;
       } finally {
         setLoading(false);
       }
     },
-    []
+    [applyLoaded, backendUrl]
+  );
+
+  const loadStalker = useCallback(
+    async (portal: string, mac: string) => {
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const data = await apiRequest<StalkerResponse>(backendUrl, "/api/stalker/load", {
+          method: "POST",
+          body: { portal, mac },
+          timeoutMs: 120000,
+        });
+        const nextChannels = Array.isArray(data.channels) ? data.channels : [];
+        await applyLoaded(nextChannels, {
+          type: "stalker",
+          portal: data.portal || portal,
+          mac: data.mac || mac,
+          sourceId: data.source_id,
+        });
+      } catch (error: any) {
+        const message = error?.message || "Failed to load Stalker portal";
+        setLoadError(message);
+        throw error;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyLoaded, backendUrl]
+  );
+
+  const resolveStreamUrl = useCallback(
+    async (channel: Channel): Promise<string> => {
+      if (channel.url) return channel.url;
+      if (channel.stalker && channel.cmd) {
+        if (!source || source.type !== "stalker") {
+          throw new Error("Sursa Stalker nu este activă — reîncarcă portalul din SRC.");
+        }
+        const data = await apiRequest<{ url: string }>(backendUrl, "/api/stalker/link", {
+          method: "POST",
+          body: {
+            portal: source.portal,
+            mac: source.mac,
+            kind: channel.kind,
+            cmd: channel.cmd,
+          },
+          timeoutMs: 45000,
+        });
+        if (!data?.url) throw new Error("Portalul nu a returnat un link de redare.");
+        return data.url;
+      }
+      if (channel.kind === "series") {
+        throw new Error("Seriile nu au episoade încă — alege un canal Live sau VOD.");
+      }
+      throw new Error("Canalul nu are un stream valid.");
+    },
+    [backendUrl, source]
   );
 
   const clearSource = useCallback(async () => {
+    const previous = source;
     setSource(null);
     setChannels([]);
+    setActiveChannel(null);
     await Promise.all([
-      AsyncStorage.removeItem(STORAGE_KEYS.source),
-      AsyncStorage.removeItem(STORAGE_KEYS.channels),
+      persistSource(null),
+      AsyncStorage.removeItem(STORAGE_KEYS.channels).catch(() => {}),
     ]);
-  }, []);
+    if (previous && (previous.type === "m3u_url" || previous.type === "m3u_file")) {
+      try {
+        await apiRequest(backendUrl, `/api/playlist/${encodeURIComponent(previous.sourceId)}`, {
+          method: "DELETE",
+          timeoutMs: 10000,
+        });
+      } catch {
+        // Backend cache cleanup is best-effort.
+      }
+    }
+  }, [backendUrl, persistSource, source]);
 
   const toggleFavorite = useCallback((id: string) => {
     setFavorites((prev) => {
-      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
-      AsyncStorage.setItem(STORAGE_KEYS.favorites, JSON.stringify(next));
+      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+      AsyncStorage.setItem(STORAGE_KEYS.favorites, JSON.stringify(next)).catch(() => {});
       return next;
     });
   }, []);
 
-  const isFavorite = useCallback(
-    (id: string) => favorites.includes(id),
-    [favorites]
-  );
+  const isFavorite = useCallback((id: string) => favorites.includes(id), [favorites]);
 
   const value = useMemo<IPTVContextType>(
     () => ({
+      backendUrl,
+      setBackendUrl,
       source,
       channels,
       favorites,
@@ -205,6 +355,8 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
       loadM3UUrl,
       loadM3URaw,
       loadXtream,
+      loadStalker,
+      resolveStreamUrl,
       clearSource,
       toggleFavorite,
       isFavorite,
@@ -212,6 +364,8 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
       setActiveChannel,
     }),
     [
+      backendUrl,
+      setBackendUrl,
       source,
       channels,
       favorites,
@@ -220,6 +374,8 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
       loadM3UUrl,
       loadM3URaw,
       loadXtream,
+      loadStalker,
+      resolveStreamUrl,
       clearSource,
       toggleFavorite,
       isFavorite,

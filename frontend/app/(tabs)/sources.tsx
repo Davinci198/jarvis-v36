@@ -1,9 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
   StyleSheet,
-  Pressable,
   TextInput,
   ScrollView,
   ActivityIndicator,
@@ -15,24 +14,53 @@ import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
 import { theme } from "@/src/theme";
 import { useIPTV } from "@/src/store/iptv-store";
+import { FPressable } from "@/src/components/FPressable";
 
-type Mode = "m3u_url" | "xtream";
+type Mode = "m3u_url" | "xtream" | "stalker";
+const MAC_RE = /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/;
 
 export default function SourcesScreen() {
   const insets = useSafeAreaInsets();
-  const { source, channels, loading, loadError, loadM3UUrl, loadXtream, loadM3URaw, clearSource } =
-    useIPTV();
+  const {
+    backendUrl,
+    setBackendUrl,
+    source,
+    channels,
+    loading,
+    loadError,
+    loadM3UUrl,
+    loadXtream,
+    loadStalker,
+    loadM3URaw,
+    clearSource,
+  } = useIPTV();
 
   const [mode, setMode] = useState<Mode>("m3u_url");
+  const [serverUrl, setServerUrl] = useState(backendUrl);
   const [m3uUrl, setM3uUrl] = useState("");
   const [host, setHost] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [portal, setPortal] = useState("");
+  const [mac, setMac] = useState("");
   const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    setServerUrl(backendUrl);
+  }, [backendUrl]);
 
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 2500);
+  };
+
+  const onSaveServer = async () => {
+    if (!serverUrl.trim()) {
+      showToast("Completează URL-ul serverului");
+      return;
+    }
+    await setBackendUrl(serverUrl.trim());
+    showToast("Server URL salvat");
   };
 
   const onSubmit = async () => {
@@ -44,13 +72,24 @@ export default function SourcesScreen() {
         }
         await loadM3UUrl(m3uUrl.trim());
         showToast("Playlist loaded");
-      } else {
+      } else if (mode === "xtream") {
         if (!host.trim() || !username.trim() || !password.trim()) {
           showToast("Fill in all Xtream fields");
           return;
         }
         await loadXtream(host.trim(), username.trim(), password.trim());
         showToast("Xtream synced");
+      } else {
+        if (!portal.trim() || !mac.trim()) {
+          showToast("Completează portalul și adresa MAC");
+          return;
+        }
+        if (!MAC_RE.test(mac.trim())) {
+          showToast("MAC invalid (format AA:BB:CC:DD:EE:FF)");
+          return;
+        }
+        await loadStalker(portal.trim(), mac.trim());
+        showToast("Stalker portal synced");
       }
     } catch (e: any) {
       showToast(e.message || "Load failed");
@@ -81,6 +120,14 @@ export default function SourcesScreen() {
     { label: "SERIES", value: channels.filter((c) => c.kind === "series").length },
   ];
 
+  const sourceLabel = (() => {
+    if (!source) return null;
+    if (source.type === "m3u_url") return `M3U · ${source.url}`;
+    if (source.type === "m3u_file") return "M3U · LOCAL FILE";
+    if (source.type === "xtream") return `XTREAM · ${source.username}@${source.host}`;
+    return `STALKER · ${source.mac} @ ${source.portal}`;
+  })();
+
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : "height"}
@@ -90,25 +137,47 @@ export default function SourcesScreen() {
         <View style={s.headerRow}>
           <View style={s.statusDot} />
           <Text style={s.headerTitle}>JARVIS // SOURCES</Text>
-          <Text style={s.headerCount}>V36.1</Text>
+          <Text style={s.headerCount}>V36.2</Text>
         </View>
-        <Text style={s.headerSub}>IPTV NETWORK INGESTION</Text>
+        <Text style={s.headerSub}>IPTV NETWORK INGESTION · M3U / XTREAM / STALKER MAC</Text>
       </View>
 
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 80 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 90 }}
         keyboardShouldPersistTaps="handled"
       >
+        {/* Backend server */}
+        <View style={s.panel}>
+          <Text style={s.panelLabel}>SERVER URL</Text>
+          <TextInput
+            testID="backend-url-input"
+            value={serverUrl}
+            onChangeText={setServerUrl}
+            placeholder="http://192.168.1.10:8000"
+            placeholderTextColor={theme.colors.textMuted}
+            style={s.input}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+          />
+          <FPressable
+            testID="save-backend-btn"
+            onPress={onSaveServer}
+            style={[s.btn, s.btnGhost, { marginTop: 10 }]}
+          >
+            <Ionicons name="save-outline" size={14} color={theme.colors.accent} />
+            <Text style={s.btnText}>SAVE SERVER URL</Text>
+          </FPressable>
+        </View>
+
         {/* Active source card */}
         <View style={s.panel} testID="active-source-panel">
           <Text style={s.panelLabel}>ACTIVE CACHE</Text>
-          {source ? (
+          {source && sourceLabel ? (
             <>
               <Text style={s.panelValue} numberOfLines={1}>
-                {source.type === "m3u_url"
-                  ? `M3U · ${source.url === "local-file" ? "LOCAL FILE" : source.url}`
-                  : `XTREAM · ${source.username}@${source.host}`}
+                {sourceLabel}
               </Text>
               <View style={s.statsRow}>
                 {stats.map((st) => (
@@ -118,14 +187,14 @@ export default function SourcesScreen() {
                   </View>
                 ))}
               </View>
-              <Pressable
+              <FPressable
                 testID="clear-source-btn"
                 onPress={clearSource}
                 style={[s.btn, s.btnGhost, { marginTop: 12 }]}
               >
                 <Ionicons name="trash-outline" size={14} color={theme.colors.red} />
                 <Text style={[s.btnText, { color: theme.colors.red }]}>PURGE CACHE</Text>
-              </Pressable>
+              </FPressable>
             </>
           ) : (
             <Text style={s.panelEmpty}>NO ACTIVE SOURCE — INJECT BELOW</Text>
@@ -134,20 +203,22 @@ export default function SourcesScreen() {
 
         {/* Mode toggle */}
         <View style={s.modeRow}>
-          <Pressable
-            testID="mode-m3u"
-            onPress={() => setMode("m3u_url")}
-            style={[s.modeBtn, mode === "m3u_url" && s.modeBtnActive]}
-          >
-            <Text style={[s.modeText, mode === "m3u_url" && s.modeTextActive]}>M3U</Text>
-          </Pressable>
-          <Pressable
-            testID="mode-xtream"
-            onPress={() => setMode("xtream")}
-            style={[s.modeBtn, mode === "xtream" && s.modeBtnActive]}
-          >
-            <Text style={[s.modeText, mode === "xtream" && s.modeTextActive]}>XTREAM</Text>
-          </Pressable>
+          {(
+            [
+              ["m3u_url", "M3U"],
+              ["xtream", "XTREAM"],
+              ["stalker", "STALKER MAC"],
+            ] as [Mode, string][]
+          ).map(([value, label]) => (
+            <FPressable
+              key={value}
+              testID={`mode-${value}`}
+              onPress={() => setMode(value)}
+              style={[s.modeBtn, mode === value && s.modeBtnActive]}
+            >
+              <Text style={[s.modeText, mode === value && s.modeTextActive]}>{label}</Text>
+            </FPressable>
+          ))}
         </View>
 
         {/* Forms */}
@@ -165,7 +236,7 @@ export default function SourcesScreen() {
               autoCorrect={false}
               keyboardType="url"
             />
-            <Pressable
+            <FPressable
               testID="load-m3u-url-btn"
               onPress={onSubmit}
               disabled={loading}
@@ -179,7 +250,7 @@ export default function SourcesScreen() {
                   <Text style={[s.btnText, { color: theme.colors.bg }]}>LOAD URL</Text>
                 </>
               )}
-            </Pressable>
+            </FPressable>
 
             <View style={s.divider}>
               <View style={s.dividerLine} />
@@ -187,7 +258,7 @@ export default function SourcesScreen() {
               <View style={s.dividerLine} />
             </View>
 
-            <Pressable
+            <FPressable
               testID="pick-file-btn"
               onPress={onPickFile}
               disabled={loading}
@@ -195,9 +266,9 @@ export default function SourcesScreen() {
             >
               <Ionicons name="folder-open-outline" size={14} color={theme.colors.accent} />
               <Text style={s.btnText}>SELECT LOCAL .M3U FILE</Text>
-            </Pressable>
+            </FPressable>
           </View>
-        ) : (
+        ) : mode === "xtream" ? (
           <View style={s.formCard}>
             <Text style={s.fieldLabel}>XTREAM HOST</Text>
             <TextInput
@@ -234,7 +305,7 @@ export default function SourcesScreen() {
               autoCapitalize="none"
               autoCorrect={false}
             />
-            <Pressable
+            <FPressable
               testID="load-xtream-btn"
               onPress={onSubmit}
               disabled={loading}
@@ -248,7 +319,53 @@ export default function SourcesScreen() {
                   <Text style={[s.btnText, { color: theme.colors.bg }]}>SYNC XTREAM</Text>
                 </>
               )}
-            </Pressable>
+            </FPressable>
+          </View>
+        ) : (
+          <View style={s.formCard}>
+            <Text style={s.fieldLabel}>STALKER PORTAL URL</Text>
+            <TextInput
+              testID="stalker-portal-input"
+              value={portal}
+              onChangeText={setPortal}
+              placeholder="http://portal.exemplu.ro:8080/c/"
+              placeholderTextColor={theme.colors.textMuted}
+              style={s.input}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+            />
+            <Text style={s.fieldLabel}>MAC ADDRESS</Text>
+            <TextInput
+              testID="stalker-mac-input"
+              value={mac}
+              onChangeText={setMac}
+              placeholder="00:1A:79:12:34:56"
+              placeholderTextColor={theme.colors.textMuted}
+              style={s.input}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              maxLength={17}
+            />
+            <Text style={s.formHint}>
+              Portalul MAG/Stalker se autentifică cu adresa MAC (portal.php / server/load.php).
+              Adresa MAC se trimite doar către portalul ales de tine.
+            </Text>
+            <FPressable
+              testID="load-stalker-btn"
+              onPress={onSubmit}
+              disabled={loading}
+              style={[s.btn, s.btnPrimary, loading && { opacity: 0.6 }]}
+            >
+              {loading ? (
+                <ActivityIndicator color={theme.colors.bg} size="small" />
+              ) : (
+                <>
+                  <Ionicons name="key" size={14} color={theme.colors.bg} />
+                  <Text style={[s.btnText, { color: theme.colors.bg }]}>SYNC STALKER</Text>
+                </>
+              )}
+            </FPressable>
           </View>
         )}
 
@@ -260,16 +377,16 @@ export default function SourcesScreen() {
         ) : null}
 
         <Text style={s.footnote}>
-          BOOTSTRAPPING MATRIX · CORE ACTIVE · V36.1{"\n"}
-          STREAMS ARE PLAYED VIA expo-video (HLS .m3u8 SUPPORTED).
+          BOOTSTRAPPING MATRIX · CORE ACTIVE · V36.2{"\n"}
+          STREAMS: expo-video (HLS .m3u8) · VLC EXTERN · TV D-PAD READY.
         </Text>
       </ScrollView>
 
-      {toast && (
+      {toast ? (
         <View style={s.toast} testID="toast">
           <Text style={s.toastText}>{toast}</Text>
         </View>
-      )}
+      ) : null}
     </KeyboardAvoidingView>
   );
 }
@@ -292,7 +409,7 @@ const s = StyleSheet.create({
     flex: 1,
     fontFamily: theme.font.mono,
     color: theme.colors.accent,
-    fontSize: 13,
+    fontSize: 15,
     letterSpacing: 2,
   },
   headerCount: {
@@ -348,7 +465,7 @@ const s = StyleSheet.create({
   statVal: {
     fontFamily: theme.font.mono,
     color: theme.colors.accent,
-    fontSize: 16,
+    fontSize: 18,
     letterSpacing: 1,
   },
   statLbl: {
@@ -358,97 +475,103 @@ const s = StyleSheet.create({
     letterSpacing: 1.5,
     marginTop: 2,
   },
-  modeRow: { flexDirection: "row", marginTop: 16, gap: 8 },
+  modeRow: { flexDirection: "row", gap: 8, marginTop: 16 },
   modeBtn: {
     flex: 1,
-    height: 40,
+    height: 48,
+    borderWidth: 2,
     borderColor: theme.colors.border,
-    borderWidth: 1,
     borderRadius: 6,
+    backgroundColor: theme.colors.bgPanel,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: theme.colors.bgPanel,
   },
   modeBtnActive: {
     borderColor: theme.colors.accent,
-    backgroundColor: "rgba(22,255,178,0.08)",
+    backgroundColor: "rgba(22, 255, 178, 0.08)",
   },
   modeText: {
     fontFamily: theme.font.mono,
     color: theme.colors.textDim,
-    fontSize: 12,
-    letterSpacing: 2,
+    fontSize: 11,
+    letterSpacing: 1,
   },
   modeTextActive: { color: theme.colors.accent },
   formCard: {
     marginTop: 12,
     padding: 14,
-    backgroundColor: theme.colors.bgPanel,
+    backgroundColor: theme.colors.bgElevated,
     borderColor: theme.colors.border,
     borderWidth: 1,
     borderRadius: 6,
+    gap: 8,
   },
   fieldLabel: {
     fontFamily: theme.font.mono,
-    color: theme.colors.accentDim,
+    color: theme.colors.accent,
     fontSize: 10,
-    letterSpacing: 1.5,
-    marginBottom: 6,
-    marginTop: 6,
+    letterSpacing: 2,
+    marginTop: 4,
   },
   input: {
-    height: 42,
-    paddingHorizontal: 12,
-    backgroundColor: theme.colors.bg,
-    borderColor: theme.colors.border,
+    height: 48,
     borderWidth: 1,
+    borderColor: theme.colors.border,
     borderRadius: 4,
+    backgroundColor: theme.colors.bg,
     color: theme.colors.text,
+    paddingHorizontal: 12,
     fontFamily: theme.font.mono,
-    fontSize: 12,
-    letterSpacing: 0.5,
+    fontSize: 13,
+  },
+  formHint: {
+    fontFamily: theme.font.mono,
+    color: theme.colors.textDim,
+    fontSize: 10,
+    lineHeight: 16,
   },
   btn: {
+    height: 48,
+    borderRadius: 4,
+    borderWidth: 2,
+    borderColor: theme.colors.accent,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    height: 44,
-    borderRadius: 4,
-    marginTop: 12,
+    marginTop: 6,
+    paddingHorizontal: 12,
   },
-  btnPrimary: {
-    backgroundColor: theme.colors.accent,
-  },
-  btnGhost: {
-    borderColor: theme.colors.accent,
-    borderWidth: 1,
-    backgroundColor: "transparent",
-  },
+  btnPrimary: { backgroundColor: theme.colors.accent },
+  btnGhost: { backgroundColor: "transparent" },
   btnText: {
     fontFamily: theme.font.mono,
     color: theme.colors.accent,
     fontSize: 12,
-    letterSpacing: 2,
+    letterSpacing: 1.5,
   },
-  divider: { flexDirection: "row", alignItems: "center", marginVertical: 12, gap: 8 },
+  divider: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginVertical: 4,
+  },
   dividerLine: { flex: 1, height: 1, backgroundColor: theme.colors.border },
   dividerText: {
     fontFamily: theme.font.mono,
-    color: theme.colors.textDim,
+    color: theme.colors.textMuted,
     fontSize: 10,
-    letterSpacing: 2,
   },
   errorBox: {
     marginTop: 12,
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 8,
     padding: 10,
-    borderColor: theme.colors.red,
     borderWidth: 1,
+    borderColor: theme.colors.red,
     borderRadius: 4,
-    backgroundColor: "rgba(255,77,109,0.08)",
+    backgroundColor: "rgba(255, 77, 109, 0.08)",
   },
   errorText: {
     flex: 1,

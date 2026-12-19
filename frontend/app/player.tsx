@@ -1,25 +1,55 @@
-import React, { useEffect, useState } from "react";
-import { View, Text, StyleSheet, Pressable, ActivityIndicator } from "react-native";
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  ActivityIndicator,
+  TVFocusGuideView,
+  useTVEventHandler,
+} from "react-native";
 import { useRouter } from "expo-router";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { theme } from "@/src/theme";
-import { useIPTV } from "@/src/store/iptv-store";
+import { useIPTV, Channel } from "@/src/store/iptv-store";
+import { FPressable } from "@/src/components/FPressable";
+import { openInVlc, openWithChooser } from "@/src/utils/externalPlayer";
 
-export default function PlayerScreen() {
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const { activeChannel, toggleFavorite, isFavorite } = useIPTV();
+function maskStreamUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    // Xtream URLs look like /live/<user>/<pass>/<id>.m3u8 — hide credentials.
+    if (parts.length >= 4 && ["live", "movie", "series"].includes(parts[0])) {
+      parts[1] = "••••";
+      parts[2] = "••••";
+    }
+    const auth = parsed.username || parsed.password ? "••••@" : "";
+    const query = parsed.search ? "?…" : "";
+    return `${parsed.protocol}//${auth}${parsed.host}/${parts.join("/")}${query}`;
+  } catch {
+    return url.replace(/\/\/([^@/]+)@/, "//••••@").replace(/\?.*$/, "?…");
+  }
+}
+
+type PlayerViewProps = {
+  channel: Channel;
+  streamUrl: string;
+  topInset: number;
+  onBack: () => void;
+};
+
+function PlayerView({ channel, streamUrl, topInset, onBack }: PlayerViewProps) {
+  const { toggleFavorite, isFavorite } = useIPTV();
   const [engineStatus, setEngineStatus] = useState<string>("INIT");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [externalNotice, setExternalNotice] = useState<string | null>(null);
 
-  const player = useVideoPlayer(activeChannel?.url || "", (p) => {
+  const player = useVideoPlayer(streamUrl, (p) => {
     p.loop = false;
     p.muted = false;
-    if (activeChannel?.url) {
-      p.play();
-    }
+    p.play();
   });
 
   useEffect(() => {
@@ -36,51 +66,63 @@ export default function PlayerScreen() {
     return () => sub.remove();
   }, [player]);
 
-  if (!activeChannel) {
-    return (
-      <View style={s.fallback}>
-        <Text style={s.fallbackText}>NO STREAM ACTIVE</Text>
-        <Pressable onPress={() => router.back()} style={s.closeBtn}>
-          <Text style={s.closeBtnText}>RETURN</Text>
-        </Pressable>
-      </View>
-    );
-  }
+  const togglePlay = useCallback(() => {
+    if (!player) return;
+    if (player.playing) player.pause();
+    else player.play();
+  }, [player]);
 
-  const fav = isFavorite(activeChannel.id);
+  useTVEventHandler((event: any) => {
+    if (event?.eventType === "playPause") togglePlay();
+  });
+
+  const launchExternal = useCallback(
+    async (target: "vlc" | "chooser") => {
+      setExternalNotice(null);
+      const result = target === "vlc" ? await openInVlc(streamUrl) : await openWithChooser(streamUrl);
+      if (!result.launched) {
+        setExternalNotice(result.error || "Nu am găsit un player extern instalat.");
+      }
+    },
+    [streamUrl]
+  );
+
+  const fav = isFavorite(channel.id);
 
   return (
-    <View style={[s.root, { paddingTop: insets.top }]}>
+    <View style={[s.root, { paddingTop: topInset }]}>
       {/* Top Bar */}
       <View style={s.topBar}>
-        <Pressable
+        <FPressable
           testID="player-close-btn"
-          onPress={() => router.back()}
+          onPress={onBack}
           hitSlop={12}
           style={s.iconBtn}
+          focusScale={1.1}
         >
-          <Ionicons name="chevron-back" size={22} color={theme.colors.accent} />
-        </Pressable>
+          <Ionicons name="chevron-back" size={24} color={theme.colors.accent} />
+        </FPressable>
         <View style={{ flex: 1 }}>
           <Text style={s.title} numberOfLines={1}>
-            {activeChannel.name}
+            {channel.name}
           </Text>
           <Text style={s.subtitle} numberOfLines={1}>
-            {(activeChannel.group || "UNCATEGORIZED").toUpperCase()} · {activeChannel.kind.toUpperCase()}
+            {(channel.group || "UNCATEGORIZED").toUpperCase()} · {channel.kind.toUpperCase()}
           </Text>
         </View>
-        <Pressable
+        <FPressable
           testID="player-fav-btn"
-          onPress={() => toggleFavorite(activeChannel.id)}
+          onPress={() => toggleFavorite(channel.id)}
           hitSlop={12}
           style={s.iconBtn}
+          focusScale={1.1}
         >
           <Ionicons
             name={fav ? "star" : "star-outline"}
             size={22}
             color={fav ? theme.colors.amber : theme.colors.accent}
           />
-        </Pressable>
+        </FPressable>
       </View>
 
       {/* Video */}
@@ -93,19 +135,20 @@ export default function PlayerScreen() {
           contentFit="contain"
           nativeControls
         />
-        {errorMsg && (
+        {errorMsg ? (
           <View style={s.errorOverlay} pointerEvents="none">
             <Ionicons name="warning" size={28} color={theme.colors.red} />
             <Text style={s.errorTitle}>STREAM FAILED</Text>
             <Text style={s.errorBody}>{errorMsg}</Text>
+            <Text style={s.errorBody}>Încearcă „VLC” — unele stream-uri merg doar în player extern.</Text>
           </View>
-        )}
-        {engineStatus === "LOADING" && !errorMsg && (
+        ) : null}
+        {engineStatus === "LOADING" && !errorMsg ? (
           <View style={s.loadingOverlay} pointerEvents="none">
             <ActivityIndicator color={theme.colors.accent} />
             <Text style={s.loadingText}>BUFFERING STREAM...</Text>
           </View>
-        )}
+        ) : null}
       </View>
 
       {/* HUD */}
@@ -116,47 +159,147 @@ export default function PlayerScreen() {
         </View>
         <View style={s.hudRow}>
           <Text style={s.hudLabel}>KIND</Text>
-          <Text style={s.hudVal}>{activeChannel.kind.toUpperCase()}</Text>
+          <Text style={s.hudVal}>{channel.kind.toUpperCase()}</Text>
         </View>
         <View style={s.hudRow}>
           <Text style={s.hudLabel}>URL</Text>
           <Text style={s.hudVal} numberOfLines={1}>
-            {activeChannel.url}
+            {maskStreamUrl(streamUrl)}
           </Text>
         </View>
       </View>
 
-      <View style={s.controls}>
-        <Pressable
+      {externalNotice ? (
+        <View style={s.externalNotice}>
+          <Ionicons name="alert-circle" size={14} color={theme.colors.amber} />
+          <Text style={s.externalNoticeText}>{externalNotice}</Text>
+        </View>
+      ) : null}
+
+      <TVFocusGuideView autoFocus style={s.controls}>
+        <FPressable
           testID="player-play-btn"
-          onPress={() => {
-            if (!player) return;
-            // Toggle play/pause
-            if (player.playing) {
-              player.pause();
-            } else {
-              player.play();
-            }
-          }}
+          onPress={togglePlay}
           style={[s.ctrlBtn, s.ctrlPrimary]}
+          focusScale={1.05}
         >
-          <Ionicons name="play" size={16} color={theme.colors.bg} />
+          <Ionicons name="play" size={18} color={theme.colors.bg} />
           <Text style={[s.ctrlText, { color: theme.colors.bg }]}>PLAY / PAUSE</Text>
-        </Pressable>
-        <Pressable
+        </FPressable>
+        <FPressable
           testID="player-reload-btn"
           onPress={() => {
             if (!player) return;
-            player.replace(activeChannel.url);
+            player.replace(streamUrl);
             player.play();
           }}
           style={[s.ctrlBtn, s.ctrlGhost]}
+          focusScale={1.05}
         >
-          <Ionicons name="refresh" size={16} color={theme.colors.accent} />
+          <Ionicons name="refresh" size={18} color={theme.colors.accent} />
           <Text style={s.ctrlText}>RELOAD</Text>
-        </Pressable>
-      </View>
+        </FPressable>
+        <FPressable
+          testID="player-vlc-btn"
+          onPress={() => launchExternal("vlc")}
+          style={[s.ctrlBtn, s.ctrlGhost]}
+          focusScale={1.05}
+        >
+          <Ionicons name="open-outline" size={18} color={theme.colors.accent} />
+          <Text style={s.ctrlText}>VLC</Text>
+        </FPressable>
+        <FPressable
+          testID="player-chooser-btn"
+          onPress={() => launchExternal("chooser")}
+          style={[s.ctrlBtn, s.ctrlGhost]}
+          focusScale={1.05}
+        >
+          <Ionicons name="apps-outline" size={18} color={theme.colors.accent} />
+          <Text style={s.ctrlText}>ALTE PLAYERE</Text>
+        </FPressable>
+      </TVFocusGuideView>
     </View>
+  );
+}
+
+export default function PlayerScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { activeChannel, resolveStreamUrl } = useIPTV();
+  const [streamUrl, setStreamUrl] = useState<string | null>(null);
+  const [resolveError, setResolveError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeChannel) {
+      setStreamUrl(null);
+      return;
+    }
+    setStreamUrl(null);
+    setResolveError(null);
+    (async () => {
+      try {
+        const url = await resolveStreamUrl(activeChannel);
+        if (!cancelled) setStreamUrl(url);
+      } catch (error: any) {
+        if (!cancelled) setResolveError(error?.message || "Stream indisponibil");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeChannel, resolveStreamUrl, attempt]);
+
+  if (!activeChannel) {
+    return (
+      <View style={s.fallback}>
+        <Text style={s.fallbackText}>NO STREAM ACTIVE</Text>
+        <FPressable onPress={() => router.back()} style={s.closeBtn}>
+          <Text style={s.closeBtnText}>RETURN</Text>
+        </FPressable>
+      </View>
+    );
+  }
+
+  if (resolveError) {
+    return (
+      <View style={[s.fallback, { paddingTop: insets.top }]}>
+        <Ionicons name="warning" size={36} color={theme.colors.red} />
+        <Text style={s.fallbackText}>STREAM INDISPONIBIL</Text>
+        <Text style={s.fallbackDetail}>{resolveError}</Text>
+        <View style={s.fallbackRow}>
+          <FPressable onPress={() => setAttempt((value) => value + 1)} style={s.closeBtn}>
+            <Text style={s.closeBtnText}>REÎNCEARCĂ</Text>
+          </FPressable>
+          <FPressable onPress={() => router.back()} style={s.closeBtn}>
+            <Text style={s.closeBtnText}>ÎNAPOI</Text>
+          </FPressable>
+        </View>
+      </View>
+    );
+  }
+
+  if (!streamUrl) {
+    return (
+      <View style={[s.fallback, { paddingTop: insets.top }]}>
+        <ActivityIndicator color={theme.colors.accent} />
+        <Text style={s.fallbackText}>RESOLVING STREAM...</Text>
+        <FPressable onPress={() => router.back()} style={s.closeBtn}>
+          <Text style={s.closeBtnText}>ÎNAPOI</Text>
+        </FPressable>
+      </View>
+    );
+  }
+
+  return (
+    <PlayerView
+      key={`${streamUrl}-${attempt}`}
+      channel={activeChannel}
+      streamUrl={streamUrl}
+      topInset={insets.top}
+      onBack={() => router.back()}
+    />
   );
 }
 
@@ -166,16 +309,21 @@ const s = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 12,
-    paddingBottom: 12,
+    paddingBottom: 10,
     gap: 8,
     borderBottomColor: theme.colors.border,
     borderBottomWidth: 1,
   },
-  iconBtn: { padding: 6 },
+  iconBtn: {
+    padding: 6,
+    borderWidth: 2,
+    borderColor: "transparent",
+    borderRadius: 6,
+  },
   title: {
     fontFamily: theme.font.mono,
     color: theme.colors.accent,
-    fontSize: 14,
+    fontSize: 15,
     letterSpacing: 1,
   },
   subtitle: {
@@ -187,7 +335,8 @@ const s = StyleSheet.create({
   },
   videoBox: {
     width: "100%",
-    aspectRatio: 16 / 9,
+    flex: 1,
+    minHeight: 180,
     backgroundColor: "#000",
     position: "relative",
   },
@@ -207,7 +356,7 @@ const s = StyleSheet.create({
   errorTitle: {
     fontFamily: theme.font.mono,
     color: theme.colors.red,
-    fontSize: 13,
+    fontSize: 14,
     letterSpacing: 2,
   },
   errorBody: {
@@ -216,7 +365,7 @@ const s = StyleSheet.create({
     fontSize: 11,
     letterSpacing: 0.5,
     textAlign: "center",
-    lineHeight: 16,
+    lineHeight: 17,
   },
   loadingOverlay: {
     position: "absolute",
@@ -259,30 +408,87 @@ const s = StyleSheet.create({
     fontSize: 11,
     letterSpacing: 0.5,
   },
-  controls: { flexDirection: "row", gap: 8, padding: 12 },
-  ctrlBtn: {
+  externalNotice: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 12,
+    marginTop: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: theme.colors.amber,
+    borderRadius: 4,
+  },
+  externalNoticeText: {
     flex: 1,
+    fontFamily: theme.font.mono,
+    color: theme.colors.amber,
+    fontSize: 10,
+  },
+  controls: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    padding: 12,
+  },
+  ctrlBtn: {
+    flexGrow: 1,
+    minWidth: 140,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    height: 44,
+    height: 50,
     borderRadius: 4,
+    borderWidth: 2,
+    borderColor: "transparent",
   },
   ctrlPrimary: { backgroundColor: theme.colors.accent },
   ctrlGhost: {
     borderColor: theme.colors.accent,
-    borderWidth: 1,
     backgroundColor: "transparent",
   },
   ctrlText: {
     fontFamily: theme.font.mono,
     color: theme.colors.accent,
-    fontSize: 11,
+    fontSize: 12,
+    letterSpacing: 1.5,
+  },
+  fallback: {
+    flex: 1,
+    backgroundColor: theme.colors.bg,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 16,
+    padding: 24,
+  },
+  fallbackText: {
+    fontFamily: theme.font.mono,
+    color: theme.colors.textDim,
+    fontSize: 14,
+    letterSpacing: 2,
+    textAlign: "center",
+  },
+  fallbackDetail: {
+    fontFamily: theme.font.mono,
+    color: theme.colors.amber,
+    fontSize: 12,
+    textAlign: "center",
+    lineHeight: 18,
+  },
+  fallbackRow: { flexDirection: "row", gap: 12 },
+  closeBtn: {
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderColor: theme.colors.accent,
+    borderWidth: 2,
+    borderRadius: 4,
+  },
+  closeBtnText: {
+    fontFamily: theme.font.mono,
+    color: theme.colors.accent,
+    fontSize: 12,
     letterSpacing: 2,
   },
-  fallback: { flex: 1, backgroundColor: theme.colors.bg, alignItems: "center", justifyContent: "center", gap: 16 },
-  fallbackText: { fontFamily: theme.font.mono, color: theme.colors.textDim, fontSize: 13, letterSpacing: 2 },
-  closeBtn: { paddingHorizontal: 20, paddingVertical: 10, borderColor: theme.colors.accent, borderWidth: 1, borderRadius: 4 },
-  closeBtnText: { fontFamily: theme.font.mono, color: theme.colors.accent, fontSize: 11, letterSpacing: 2 },
 });

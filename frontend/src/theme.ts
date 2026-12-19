@@ -6,6 +6,7 @@ export const theme = {
     bgPanel: "#08151D",
     border: "#0E2A38",
     borderActive: "#16FFB2",
+    focus: "#FFFFFF",
     text: "#C9F7E7",
     textDim: "#5A8B7F",
     textMuted: "#3B5C53",

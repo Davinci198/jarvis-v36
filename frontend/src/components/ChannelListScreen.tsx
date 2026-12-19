@@ -1,10 +1,9 @@
-import React, { useMemo, useState, useCallback } from "react";
+import React, { useMemo, useState } from "react";
 import {
   View,
   Text,
   StyleSheet,
   FlatList,
-  Pressable,
   TextInput,
   ScrollView,
   ActivityIndicator,
@@ -15,6 +14,7 @@ import { Image as ExpoImage } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { theme } from "@/src/theme";
 import { useIPTV, Channel } from "@/src/store/iptv-store";
+import { FPressable } from "@/src/components/FPressable";
 
 type Props = {
   kind: "live" | "vod" | "series" | "favorites";
@@ -24,9 +24,17 @@ type Props = {
 export function ChannelListScreen({ kind, title }: Props) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { channels, favorites, toggleFavorite, isFavorite, source, setActiveChannel } = useIPTV();
+  const { channels, favorites, toggleFavorite, isFavorite, source, loading, setActiveChannel } =
+    useIPTV();
   const [search, setSearch] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
   const [activeGroup, setActiveGroup] = useState<string>("ALL");
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const showNotice = (message: string) => {
+    setNotice(message);
+    setTimeout(() => setNotice(null), 3000);
+  };
 
   const base = useMemo(() => {
     if (kind === "favorites") {
@@ -50,24 +58,26 @@ export function ChannelListScreen({ kind, title }: Props) {
     });
   }, [base, search, activeGroup]);
 
-  const onPlay = useCallback(
-    (c: Channel) => {
-      if (kind === "series" && !c.url) {
-        // No direct URL, no episode resolution implemented yet
-        return;
+  const onPlay = (c: Channel) => {
+    if (!c.url && !c.cmd) {
+      if (c.kind === "series") {
+        showNotice(`„${c.name}” — seriile nu au episoade încă. Alege Live sau VOD.`);
+      } else {
+        showNotice(`„${c.name}” nu are un stream valid.`);
       }
-      setActiveChannel(c);
-      router.push("/player");
-    },
-    [router, kind, setActiveChannel]
-  );
+      return;
+    }
+    setActiveChannel(c);
+    router.push("/player");
+  };
 
   const renderItem = ({ item, index }: { item: Channel; index: number }) => {
     const fav = isFavorite(item.id);
     return (
-      <Pressable
+      <FPressable
         testID={`channel-card-${item.id}`}
-        style={({ pressed }) => [s.card, pressed && s.cardPressed]}
+        style={s.card}
+        focusScale={1.015}
         onPress={() => onPlay(item)}
       >
         <View style={s.logoBox}>
@@ -86,11 +96,13 @@ export function ChannelListScreen({ kind, title }: Props) {
           </Text>
           <Text style={s.cardGroup} numberOfLines={1}>
             {item.group || "UNCATEGORIZED"}
+            {item.kind === "series" && !item.url ? " · EPISODES N/A" : ""}
           </Text>
         </View>
-        <Pressable
+        <FPressable
           testID={`fav-toggle-${item.id}`}
           hitSlop={10}
+          focusScale={1.1}
           onPress={(e) => {
             e.stopPropagation?.();
             toggleFavorite(item.id);
@@ -99,11 +111,11 @@ export function ChannelListScreen({ kind, title }: Props) {
         >
           <Ionicons
             name={fav ? "star" : "star-outline"}
-            size={20}
+            size={22}
             color={fav ? theme.colors.amber : theme.colors.textDim}
           />
-        </Pressable>
-      </Pressable>
+        </FPressable>
+      </FPressable>
     );
   };
 
@@ -116,36 +128,39 @@ export function ChannelListScreen({ kind, title }: Props) {
           <Text style={s.headerTitle} testID="screen-title">
             JARVIS // {title}
           </Text>
+          {loading ? <ActivityIndicator size="small" color={theme.colors.accent} /> : null}
           <Text style={s.headerCount}>{filtered.length.toString().padStart(4, "0")}</Text>
         </View>
         <Text style={s.headerSub}>
           {source
             ? `${source.type.toUpperCase()} · ACTIVE CACHE`
-            : "NO SOURCE — LOAD M3U OR XTREAM"}
+            : "NO SOURCE — LOAD M3U / XTREAM / STALKER IN SRC"}
         </Text>
 
         {/* Search */}
-        <View style={s.searchRow}>
-          <Ionicons name="search" size={16} color={theme.colors.accentDim} />
+        <View style={[s.searchRow, searchFocused && s.searchRowFocused]}>
+          <Ionicons name="search" size={18} color={theme.colors.accentDim} />
           <TextInput
             testID="search-input"
             value={search}
             onChangeText={setSearch}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
             placeholder="REAL-TIME FILTER..."
             placeholderTextColor={theme.colors.textMuted}
             style={s.searchInput}
             autoCapitalize="none"
             autoCorrect={false}
           />
-          {search.length > 0 && (
-            <Pressable onPress={() => setSearch("")} hitSlop={10}>
-              <Ionicons name="close" size={16} color={theme.colors.textDim} />
-            </Pressable>
-          )}
+          {search.length > 0 ? (
+            <FPressable onPress={() => setSearch("")} hitSlop={10} style={s.iconTap}>
+              <Ionicons name="close" size={18} color={theme.colors.textDim} />
+            </FPressable>
+          ) : null}
         </View>
 
         {/* Chips */}
-        {groups.length > 1 && (
+        {groups.length > 1 ? (
           <View style={s.chipsRow}>
             <ScrollView
               horizontal
@@ -155,7 +170,7 @@ export function ChannelListScreen({ kind, title }: Props) {
               {groups.map((g) => {
                 const active = g === activeGroup;
                 return (
-                  <Pressable
+                  <FPressable
                     key={g}
                     testID={`chip-${g}`}
                     onPress={() => setActiveGroup(g)}
@@ -164,13 +179,20 @@ export function ChannelListScreen({ kind, title }: Props) {
                     <Text style={[s.chipText, active && s.chipTextActive]} numberOfLines={1}>
                       {g}
                     </Text>
-                  </Pressable>
+                  </FPressable>
                 );
               })}
             </ScrollView>
           </View>
-        )}
+        ) : null}
       </View>
+
+      {notice ? (
+        <View style={s.notice}>
+          <Ionicons name="information-circle" size={16} color={theme.colors.amber} />
+          <Text style={s.noticeText}>{notice}</Text>
+        </View>
+      ) : null}
 
       {/* List */}
       {base.length === 0 ? (
@@ -179,14 +201,14 @@ export function ChannelListScreen({ kind, title }: Props) {
           <Text style={s.emptyTitle}>NO DATA STREAM</Text>
           <Text style={s.emptySub}>
             {kind === "favorites"
-              ? "Mark channels with the star to pin them here."
-              : "Inject an M3U URL or Xtream credentials from the SRC tab."}
+              ? "Apasă steaua pe un canal ca să-l fixezi aici."
+              : "Mergi în tab-ul SRC și încarcă o sursă M3U, Xtream sau Stalker (MAC)."}
           </Text>
         </View>
       ) : filtered.length === 0 ? (
         <View style={s.empty}>
           <Text style={s.emptyTitle}>NO MATCH</Text>
-          <Text style={s.emptySub}>Refine query or category.</Text>
+          <Text style={s.emptySub}>Schimbă căutarea sau categoria.</Text>
         </View>
       ) : (
         <FlatList
@@ -194,10 +216,11 @@ export function ChannelListScreen({ kind, title }: Props) {
           data={filtered}
           keyExtractor={(item) => item.id}
           renderItem={renderItem}
-          contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 24 }}
+          contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 32 }}
           initialNumToRender={20}
           windowSize={10}
-          removeClippedSubviews
+          removeClippedSubviews={false}
+          keyboardShouldPersistTaps="handled"
         />
       )}
     </View>
@@ -227,13 +250,13 @@ const s = StyleSheet.create({
     flex: 1,
     fontFamily: theme.font.mono,
     color: theme.colors.accent,
-    fontSize: 13,
+    fontSize: 15,
     letterSpacing: 2,
   },
   headerCount: {
     fontFamily: theme.font.mono,
     color: theme.colors.cyan,
-    fontSize: 12,
+    fontSize: 13,
     letterSpacing: 1,
   },
   headerSub: {
@@ -252,29 +275,34 @@ const s = StyleSheet.create({
     borderColor: theme.colors.border,
     borderWidth: 1,
     paddingHorizontal: 12,
-    height: 40,
+    height: 46,
     borderRadius: 6,
+  },
+  searchRowFocused: {
+    borderColor: theme.colors.focus,
+    borderWidth: 2,
   },
   searchInput: {
     flex: 1,
     color: theme.colors.text,
     fontFamily: theme.font.mono,
-    fontSize: 12,
+    fontSize: 13,
     letterSpacing: 1,
     paddingVertical: 0,
   },
-  chipsRow: { height: 56, justifyContent: "center" },
+  iconTap: { padding: 4, borderWidth: 2, borderColor: "transparent", borderRadius: 4 },
+  chipsRow: { height: 58, justifyContent: "center" },
   chipsContent: { gap: 8, paddingVertical: 10, paddingRight: 8 },
   chip: {
     flexShrink: 0,
-    height: 36,
-    paddingHorizontal: 14,
+    height: 40,
+    paddingHorizontal: 16,
     borderRadius: 4,
-    borderWidth: 1,
+    borderWidth: 2,
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.bgPanel,
     justifyContent: "center",
-    minWidth: 60,
+    minWidth: 64,
   },
   chipActive: {
     borderColor: theme.colors.accent,
@@ -283,26 +311,44 @@ const s = StyleSheet.create({
   chipText: {
     fontFamily: theme.font.mono,
     color: theme.colors.textDim,
-    fontSize: 11,
+    fontSize: 12,
     letterSpacing: 1,
     textAlign: "center",
   },
   chipTextActive: { color: theme.colors.accent },
+  notice: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 12,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: theme.colors.amber,
+    borderRadius: 6,
+    backgroundColor: "rgba(245, 199, 66, 0.08)",
+  },
+  noticeText: {
+    flex: 1,
+    fontFamily: theme.font.mono,
+    fontSize: 11,
+    color: theme.colors.amber,
+  },
   card: {
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: theme.colors.bgPanel,
     borderColor: theme.colors.border,
-    borderWidth: 1,
+    borderWidth: 2,
     borderRadius: 6,
     padding: 10,
     marginBottom: 8,
     gap: 12,
   },
-  cardPressed: { borderColor: theme.colors.accent, backgroundColor: theme.colors.bgElevated },
   logoBox: {
-    width: 56,
-    height: 56,
+    width: 60,
+    height: 60,
     borderRadius: 4,
     backgroundColor: theme.colors.bg,
     borderColor: theme.colors.border,
@@ -330,17 +376,22 @@ const s = StyleSheet.create({
   cardName: {
     color: theme.colors.text,
     fontFamily: theme.font.mono,
-    fontSize: 13,
+    fontSize: 15,
     letterSpacing: 0.5,
   },
   cardGroup: {
     color: theme.colors.textDim,
     fontFamily: theme.font.mono,
-    fontSize: 10,
+    fontSize: 11,
     letterSpacing: 1,
     marginTop: 2,
   },
-  favBtn: { padding: 8 },
+  favBtn: {
+    padding: 8,
+    borderWidth: 2,
+    borderColor: "transparent",
+    borderRadius: 6,
+  },
   empty: {
     flex: 1,
     alignItems: "center",
@@ -351,15 +402,15 @@ const s = StyleSheet.create({
   emptyTitle: {
     fontFamily: theme.font.mono,
     color: theme.colors.accent,
-    fontSize: 14,
+    fontSize: 16,
     letterSpacing: 2,
   },
   emptySub: {
     fontFamily: theme.font.mono,
     color: theme.colors.textDim,
-    fontSize: 11,
+    fontSize: 12,
     letterSpacing: 1,
     textAlign: "center",
-    lineHeight: 18,
+    lineHeight: 20,
   },
 });

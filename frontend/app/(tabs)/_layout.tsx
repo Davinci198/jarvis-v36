@@ -1,28 +1,37 @@
 import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { Platform, View, Text, StyleSheet } from "react-native";
+import { Platform, View, StyleSheet } from "react-native";
 import { theme } from "@/src/theme";
+import { FPressable } from "@/src/components/FPressable";
 
 export default function TabsLayout() {
   return (
     <Tabs
       screenOptions={({ route }) => ({
         headerShown: false,
+        tabBarHideOnKeyboard: true,
         tabBarActiveTintColor: theme.colors.accent,
         tabBarInactiveTintColor: theme.colors.textDim,
         tabBarStyle: {
           backgroundColor: theme.colors.bgPanel,
           borderTopColor: theme.colors.border,
           borderTopWidth: 1,
-          height: Platform.OS === "ios" ? 88 : 64,
+          height: Platform.OS === "ios" ? 88 : 68,
           paddingBottom: Platform.OS === "ios" ? 28 : 8,
           paddingTop: 8,
         },
         tabBarLabelStyle: {
           fontFamily: theme.font.mono,
-          fontSize: 10,
+          fontSize: 11,
           letterSpacing: 1,
         },
+        tabBarButton: (props: any) => (
+          <FPressable
+            {...props}
+            focusScale={1.06}
+            style={[props.style, s.tabBtn]}
+          />
+        ),
         tabBarIcon: ({ color, size, focused }) => {
           const icons: Record<string, keyof typeof Ionicons.glyphMap> = {
             live: "radio",
@@ -50,6 +59,11 @@ export default function TabsLayout() {
 }
 
 const s = StyleSheet.create({
+  tabBtn: {
+    borderWidth: 2,
+    borderColor: "transparent",
+    borderRadius: 8,
+  },
   iconWrap: {
     padding: 4,
     borderRadius: 6,
