@@ -1,0 +1,566 @@
+package com.jarvis.iptv.data.remote
+
+import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.security.MessageDigest
+
+data class StalkerPortal(
+    val root: String,
+    val apiUrl: String,
+    val referer: String,
+    val host: String,
+)
+
+data class StalkerLoadResult(
+    val portal: String,
+    val mac: String,
+    val channels: List<Channel>,
+    val warnings: List<String>,
+)
+
+class StalkerException(message: String) : Exception(message)
+
+interface StalkerRemote {
+    suspend fun load(
+        portalRaw: String,
+        macRaw: String,
+        onProgress: (String, String?) -> Unit = { _, _ -> },
+    ): StalkerLoadResult
+
+    suspend fun resolveLink(
+        portalRaw: String,
+        macRaw: String,
+        kind: ChannelKind,
+        cmd: String,
+    ): String
+}
+
+object StalkerUtils {
+    private const val INVALID_MAC = "MAC invalid (format AA:BB:CC:DD:EE:FF)"
+    private val SCHEME_RE = Regex("^[a-z][a-z0-9+.-]*://", RegexOption.IGNORE_CASE)
+
+    fun normalizeMac(mac: String): String = try {
+        MacUtils.normalize(mac)
+    } catch (_: IllegalArgumentException) {
+        throw StalkerException(INVALID_MAC)
+    }
+
+    fun detectMacFromUrl(url: String): String? = MacUtils.detectFromUrl(url)
+
+    fun normalizePortal(raw: String): StalkerPortal {
+        val value = raw.trim()
+        if (value.isEmpty()) throw StalkerException("Portal URL is empty")
+        if (value.length > 2048) throw StalkerException("Portal URL is too long")
+        val withScheme = if (SCHEME_RE.containsMatchIn(value)) value else "http://$value"
+        val parsed = withScheme.trimEnd('/').toHttpUrlOrNull()
+            ?: throw StalkerException("Invalid portal URL")
+        if (parsed.scheme != "http" && parsed.scheme != "https") {
+            throw StalkerException("Invalid portal URL")
+        }
+        var path = parsed.encodedPath.trimEnd('/')
+        val lower = path.lowercase()
+        if (lower.endsWith("/portal.php")) path = path.dropLast("/portal.php".length)
+        if (lower.endsWith("/server/load.php")) path = path.dropLast("/server/load.php".length)
+        if (path.endsWith("/c")) path = path.dropLast(2)
+        val defaultPort = if (parsed.scheme == "https") 443 else 80
+        val authority = if (parsed.port == defaultPort) parsed.host else "${parsed.host}:${parsed.port}"
+        val root = "${parsed.scheme}://$authority$path".trimEnd('/')
+        return StalkerPortal(
+            root = root,
+            apiUrl = "$root/server/load.php",
+            referer = "$root/c/",
+            host = parsed.host,
+        )
+    }
+
+    fun deviceIds(mac: String): Triple<String, String, String> {
+        val sn = md5Hex(mac).uppercase().take(13)
+        val deviceId = sha256Hex(mac).uppercase()
+        val deviceId2 = sha256Hex(mac + sn).uppercase()
+        return Triple(sn, deviceId, deviceId2)
+    }
+
+    private fun md5Hex(input: String): String =
+        digestHex("MD5", input)
+
+    private fun sha256Hex(input: String): String =
+        digestHex("SHA-256", input)
+
+    private fun digestHex(algorithm: String, input: String): String {
+        val bytes = MessageDigest.getInstance(algorithm).digest(input.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { byte ->
+            (byte.toInt() and 0xFF).toString(16).padStart(2, '0')
+        }
+    }
+}
+
+class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
+    private data class CachedToken(val token: String, val expiresAt: Long)
+
+    private val tokenCache = mutableMapOf<String, CachedToken>()
+
+    override suspend fun load(
+        portalRaw: String,
+        macRaw: String,
+        onProgress: (String, String?) -> Unit,
+    ): StalkerLoadResult {
+        val mac = StalkerUtils.normalizeMac(macRaw)
+        val portal = StalkerUtils.normalizePortal(portalRaw)
+        onProgress("STALKER_STEP", "handshake")
+        val token = getToken(portal, mac, force = true)
+        onProgress("STALKER_STEP", "profile")
+        getProfile(portal, mac, token)
+
+        val warnings = mutableListOf<String>()
+        val channels = mutableListOf<Channel>()
+        val seen = mutableMapOf<String, Int>()
+
+        try {
+            onProgress("STALKER_STEP", "live")
+            val liveGenres = categories(portal, mac, token, "itv", "get_genres")
+            for (item in liveItems(portal, mac, token)) {
+                mapItem(portal, item, ChannelKind.LIVE, liveGenres, seen)?.let { channels += it }
+            }
+        } catch (error: StalkerException) {
+            warnings += "live: ${error.message}"
+        }
+
+        try {
+            onProgress("STALKER_STEP", "vod")
+            val vodGenres = categories(portal, mac, token, "vod", "get_categories")
+            for (item in pagedList(portal, mac, token, "vod", "get_ordered_list")) {
+                mapItem(portal, item, ChannelKind.VOD, vodGenres, seen)?.let { channels += it }
+            }
+        } catch (error: StalkerException) {
+            warnings += "vod: ${error.message}"
+        }
+
+        try {
+            onProgress("STALKER_STEP", "series")
+            val seriesGenres = categories(portal, mac, token, "series", "get_categories")
+            for (item in pagedList(portal, mac, token, "series", "get_ordered_list")) {
+                mapItem(portal, item, ChannelKind.SERIES, seriesGenres, seen)?.let { channels += it }
+            }
+        } catch (error: StalkerException) {
+            warnings += "series: ${error.message}"
+        }
+
+        onProgress("STALKER_DONE", "channels=${channels.size}")
+        return StalkerLoadResult(
+            portal = portal.root,
+            mac = mac,
+            channels = channels,
+            warnings = warnings,
+        )
+    }
+
+    override suspend fun resolveLink(
+        portalRaw: String,
+        macRaw: String,
+        kind: ChannelKind,
+        cmd: String,
+    ): String = resolveLinkForKind(portalRaw, macRaw, kindKey(kind), cmd)
+
+    suspend fun resolveLink(
+        portalRaw: String,
+        macRaw: String,
+        kind: String,
+        cmd: String,
+    ): String = resolveLinkForKind(portalRaw, macRaw, kind, cmd)
+
+    private suspend fun resolveLinkForKind(
+        portalRaw: String,
+        macRaw: String,
+        kind: String,
+        cmd: String,
+    ): String {
+        val mac = StalkerUtils.normalizeMac(macRaw)
+        val portal = StalkerUtils.normalizePortal(portalRaw)
+        val stype = when (kind) {
+            "live" -> "itv"
+            "vod" -> "vod"
+            "series" -> "series"
+            else -> throw StalkerException("Invalid channel kind")
+        }
+        if (cmd.isBlank() || cmd.length > 4096) {
+            throw StalkerException("Invalid channel command")
+        }
+        var lastError: StalkerException? = null
+        for (attempt in 0..1) {
+            val payload = try {
+                val token = getToken(portal, mac, force = attempt == 1)
+                portalCall(
+                    portal,
+                    mac,
+                    token,
+                    mapOf(
+                        "type" to stype,
+                        "action" to "create_link",
+                        "cmd" to cmd.trim(),
+                        "series" to "",
+                        "forced_storage" to "",
+                        "disable_ad" to "0",
+                        "download" to "0",
+                        "force_ch_link_check" to "0",
+                    ),
+                )
+            } catch (error: StalkerException) {
+                lastError = error
+                continue
+            }
+            val link: String? = when (payload) {
+                is JsonObject -> payload["cmd"].truthyString()
+                    ?: payload["url"].truthyString()
+                    ?: payload["link"].truthyString()
+                is JsonPrimitive -> if (payload.isString) payload.content.ifEmpty { null } else null
+                else -> null
+            }
+            if (link == null) {
+                lastError = StalkerException("Portal did not return a playable link")
+                continue
+            }
+            val linkStr = link.trim().replace(LINK_PREFIX_RE, "").trim()
+            if (!HTTP_URL_RE.containsMatchIn(linkStr)) {
+                throw StalkerException("Portal returned a link with an unsupported scheme")
+            }
+            return linkStr
+        }
+        throw lastError ?: StalkerException("Could not resolve the stream link")
+    }
+
+    private suspend fun portalCall(
+        portal: StalkerPortal,
+        mac: String,
+        token: String?,
+        params: Map<String, String>,
+    ): JsonElement {
+        val query = buildString {
+            append("JsHttpRequest=").append(encodeUriComponent("1-xml"))
+            for ((key, value) in params) {
+                append('&')
+                append(encodeUriComponent(key))
+                append('=')
+                append(encodeUriComponent(value))
+            }
+        }
+        val url = "${portal.apiUrl}?$query"
+        val result = try {
+            http.getText(url, headers = magHeaders(portal, mac, token), maxBytes = STALKER_MAX_BYTES)
+        } catch (_: InterruptedIOException) {
+            throw StalkerException("Portal request timed out")
+        } catch (error: IOException) {
+            throw StalkerException("Portal request failed: ${error.message ?: "network error"}")
+        } catch (error: FetchException) {
+            throw StalkerException("Portal request failed: ${error.message ?: "network error"}")
+        }
+        if (!result.ok) throw StalkerException("Portal request failed: HTTP ${result.status}")
+        val body = result.body.trim()
+        if (body.isEmpty()) throw StalkerException("Portal returned an empty response")
+        val payload = try {
+            Json.parseToJsonElement(body)
+        } catch (_: Exception) {
+            throw StalkerException("Portal returned a non-JSON response")
+        }
+        return if (payload is JsonObject && payload.containsKey("js")) {
+            payload["js"] ?: JsonNull
+        } else {
+            payload
+        }
+    }
+
+    private fun magHeaders(portal: StalkerPortal, mac: String, token: String?): Map<String, String> {
+        val headers = linkedMapOf(
+            "User-Agent" to STALKER_UA,
+            "Referer" to portal.referer,
+            "Accept" to "*/*",
+            "X-User-Agent" to "Model: MAG250; Link: WiFi",
+            "Cookie" to "mac=$mac; stb_lang=en; timezone=Europe/Bucharest",
+        )
+        if (token != null) headers["Authorization"] = "Bearer $token"
+        return headers
+    }
+
+    private suspend fun handshake(portal: StalkerPortal, mac: String): String {
+        val payload = portalCall(
+            portal,
+            mac,
+            null,
+            mapOf(
+                "type" to "stb",
+                "action" to "handshake",
+                "token" to "",
+                "prehash" to "0",
+            ),
+        )
+        val token = (payload as? JsonObject)?.get("token").truthyString()
+        if (token == null) {
+            throw StalkerException("Portal did not return an auth token (is this a Stalker/MAG portal?)")
+        }
+        return token
+    }
+
+    private suspend fun getProfile(portal: StalkerPortal, mac: String, token: String): JsonObject {
+        val (sn, deviceId, deviceId2) = StalkerUtils.deviceIds(mac)
+        val payload = portalCall(
+            portal,
+            mac,
+            token,
+            linkedMapOf(
+                "type" to "stb",
+                "action" to "get_profile",
+                "hd" to "1",
+                "ver" to STB_VER,
+                "num_banks" to "2",
+                "sn" to sn,
+                "stb_type" to "MAG250",
+                "client_type" to "STB",
+                "image_version" to "218",
+                "video_out" to "hdmi",
+                "device_id" to deviceId,
+                "device_id2" to deviceId2,
+                "signature" to "",
+                "auth_second_step" to "1",
+                "hw_version" to "1.7-BD-00",
+                "not_valid_token" to "0",
+            ),
+        )
+        val profile = payload as? JsonObject
+        if (profile == null || profile.isEmpty()) {
+            throw StalkerException("Portal rejected the MAC address or returned an empty profile")
+        }
+        if (profile["blocked"].text() == "1") {
+            throw StalkerException("This MAC address is blocked on the portal")
+        }
+        val hasIdentity = listOf("id", "mac", "status", "expire").any { profile[it].isTruthy() }
+        if (!hasIdentity) {
+            throw StalkerException("Portal rejected the MAC address (empty profile identity)")
+        }
+        return profile
+    }
+
+    private suspend fun getToken(portal: StalkerPortal, mac: String, force: Boolean = false): String {
+        val key = "${portal.apiUrl}|$mac"
+        if (!force) {
+            val cached = synchronized(tokenCache) { tokenCache[key] }
+            if (cached != null && System.currentTimeMillis() < cached.expiresAt) return cached.token
+        }
+        val token = handshake(portal, mac)
+        synchronized(tokenCache) {
+            tokenCache[key] = CachedToken(token, System.currentTimeMillis() + TOKEN_TTL_MS)
+        }
+        return token
+    }
+
+    private fun extractItems(payload: JsonElement?): Pair<List<JsonObject>, JsonObject?> {
+        if (payload is JsonArray) {
+            return payload.filterIsInstance<JsonObject>() to null
+        }
+        if (payload is JsonObject) {
+            for (key in ITEM_KEYS) {
+                val value = payload[key]
+                if (value is JsonArray) {
+                    return value.filterIsInstance<JsonObject>() to payload
+                }
+                if (value is JsonObject) {
+                    val nested = extractItems(value)
+                    if (nested.first.isNotEmpty()) return nested.first to (nested.second ?: payload)
+                }
+            }
+            return emptyList<JsonObject>() to payload
+        }
+        return emptyList<JsonObject>() to null
+    }
+
+    private suspend fun categories(
+        portal: StalkerPortal,
+        mac: String,
+        token: String,
+        stype: String,
+        action: String,
+    ): Map<String, String> {
+        val payload = portalCall(portal, mac, token, mapOf("type" to stype, "action" to action))
+        var items = extractItems(payload).first
+        if (items.isEmpty() && payload is JsonObject) {
+            items = payload.values.mapNotNull { value ->
+                if (value is JsonObject && value.containsKey("title")) value else null
+            }
+        }
+        val result = linkedMapOf<String, String>()
+        for (item in items) {
+            val id = item["id"]
+            if (id != null && id !is JsonNull) {
+                val key = id.text() ?: continue
+                result[key] = item["title"].truthyString() ?: item["name"].truthyString() ?: ""
+            }
+        }
+        return result
+    }
+
+    private suspend fun pagedList(
+        portal: StalkerPortal,
+        mac: String,
+        token: String,
+        stype: String,
+        action: String,
+        extra: Map<String, String> = emptyMap(),
+    ): List<JsonObject> {
+        val collected = mutableListOf<JsonObject>()
+        var page = 1
+        while (page <= MAX_PAGES) {
+            val params = linkedMapOf(
+                "type" to stype,
+                "action" to action,
+                "category" to "*",
+                "p" to page.toString(),
+                "sortby" to "added",
+                "fav" to "0",
+            )
+            params.putAll(extra)
+            val payload = portalCall(portal, mac, token, params)
+            val (items, meta) = extractItems(payload)
+            if (items.isEmpty()) break
+            collected += items
+            val total = asInt(meta?.get("total_items"))
+            val perPage = asInt(meta?.get("max_page_items"))
+            if (total > 0 && collected.size >= total) break
+            if (perPage > 0 && items.size < perPage) break
+            if (total <= 0) break
+            page += 1
+        }
+        return collected
+    }
+
+    private suspend fun liveItems(
+        portal: StalkerPortal,
+        mac: String,
+        token: String,
+    ): List<JsonObject> {
+        val payload = portalCall(
+            portal,
+            mac,
+            token,
+            mapOf("type" to "itv", "action" to "get_all_channels"),
+        )
+        val (items, meta) = extractItems(payload)
+        val total = asInt(meta?.get("total_items"))
+        if (items.isEmpty() || (total > 0 && total > items.size)) {
+            return pagedList(portal, mac, token, "itv", "get_ordered_list")
+        }
+        return items
+    }
+
+    private fun mapItem(
+        portal: StalkerPortal,
+        item: JsonObject,
+        kind: ChannelKind,
+        genres: Map<String, String>,
+        seen: MutableMap<String, Int>,
+    ): Channel? {
+        val kindKey = kindKey(kind)
+        val rawId = when {
+            item.hasNonNull("id") -> item["id"].text()
+            kind == ChannelKind.SERIES && item.hasNonNull("series_id") -> item["series_id"].text()
+            kind != ChannelKind.SERIES && item.hasNonNull("stream_id") -> item["stream_id"].text()
+            else -> item["cmd"].truthyString() ?: item["name"].truthyString()
+        }
+        if (rawId == null) return null
+        var baseId = "stalker-$kindKey-$rawId"
+        baseId = WHITESPACE_RE.replace(baseId, "-").take(160)
+        val count = seen[baseId] ?: 0
+        seen[baseId] = count + 1
+        val channelId = if (count == 0) baseId else "$baseId-$count"
+
+        val name = item["name"].truthyString()
+            ?: item["title"].truthyString()
+            ?: item["o_name"].truthyString()
+            ?: "Unknown"
+        val genreKey = item["tv_genre_id"].truthyString()
+            ?: item["category_id"].truthyString()
+            ?: item["genre_id"].truthyString()
+            ?: ""
+        val rawLogo = item["logo"].truthyString()
+            ?: item["screenshot_uri"].truthyString()
+            ?: item["cover"].truthyString()
+            ?: item["tv_icon"].truthyString()
+        val logo = rawLogo?.let { value ->
+            when {
+                value.startsWith("/") -> portal.root + value
+                !HTTP_URL_RE.containsMatchIn(value) -> "${portal.root}/$value"
+                else -> value
+            }
+        }
+        val tvgId = item["xmltv_id"].truthyString() ?: item["epg_channel_id"].truthyString()
+        val cmd = if (kind != ChannelKind.SERIES) item["cmd"].truthyString() else null
+        return Channel(
+            id = channelId,
+            name = name,
+            url = "",
+            logo = logo,
+            group = genres[genreKey]?.takeIf { it.isNotEmpty() },
+            tvgId = tvgId,
+            kind = kind,
+            cmd = cmd,
+            stalker = true,
+        )
+    }
+
+    private fun kindKey(kind: ChannelKind): String = when (kind) {
+        ChannelKind.LIVE -> "live"
+        ChannelKind.VOD -> "vod"
+        ChannelKind.SERIES -> "series"
+    }
+
+    private fun asInt(element: JsonElement?): Int {
+        val raw = element.text()?.trim() ?: return -1
+        return raw.toIntOrNull() ?: raw.toDoubleOrNull()?.toInt() ?: -1
+    }
+
+    private fun JsonObject.hasNonNull(key: String): Boolean {
+        val value = this[key]
+        return value != null && value !is JsonNull
+    }
+
+    companion object {
+        private const val TOKEN_TTL_MS = 10 * 60 * 1000L
+        private const val MAX_PAGES = 50
+        private const val STALKER_MAX_BYTES = 20 * 1024 * 1024
+        private val ITEM_KEYS = listOf("data", "results", "channels", "items")
+        private val WHITESPACE_RE = Regex("\\s+")
+        private val LINK_PREFIX_RE = Regex("^(?:ffmpeg|ffrt\\d*|ffmpegv\\d*|auto)\\s+", RegexOption.IGNORE_CASE)
+        private val HTTP_URL_RE = Regex("^https?://", RegexOption.IGNORE_CASE)
+        private const val STB_VER =
+            "ImageDescription: 0.2.18-r23-250; ImageDate: Fri Aug 31 10:56:56 EEST 2018; " +
+                "Portal version: 5.6.1; API Version: JS API version: 343; " +
+                "STB API version: 146; Player Engine version: 0x58c"
+    }
+}
+
+private fun JsonElement?.text(): String? {
+    if (this == null || this is JsonNull) return null
+    return (this as? JsonPrimitive)?.content
+}
+
+private fun JsonElement?.isTruthy(): Boolean {
+    if (this == null || this is JsonNull) return false
+    if (this is JsonObject || this is JsonArray) return true
+    val primitive = this as? JsonPrimitive ?: return false
+    if (primitive.isString) return primitive.content.isNotEmpty()
+    val content = primitive.content
+    if (content.equals("false", ignoreCase = true)) return false
+    val number = content.toDoubleOrNull()
+    return if (number != null) number != 0.0 else true
+}
+
+private fun JsonElement?.truthyString(): String? {
+    if (!isTruthy()) return null
+    return text()?.takeIf { it.isNotEmpty() }
+}
