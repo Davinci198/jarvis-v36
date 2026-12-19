@@ -12,8 +12,13 @@ export default function TabsLayout() {
   }, []);
   return (
     <Tabs
+      // Keep inactive tabs as plain React Native views (display:none) instead of
+      // detaching native RNScreens fragments. On Android Fabric, detaching a tab
+      // could leave its content area blank/white after switching tabs or resuming.
+      detachInactiveScreens={false}
       screenOptions={({ route }) => ({
         headerShown: false,
+        sceneStyle: { backgroundColor: theme.colors.bg },
         tabBarHideOnKeyboard: true,
         tabBarActiveTintColor: theme.colors.accent,
         tabBarInactiveTintColor: theme.colors.textDim,
