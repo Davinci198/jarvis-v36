@@ -267,6 +267,14 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
           timeoutMs: 120000,
         });
         const nextChannels = Array.isArray(data.channels) ? data.channels : [];
+        if (nextChannels.length === 0) {
+          const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+          throw new Error(
+            warnings.length
+              ? `Portalul nu a returnat canale: ${warnings[0]}`
+              : "Portalul nu a returnat niciun canal pentru acest MAC."
+          );
+        }
         await applyLoaded(nextChannels, {
           type: "stalker",
           portal: data.portal || portal,

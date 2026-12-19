@@ -86,6 +86,20 @@ npx expo prebuild --platform android --no-install --clean
 cd android && ./gradlew assembleRelease
 ```
 
+## Instalare pe Xiaomi TV Box
+
+1. Descarcă artifactul **`jarvis-iptv-apk`** din run-ul GitHub Actions (secțiunea Artifacts) și dezarhivează `app-release.apk`.
+2. Pornește backend-ul pe PC (sau orice device din rețeaua locală) cu `uvicorn server:app --host 0.0.0.0 --port 8000`.
+3. Instalează APK-ul: `adb connect <IP-tv-box>:5555` apoi `adb install -r app-release.apk` (sau copiază APK-ul pe USB).
+4. Deschide aplicația → tab **SRC** → pune în **SERVER URL** `http://<IP-PC>:8000` → **SAVE SERVER URL**.
+5. Alege modul **M3U**, **XTREAM** sau **STALKER MAC** și încarcă sursa. În lista de canale, OK pe card pornește player-ul intern; butonul **VLC** trimite stream-ul direct în VLC, **ALTE PLAYERE** deschide selectorul Android (MX Player, Kodi, Just Player etc.).
+
+## Limitări cunoscute
+
+- Seriile (Xtream/Stalker) apar în listă, dar nu rezolvă încă episoadele — afișează un mesaj clar la selectare.
+- Unele portaluri Stalker cer User-Agent/Referer la redare; dacă player-ul intern refuză, încearcă VLC.
+- Stream-urile MPEG-TS peste HTTP pot merge doar în VLC, nu în expo-video.
+
 ## Notă securitate
 
 - Backend-ul blochează schemele non-http(s), hostname-urile locale și IP-urile private/rezervate (inclusiv redirect-uri); `ALLOW_PRIVATE_URLS=1` relaxează doar dacă ai nevoie de surse din LAN.

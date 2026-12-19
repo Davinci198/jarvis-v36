@@ -57,6 +57,7 @@ ALLOWED_ORIGINS = ["*"] if _ORIGINS_RAW in ("", "*") else [o.strip() for o in _O
 
 MAX_URL_LENGTH = 4096
 MAX_M3U_BYTES = MAX_PLAYLIST_BYTES
+MAX_REQUEST_BYTES = 12 * 1024 * 1024
 MAX_FIELD_LENGTH = 512
 
 client = AsyncIOMotorClient(MONGO_URL, serverSelectionTimeoutMS=3000)
@@ -152,6 +153,10 @@ def _xtream_authenticate(host: str, username: str, password: str) -> Dict[str, A
 @app.middleware("http")
 async def api_key_middleware(request: Request, call_next):
     path = request.url.path
+    if request.method in ("POST", "PUT", "PATCH"):
+        content_length = request.headers.get("content-length", "")
+        if content_length.isdigit() and int(content_length) > MAX_REQUEST_BYTES:
+            return JSONResponse(status_code=413, content={"detail": "Request body is too large"})
     if API_KEY and path.startswith("/api") and path != "/api/":
         supplied = request.headers.get("x-api-key", "")
         if not hmac.compare_digest(supplied, API_KEY):
