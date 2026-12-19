@@ -40,6 +40,7 @@ export default function SourcesScreen() {
   const [mode, setMode] = useState<Mode>("m3u_url");
   const [serverUrl, setServerUrl] = useState(backendUrl);
   const [m3uUrl, setM3uUrl] = useState("");
+  const [m3uMac, setM3uMac] = useState("");
   const [host, setHost] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -104,8 +105,18 @@ export default function SourcesScreen() {
           showToast("Provide an M3U URL");
           return;
         }
-        log.info("SOURCES_ACTION", "loading m3u url", safeUrl(m3uUrl.trim()));
-        await loadM3UUrl(m3uUrl.trim());
+        const optionalMac = m3uMac.trim().toUpperCase();
+        if (optionalMac && !MAC_RE.test(optionalMac)) {
+          showToast("MAC invalid (format AA:BB:CC:DD:EE:FF)");
+          return;
+        }
+        log.info(
+          "SOURCES_ACTION",
+          "loading m3u url",
+          safeUrl(m3uUrl.trim()),
+          `mac=${optionalMac ? "set" : "none"}`
+        );
+        await loadM3UUrl(m3uUrl.trim(), optionalMac || undefined);
         showToast("Playlist loaded");
       } else if (mode === "xtream") {
         if (!host.trim() || !username.trim() || !password.trim()) {
@@ -177,7 +188,7 @@ export default function SourcesScreen() {
 
   const sourceLabel = (() => {
     if (!source) return null;
-    if (source.type === "m3u_url") return `M3U · ${source.url}`;
+    if (source.type === "m3u_url") return `M3U${source.mac ? " + MAC" : ""} · ${source.url}`;
     if (source.type === "m3u_file") return "M3U · LOCAL FILE";
     if (source.type === "xtream") return `XTREAM · ${source.username}@${source.host}`;
     return `STALKER · ${source.mac} @ ${source.portal}`;
@@ -294,6 +305,22 @@ export default function SourcesScreen() {
               autoCorrect={false}
               keyboardType="url"
             />
+            <Text style={s.fieldLabel}>MAC ADDRESS (OPȚIONAL PENTRU M3U CU MAC)</Text>
+            <TextInput
+              testID="m3u-mac-input"
+              value={m3uMac}
+              onChangeText={setM3uMac}
+              placeholder="00:1A:79:12:34:56"
+              placeholderTextColor={theme.colors.textMuted}
+              style={s.input}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              maxLength={17}
+            />
+            <Text style={s.formHint}>
+              Completează MAC-ul doar dacă linkul M3U îl cere (portal/MAG). Se trimite împreună cu
+              User-Agent de MAG către serverul linkului; altfel lasă gol.
+            </Text>
             <FPressable
               testID="load-m3u-url-btn"
               onPress={onSubmit}

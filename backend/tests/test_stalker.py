@@ -14,6 +14,35 @@ from stalker import (
 )
 
 
+def test_mag_request_headers_from_explicit_mac():
+    headers = stalker.mag_request_headers(
+        "http://portal.example:8080/get.php?type=m3u_plus",
+        "00:1a:79:c0:7a:34",
+    )
+    assert "Mag200" in headers["User-Agent"]
+    assert headers["Referer"] == "http://portal.example:8080/c/"
+    assert headers["Cookie"] == "mac=00:1A:79:C0:7A:34; stb_lang=en; timezone=Europe/Bucharest"
+
+
+def test_mag_request_headers_detects_mac_inside_mangled_url():
+    url = (
+        "http://portal.example:8080/get.php?username=play&password=live.php"
+        "?mac=00:1A:79:C0:7A:34&stream=1&type=m3u_plus"
+    )
+    headers = stalker.mag_request_headers(url)
+    assert "mac=00:1A:79:C0:7A:34" in headers["Cookie"]
+    assert headers["Referer"] == "http://portal.example:8080/c/"
+
+
+def test_mag_request_headers_plain_url_returns_empty():
+    assert stalker.mag_request_headers("https://example.com/playlist.m3u") == {}
+
+
+def test_mag_request_headers_rejects_invalid_explicit_mac():
+    with pytest.raises(StalkerError):
+        stalker.mag_request_headers("https://example.com/p.m3u", "not-a-mac")
+
+
 class FakeResp:
     def __init__(self, payload):
         self._raw = json.dumps(payload).encode("utf-8")

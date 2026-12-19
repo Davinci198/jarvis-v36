@@ -13,7 +13,7 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlencode, urlparse, urlunparse
+from urllib.parse import unquote, urlencode, urlparse, urlunparse
 
 try:  # package import (pytest backend.tests)
     from .security import FetchError, UnsafeURLError, response_text, safe_get, validate_public_url
@@ -21,6 +21,7 @@ except ImportError:  # module import (cd backend && uvicorn server:app)
     from security import FetchError, UnsafeURLError, response_text, safe_get, validate_public_url
 
 MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}([:\-][0-9A-Fa-f]{2}){5}$")
+URL_MAC_RE = re.compile(r"(?:^|[?&])mac=([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})", re.IGNORECASE)
 STALKER_UA = (
     "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 "
     "(KHTML, like Gecko) Mag200 stbapp ver: 2 rev: 250 Safari/533.3"
@@ -84,6 +85,33 @@ def _device_ids(mac: str) -> Tuple[str, str, str]:
     device_id = hashlib.sha256(mac.encode("utf-8")).hexdigest().upper()
     device_id2 = hashlib.sha256((mac + sn).encode("utf-8")).hexdigest().upper()
     return sn, device_id, device_id2
+
+
+def mag_request_headers(url: str, mac: Optional[str] = None) -> Dict[str, str]:
+    """Build MAG/Stalker headers for playlist URLs gated by a MAC address.
+
+    Accepts an explicit MAC or auto-detects one from the URL query (including
+    copy-pasted URLs where `?mac=...` is embedded after another `?`). Returns
+    an empty dict when no valid MAC is present so ordinary M3U URLs stay
+    untouched.
+    """
+    resolved: Optional[str] = None
+    if mac:
+        resolved = normalize_mac(mac)
+    else:
+        match = URL_MAC_RE.search(unquote(url))
+        if match:
+            resolved = match.group(1).replace("-", ":").upper()
+    if not resolved:
+        return {}
+    parsed = urlparse(url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    return {
+        "User-Agent": STALKER_UA,
+        "Referer": origin + "/c/",
+        "X-User-Agent": "Model: MAG250; Link: WiFi",
+        "Cookie": f"mac={resolved}; stb_lang=en; timezone=Europe/Bucharest",
+    }
 
 
 def _headers(portal: Portal, mac: str, token: Optional[str]) -> Dict[str, str]:

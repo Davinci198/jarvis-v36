@@ -96,6 +96,35 @@ def test_parse_url_success(client, monkeypatch):
     assert r.json()["count"] == 3
 
 
+def test_parse_url_with_mac_sends_mag_headers(client, monkeypatch):
+    captured = {}
+    resp = FakeHTTPResponse()
+    resp.content = SAMPLE_M3U.encode("latin-1")
+
+    def fake_get(url, **kwargs):
+        captured.update(kwargs)
+        return resp
+
+    monkeypatch.setattr(jarvis_server, "safe_get", fake_get)
+    r = client.post(
+        "/api/playlist/parse",
+        json={"url": "https://93.184.216.34/get.php?type=m3u_plus", "mac": "00:1a:79:c0:7a:34"},
+    )
+    assert r.status_code == 200
+    headers = captured["headers"]
+    assert "Mag200" in headers["User-Agent"]
+    assert "mac=00:1A:79:C0:7A:34" in headers["Cookie"]
+
+
+def test_parse_url_rejects_invalid_mac(client):
+    r = client.post(
+        "/api/playlist/parse",
+        json={"url": "https://93.184.216.34/pl.m3u", "mac": "bad-mac"},
+    )
+    assert r.status_code == 400
+    assert "MAC" in r.json()["detail"]
+
+
 # ---- Xtream ----
 
 def test_xtream_login_rejects_bad_credentials(client, monkeypatch):

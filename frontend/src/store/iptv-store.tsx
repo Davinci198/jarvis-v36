@@ -26,7 +26,7 @@ export type Channel = {
 };
 
 export type SourceConfig =
-  | { type: "m3u_url"; url: string; sourceId: string }
+  | { type: "m3u_url"; url: string; mac?: string; sourceId: string }
   | { type: "m3u_file"; url: string; sourceId: string }
   | {
       type: "xtream";
@@ -97,7 +97,7 @@ type IPTVContextType = {
   favorites: string[];
   loading: boolean;
   loadError: string | null;
-  loadM3UUrl: (url: string) => Promise<void>;
+  loadM3UUrl: (url: string, mac?: string) => Promise<void>;
   loadXtream: (host: string, username: string, password: string) => Promise<void>;
   loadStalker: (portal: string, mac: string) => Promise<void>;
   loadM3URaw: (content: string) => Promise<void>;
@@ -249,14 +249,21 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loadM3UUrl = useCallback(
-    async (url: string) => {
-      log.info("LOAD_M3U_URL_START", `url=${safeUrl(url)}`, `backend=${backendUrl ? safeUrl(backendUrl) : "(empty)"}`);
+    async (url: string, mac?: string) => {
+      log.info(
+        "LOAD_M3U_URL_START",
+        `url=${safeUrl(url)}`,
+        `mac=${mac ? `${mac.slice(0, 8)}:…:${mac.slice(-5)}` : "(none)"}`,
+        `backend=${backendUrl ? safeUrl(backendUrl) : "(empty)"}`
+      );
       setLoading(true);
       setLoadError(null);
       try {
+        const body: { url: string; mac?: string } = { url };
+        if (mac) body.mac = mac;
         const data = await apiRequest<ChannelsResponse>(backendUrl, "/api/playlist/parse", {
           method: "POST",
-          body: { url },
+          body,
           timeoutMs: 90000,
         });
         const nextChannels = Array.isArray(data.channels) ? data.channels : [];
@@ -264,6 +271,7 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
         await applyLoaded(nextChannels, {
           type: "m3u_url",
           url,
+          ...(mac ? { mac } : {}),
           sourceId: data.source_id,
         });
       } catch (error: any) {
@@ -349,7 +357,8 @@ export function IPTVProvider({ children }: { children: React.ReactNode }) {
         const data = await apiRequest<StalkerResponse>(backendUrl, "/api/stalker/load", {
           method: "POST",
           body: { portal, mac },
-          timeoutMs: 120000,
+          // Large portals (15k+ channels) can take a few minutes on first load.
+          timeoutMs: 420000,
         });
         const nextChannels = Array.isArray(data.channels) ? data.channels : [];
         log.info(

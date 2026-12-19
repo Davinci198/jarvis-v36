@@ -29,7 +29,13 @@ try:  # package import
         safe_get,
         validate_public_url,
     )
-    from .stalker import StalkerError, load_stalker, resolve_stalker_link
+    from .stalker import (
+        StalkerError,
+        load_stalker,
+        mag_request_headers,
+        normalize_mac,
+        resolve_stalker_link,
+    )
 except ImportError:  # cd backend && uvicorn server:app
     from m3u import parse_m3u
     from security import (
@@ -40,7 +46,13 @@ except ImportError:  # cd backend && uvicorn server:app
         safe_get,
         validate_public_url,
     )
-    from stalker import StalkerError, load_stalker, resolve_stalker_link
+    from stalker import (
+        StalkerError,
+        load_stalker,
+        mag_request_headers,
+        normalize_mac,
+        resolve_stalker_link,
+    )
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -82,6 +94,7 @@ api_router = APIRouter(prefix="/api")
 
 class M3UParseRequest(BaseModel):
     url: str = Field(min_length=4, max_length=MAX_URL_LENGTH)
+    mac: Optional[str] = Field(default=None, max_length=32)
     source_id: Optional[str] = Field(default=None, max_length=128)
 
 
@@ -175,15 +188,30 @@ async def root():
 async def parse_playlist_from_url(req: M3UParseRequest):
     try:
         url = validate_public_url(req.url)
+        mac = normalize_mac(req.mac) if req.mac else None
 
         def fetch() -> str:
-            response = safe_get(url, timeout=30, max_bytes=MAX_M3U_BYTES)
+            # M3U-with-MAC links (URL or optional MAC field) need MAG headers.
+            headers = mag_request_headers(url, mac)
+            response = safe_get(
+                url,
+                headers=headers or None,
+                timeout=30,
+                max_bytes=MAX_M3U_BYTES,
+            )
             return response_text(response)
 
         try:
             content = await asyncio.to_thread(fetch)
         except FetchError as exc:
-            raise HTTPException(status_code=502, detail=f"Failed to fetch playlist: {exc}") from exc
+            detail = f"Failed to fetch playlist: {exc}"
+            low_url = url.lower()
+            if "get.php" in low_url and any(code in str(exc) for code in ("454", "512")):
+                detail += (
+                    " — linkul get.php nu acceptă acest MAC/user; pentru liste cu MAC "
+                    "folosește modul STALKER MAC (portal + MAC)."
+                )
+            raise HTTPException(status_code=502, detail=detail) from exc
         channels = parse_m3u(content)
         source_id = req.source_id or str(uuid.uuid4())
         doc = {
@@ -199,7 +227,7 @@ async def parse_playlist_from_url(req: M3UParseRequest):
         return {"source_id": source_id, "count": len(channels), "channels": channels}
     except HTTPException:
         raise
-    except UnsafeURLError as exc:
+    except (UnsafeURLError, StalkerError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("Parse error")

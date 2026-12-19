@@ -4,7 +4,7 @@ IPTV HUD player pentru Android TV / Xiaomi TV Box și telefon: playlist-uri **M3
 
 ## Ce știe să facă
 
-- Încarcă surse: M3U din URL, fișier `.m3u` local, Xtream (host/user/par), **Stalker Portal cu MAC** (`portal.php` / `server/load.php`).
+- Încarcă surse: M3U din URL (cu câmp **MAC opțional** pentru linkuri M3U cu MAC — trimite User-Agent/Referer/Cookie de MAG), fișier `.m3u` local, Xtream (host/user/par), **Stalker Portal cu MAC** (`portal.php` / `server/load.php`).
 - Liste Live / VOD / Serii cu căutare, filtre pe categorii și favorite (ID-uri stabile pentru M3U, deci favoritele rezistă la re-încărcare).
 - Player intern (expo-video, HLS) + butoane **VLC** și **ALTE PLAYERE** (chooser Android: VLC, MX Player, Kodi, Just Player etc.).
 - Navigare cu telecomanda (D-pad) pentru Android TV: inel de focus vizibil, butoane focusabile, `play/pause` de pe telecomandă.
@@ -92,7 +92,7 @@ cd android && ./gradlew assembleRelease
 2. Pornește backend-ul pe PC (sau orice device din rețeaua locală) cu `uvicorn server:app --host 0.0.0.0 --port 8000`.
 3. Instalează APK-ul: `adb connect <IP-tv-box>:5555` apoi `adb install -r app-release.apk` (sau copiază APK-ul pe USB).
 4. Deschide aplicația → tab **SRC** → pune în **SERVER URL** `http://<IP-PC>:8000` → **SAVE SERVER URL**.
-5. Alege modul **M3U**, **XTREAM** sau **STALKER MAC** și încarcă sursa. În lista de canale, OK pe card pornește player-ul intern; butonul **VLC** trimite stream-ul direct în VLC, **ALTE PLAYERE** deschide selectorul Android (MX Player, Kodi, Just Player etc.).
+5. Alege modul **M3U**, **XTREAM** sau **STALKER MAC** și încarcă sursa. La M3U poți completa și un **MAC opțional** dacă linkul e unul „M3U cu MAC” (portal MAG). În lista de canale, OK pe card pornește player-ul intern; butonul **VLC** trimite stream-ul direct în VLC, **ALTE PLAYERE** deschide selectorul Android (MX Player, Kodi, Just Player etc.).
 
 ## Limitări cunoscute
 
