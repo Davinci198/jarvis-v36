@@ -1,0 +1,72 @@
+package com.jarvis.iptv.data.model
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+enum class ChannelKind { LIVE, VOD, SERIES }
+
+@Serializable
+data class Channel(
+    val id: String,
+    val name: String,
+    val url: String = "",
+    val logo: String? = null,
+    val group: String? = null,
+    val tvgId: String? = null,
+    val kind: ChannelKind,
+    val streamId: String? = null,
+    val seriesId: String? = null,
+    val cmd: String? = null,
+    val stalker: Boolean = false,
+)
+
+@Serializable
+sealed interface SourceConfig {
+    val sourceId: String
+
+    @Serializable
+    @SerialName("m3u_url")
+    data class M3uUrl(
+        val url: String,
+        val mac: String? = null,
+        override val sourceId: String,
+    ) : SourceConfig
+
+    @Serializable
+    @SerialName("m3u_file")
+    data class M3uFile(
+        val url: String = "local-file",
+        override val sourceId: String,
+    ) : SourceConfig
+
+    @Serializable
+    @SerialName("xtream")
+    data class Xtream(
+        val host: String,
+        val username: String,
+        val password: String,
+        override val sourceId: String,
+    ) : SourceConfig
+
+    @Serializable
+    @SerialName("stalker")
+    data class Stalker(
+        val portal: String,
+        val mac: String,
+        override val sourceId: String,
+    ) : SourceConfig
+}
+
+enum class SourceMode { M3U_URL, XTREAM, STALKER }
+
+@Serializable
+data class FormDraft(
+    val mode: SourceMode = SourceMode.M3U_URL,
+    val m3uUrl: String = "",
+    val m3uMac: String = "",
+    val host: String = "",
+    val username: String = "",
+    val password: String = "",
+    val portal: String = "",
+    val mac: String = "",
+)
