@@ -16,6 +16,7 @@ import { File as ExpoFile } from "expo-file-system";
 import { theme } from "@/src/theme";
 import { useIPTV } from "@/src/store/iptv-store";
 import { FPressable } from "@/src/components/FPressable";
+import { log, safeUrl } from "@/src/utils/log";
 
 type Mode = "m3u_url" | "xtream" | "stalker";
 const MAC_RE = /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/;
@@ -50,27 +51,60 @@ export default function SourcesScreen() {
     setServerUrl(backendUrl);
   }, [backendUrl]);
 
+  useEffect(() => {
+    log.info(
+      "SOURCES_SCREEN",
+      "mounted",
+      `backend=${backendUrl ? safeUrl(backendUrl) : "(empty)"}`,
+      `channels=${channels.length}`,
+      `source=${source ? source.type : "none"}`
+    );
+    return () => {
+      log.info("SOURCES_SCREEN", "unmounted");
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (loadError) log.error("SOURCES_SCREEN", "loadError changed", loadError);
+  }, [loadError]);
+
   const showToast = (msg: string) => {
+    log.info("TOAST", msg);
     setToast(msg);
     setTimeout(() => setToast(null), 2500);
   };
 
   const onSaveServer = async () => {
+    log.info("SOURCES_ACTION", "save server pressed", `raw=${serverUrl ? safeUrl(serverUrl.trim()) : "(empty)"}`);
     if (!serverUrl.trim()) {
       showToast("Completează URL-ul serverului");
       return;
     }
-    await setBackendUrl(serverUrl.trim());
-    showToast("Server URL salvat");
+    try {
+      await setBackendUrl(serverUrl.trim());
+      showToast("Server URL salvat");
+    } catch (e: any) {
+      log.error("SOURCES_ACTION", "save server failed", e);
+      showToast(e?.message || "Save failed");
+    }
   };
 
   const onSubmit = async () => {
+    log.info(
+      "SOURCES_ACTION",
+      "submit pressed",
+      `mode=${mode}`,
+      `loading=${String(loading)}`,
+      `backend=${backendUrl ? safeUrl(backendUrl) : "(empty)"}`
+    );
     try {
       if (mode === "m3u_url") {
         if (!m3uUrl.trim()) {
           showToast("Provide an M3U URL");
           return;
         }
+        log.info("SOURCES_ACTION", "loading m3u url", safeUrl(m3uUrl.trim()));
         await loadM3UUrl(m3uUrl.trim());
         showToast("Playlist loaded");
       } else if (mode === "xtream") {
@@ -78,6 +112,7 @@ export default function SourcesScreen() {
           showToast("Fill in all Xtream fields");
           return;
         }
+        log.info("SOURCES_ACTION", "loading xtream", `host=${safeUrl(host.trim())}`, `user=${username.trim()}`);
         await loadXtream(host.trim(), username.trim(), password.trim());
         showToast("Xtream synced");
       } else {
@@ -89,34 +124,47 @@ export default function SourcesScreen() {
           showToast("MAC invalid (format AA:BB:CC:DD:EE:FF)");
           return;
         }
+        log.info("SOURCES_ACTION", "loading stalker", `portal=${safeUrl(portal.trim())}`);
         await loadStalker(portal.trim(), mac.trim());
         showToast("Stalker portal synced");
       }
     } catch (e: any) {
-      showToast(e.message || "Load failed");
+      log.error("SOURCES_ACTION", "submit failed", e);
+      showToast(e?.message || "Load failed");
     }
   };
 
   const onPickFile = async () => {
+    log.info("SOURCES_ACTION", "pick file pressed");
     try {
       const res = await DocumentPicker.getDocumentAsync({
         type: ["audio/x-mpegurl", "application/x-mpegurl", "*/*"],
         copyToCacheDirectory: true,
       });
+      log.info(
+        "SOURCES_ACTION",
+        "document picker result",
+        `canceled=${String(Boolean(res.canceled))}`,
+        `assets=${res.assets?.length ?? 0}`
+      );
       if (res.canceled || !res.assets?.[0]) return;
       const asset = res.assets[0];
+      log.info("SOURCES_ACTION", "picked asset", `name=${asset.name}`, `size=${asset.size ?? "?"}`, `uri=${safeUrl(asset.uri)}`);
       let text: string;
       try {
         // file:// URIs must be read with expo-file-system, not fetch().
         text = await new ExpoFile(asset.uri).text();
-      } catch {
+      } catch (fileError) {
+        log.warn("SOURCES_ACTION", "ExpoFile read failed, falling back to fetch", fileError);
         const r = await fetch(asset.uri);
         text = await r.text();
       }
+      log.info("SOURCES_ACTION", "file read ok", `chars=${text.length}`);
       await loadM3URaw(text);
       showToast("File parsed");
     } catch (e: any) {
-      showToast(e.message || "File parse failed");
+      log.error("SOURCES_ACTION", "pick file failed", e);
+      showToast(e?.message || "File parse failed");
     }
   };
 
@@ -220,7 +268,10 @@ export default function SourcesScreen() {
             <FPressable
               key={value}
               testID={`mode-${value}`}
-              onPress={() => setMode(value)}
+              onPress={() => {
+                log.info("SOURCES_ACTION", "mode selected", value);
+                setMode(value);
+              }}
               style={[s.modeBtn, mode === value && s.modeBtnActive]}
             >
               <Text style={[s.modeText, mode === value && s.modeTextActive]}>{label}</Text>

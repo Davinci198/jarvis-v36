@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { theme } from "@/src/theme";
 import { useIPTV, Channel } from "@/src/store/iptv-store";
 import { FPressable } from "@/src/components/FPressable";
+import { log } from "@/src/utils/log";
 
 type Props = {
   kind: "live" | "vod" | "series" | "favorites";
@@ -31,7 +32,22 @@ export function ChannelListScreen({ kind, title }: Props) {
   const [activeGroup, setActiveGroup] = useState<string>("ALL");
   const [notice, setNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    log.info(
+      "CHANNEL_SCREEN",
+      "mounted",
+      `kind=${kind}`,
+      `channels=${channels.length}`,
+      `source=${source ? source.type : "none"}`
+    );
+    return () => {
+      log.info("CHANNEL_SCREEN", "unmounted", `kind=${kind}`);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind]);
+
   const showNotice = (message: string) => {
+    log.info("CHANNEL_NOTICE", message);
     setNotice(message);
     setTimeout(() => setNotice(null), 3000);
   };
@@ -59,6 +75,13 @@ export function ChannelListScreen({ kind, title }: Props) {
   }, [base, search, activeGroup]);
 
   const onPlay = (c: Channel) => {
+    log.info(
+      "CHANNEL_PLAY_PRESS",
+      `name=${c.name}`,
+      `kind=${c.kind}`,
+      `hasUrl=${String(Boolean(c.url))}`,
+      `hasCmd=${String(Boolean(c.cmd))}`
+    );
     if (!c.url && !c.cmd) {
       if (c.kind === "series") {
         showNotice(`„${c.name}” — seriile nu au episoade încă. Alege Live sau VOD.`);

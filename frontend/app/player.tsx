@@ -15,6 +15,7 @@ import { theme } from "@/src/theme";
 import { useIPTV, Channel } from "@/src/store/iptv-store";
 import { FPressable } from "@/src/components/FPressable";
 import { openInVlc, openWithChooser } from "@/src/utils/externalPlayer";
+import { log, safeUrl } from "@/src/utils/log";
 
 function maskStreamUrl(url: string): string {
   try {
@@ -53,9 +54,26 @@ function PlayerView({ channel, streamUrl, topInset, onBack }: PlayerViewProps) {
   });
 
   useEffect(() => {
+    log.info(
+      "PLAYER_VIEW_MOUNT",
+      `name=${channel.name}`,
+      `kind=${channel.kind}`,
+      `url=${safeUrl(streamUrl)}`
+    );
+    return () => {
+      log.info("PLAYER_VIEW_UNMOUNT", `name=${channel.name}`);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     if (!player) return;
     const sub = player.addListener("statusChange", (event: any) => {
       const status = event?.status || "";
+      log.info("PLAYER_STATUS", `status=${String(status)}`);
+      if (status === "error") {
+        log.error("PLAYER_STATUS_ERROR", `event=${JSON.stringify(event)}`);
+      }
       setEngineStatus(String(status).toUpperCase());
       if (status === "error") {
         setErrorMsg("Stream playback failed — codec/format unsupported on this device.");
@@ -78,10 +96,17 @@ function PlayerView({ channel, streamUrl, topInset, onBack }: PlayerViewProps) {
 
   const launchExternal = useCallback(
     async (target: "vlc" | "chooser") => {
+      log.info("EXTERNAL_PLAYER_PRESS", `target=${target}`, `url=${safeUrl(streamUrl)}`);
       setExternalNotice(null);
-      const result = target === "vlc" ? await openInVlc(streamUrl) : await openWithChooser(streamUrl);
-      if (!result.launched) {
-        setExternalNotice(result.error || "Nu am găsit un player extern instalat.");
+      try {
+        const result = target === "vlc" ? await openInVlc(streamUrl) : await openWithChooser(streamUrl);
+        log.info("EXTERNAL_PLAYER_RESULT", `target=${target}`, `launched=${String(result.launched)}`, result.error || "");
+        if (!result.launched) {
+          setExternalNotice(result.error || "Nu am găsit un player extern instalat.");
+        }
+      } catch (error: any) {
+        log.error("EXTERNAL_PLAYER_ERR", `target=${target}`, error);
+        setExternalNotice(error?.message || "Player extern indisponibil.");
       }
     },
     [streamUrl]
@@ -232,6 +257,12 @@ export default function PlayerScreen() {
 
   useEffect(() => {
     let cancelled = false;
+    log.info(
+      "PLAYER_SCREEN",
+      "effect",
+      `channel=${activeChannel ? activeChannel.name : "none"}`,
+      `attempt=${attempt}`
+    );
     if (!activeChannel) {
       setStreamUrl(null);
       return;
@@ -241,8 +272,10 @@ export default function PlayerScreen() {
     (async () => {
       try {
         const url = await resolveStreamUrl(activeChannel);
+        log.info("PLAYER_STREAM_RESOLVED", `name=${activeChannel.name}`, safeUrl(url));
         if (!cancelled) setStreamUrl(url);
       } catch (error: any) {
+        log.error("PLAYER_STREAM_RESOLVE_ERR", `name=${activeChannel.name}`, error);
         if (!cancelled) setResolveError(error?.message || "Stream indisponibil");
       }
     })();

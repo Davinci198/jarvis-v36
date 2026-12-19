@@ -1,5 +1,6 @@
 // Open a stream in an external Android player (VLC first, then chooser).
 import { Linking, Platform } from "react-native";
+import { log, safeUrl } from "@/src/utils/log";
 
 export const VLC_PACKAGE = "org.videolan.vlc";
 
@@ -8,12 +9,24 @@ type LaunchResult = { launched: boolean; error?: string };
 const ACTION_VIEW = "android.intent.action.VIEW";
 
 function launchAndroidIntent(url: string, packageName?: string, timeoutMs = 900): Promise<LaunchResult> {
+  log.info(
+    "INTENT_LAUNCH",
+    `package=${packageName || "(chooser)"}`,
+    `url=${safeUrl(url)}`,
+    `timeoutMs=${timeoutMs}`
+  );
   return new Promise((resolve) => {
     let settled = false;
     const finish = (result: LaunchResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      log.info(
+        "INTENT_RESULT",
+        `package=${packageName || "(chooser)"}`,
+        `launched=${String(result.launched)}`,
+        result.error || ""
+      );
       resolve(result);
     };
     // If no rejection arrives quickly, the player is opening (the native
@@ -34,10 +47,12 @@ function launchAndroidIntent(url: string, packageName?: string, timeoutMs = 900)
 }
 
 async function openViaLinking(url: string): Promise<LaunchResult> {
+  log.info("LINKING_OPEN", safeUrl(url));
   try {
     await Linking.openURL(url);
     return { launched: true };
   } catch (error: any) {
+    log.error("LINKING_OPEN_ERR", error);
     return { launched: false, error: String(error?.message || error) };
   }
 }

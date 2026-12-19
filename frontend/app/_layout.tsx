@@ -9,12 +9,38 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { useIconFonts } from "@/src/hooks/use-icon-fonts";
 import { IPTVProvider } from "@/src/store/iptv-store";
+import { RouteErrorBoundary } from "@/src/components/RouteErrorBoundary";
+import { log } from "@/src/utils/log";
+
+// Log every uncaught JS error to logcat before the default handler runs.
+type GlobalWithErrorUtils = typeof globalThis & {
+  __jarvisErrorHandlerInstalled?: boolean;
+  ErrorUtils?: {
+    getGlobalHandler?: () => (error: Error, isFatal?: boolean) => void;
+    setGlobalHandler?: (handler: (error: Error, isFatal?: boolean) => void) => void;
+  };
+};
+const globalWithErrors = globalThis as GlobalWithErrorUtils;
+if (globalWithErrors.ErrorUtils?.setGlobalHandler && !globalWithErrors.__jarvisErrorHandlerInstalled) {
+  globalWithErrors.__jarvisErrorHandlerInstalled = true;
+  const previousHandler = globalWithErrors.ErrorUtils.getGlobalHandler?.();
+  globalWithErrors.ErrorUtils.setGlobalHandler((error, isFatal) => {
+    log.error("JS_FATAL", `fatal=${String(Boolean(isFatal))}`, error);
+    previousHandler?.(error, isFatal);
+  });
+}
+
+log.info("BOOT", "root layout module loaded");
 
 // Keep the native splash visible from cold start until icon fonts register.
 // Required because @expo/vector-icons' componentDidMount fallback fires
 // Font.loadAsync against a broken vendor path if any <Icon> mounts before
 // the family is registered — which throws on Android Expo Go.
 SplashScreen.preventAutoHideAsync();
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => Promise<void> }) {
+  return <RouteErrorBoundary error={error} retry={retry} />;
+}
 
 export default function RootLayout() {
   const [iconsLoaded, iconsError] = useIconFonts();
@@ -27,7 +53,17 @@ export default function RootLayout() {
   const error = iconsError || monoError;
 
   useEffect(() => {
+    log.info(
+      "BOOT",
+      `fonts iconsLoaded=${String(iconsLoaded)} monoLoaded=${String(monoLoaded)} error=${String(Boolean(error))}`
+    );
+    if (iconsError) log.error("BOOT", "icon fonts error", iconsError);
+    if (monoError) log.error("BOOT", "mono fonts error", monoError);
+  }, [iconsLoaded, monoLoaded, error, iconsError, monoError]);
+
+  useEffect(() => {
     if (loaded || error) {
+      log.info("BOOT", "splash hide");
       SplashScreen.hideAsync();
     }
   }, [loaded, error]);

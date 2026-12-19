@@ -1,10 +1,15 @@
 import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import { useEffect } from "react";
 import { Platform, View, StyleSheet } from "react-native";
 import { theme } from "@/src/theme";
 import { FPressable } from "@/src/components/FPressable";
+import { log } from "@/src/utils/log";
 
 export default function TabsLayout() {
+  useEffect(() => {
+    log.info("TABS_LAYOUT", "mounted");
+  }, []);
   return (
     <Tabs
       screenOptions={({ route }) => ({
