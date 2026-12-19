@@ -1,0 +1,213 @@
+package com.jarvis.iptv.data.storage
+
+import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.data.model.SourceMode
+import com.jarvis.iptv.data.remote.XtreamUrls
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class EncryptedSourceStorageTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private class FakeCrypto : Crypto {
+        override fun encrypt(plain: ByteArray): ByteArray =
+            ByteArray(plain.size) { i -> (plain[i].toInt() xor 0x5A).toByte() }
+
+        override fun decrypt(cipher: ByteArray): ByteArray =
+            ByteArray(cipher.size) { i -> (cipher[i].toInt() xor 0x5A).toByte() }
+    }
+
+    private class MapKeyValueStore : KeyValueStore {
+        val values = mutableMapOf<String, String>()
+
+        override fun get(key: String): String? = values[key]
+
+        override fun put(key: String, value: String) {
+            values[key] = value
+        }
+
+        override fun remove(key: String) {
+            values.remove(key)
+        }
+    }
+
+    private fun newStorage(
+        crypto: Crypto = FakeCrypto(),
+        prefs: KeyValueStore = MapKeyValueStore(),
+        filesDir: File = tempFolder.root,
+    ) = EncryptedSourceStorage(crypto, prefs, filesDir, Dispatchers.Unconfined)
+
+    @Test
+    fun roundTripsEncryptedSourceDraftChannelsFavorites() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val portal = "http://portal.example:8080/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val source = SourceConfig.Stalker(portal = portal, mac = mac, sourceId = "stalker-1")
+        val draft = FormDraft(
+            mode = SourceMode.STALKER,
+            m3uUrl = "http://m3u.example/list.m3u",
+            m3uMac = "00:1A:79:11:22:33",
+            host = "http://portal.example:8080",
+            username = "alice",
+            password = "s3cr3t",
+            portal = portal,
+            mac = mac,
+        )
+        val channels = (0 until 5000).map { i ->
+            Channel(
+                id = "ch-$i",
+                name = if (i == 0) "Canal Secret One" else "Channel $i",
+                url = if (i == 0) {
+                    "http://portal.example:8080/live/secret/1.ts"
+                } else {
+                    "http://portal.example:8080/live/$i.ts"
+                },
+                logo = if (i % 2 == 0) "http://portal.example:8080/logo/$i.png" else null,
+                group = if (i % 3 == 0) "News" else "Sports",
+                tvgId = "tvg-$i",
+                kind = when (i % 3) {
+                    0 -> ChannelKind.LIVE
+                    1 -> ChannelKind.VOD
+                    else -> ChannelKind.SERIES
+                },
+                streamId = "stream-$i",
+                seriesId = if (i % 3 == 2) "series-$i" else null,
+                cmd = if (i % 5 == 0) "cmd-$i" else null,
+                stalker = i % 7 == 0,
+            )
+        }
+        val favorites = setOf("ch-0", "ch-17", "ch-4999")
+
+        storage.saveSource(source)
+        storage.saveDraft(draft)
+        storage.saveChannels(source, channels)
+        storage.saveFavorites(favorites)
+
+        val loaded = newStorage(prefs = prefs).loadAll()
+
+        assertEquals(source, loaded.source)
+        assertEquals(draft, loaded.draft)
+        assertEquals(channels, loaded.channels)
+        assertEquals(favorites, loaded.favorites)
+        assertEquals(5000, loaded.channels.size)
+
+        val channelsFile = File(tempFolder.root, "channels.enc")
+        assertTrue(channelsFile.exists())
+        val rawFile = channelsFile.readBytes().toString(Charsets.ISO_8859_1)
+        val rawPrefs = prefs.values.values.joinToString("\n")
+        val storedText = rawFile + "\n" + rawPrefs
+        assertFalse(storedText.contains("00:1A:79"))
+        assertFalse(storedText.contains(portal))
+        assertFalse(storedText.contains("Canal Secret One"))
+    }
+
+    @Test
+    fun xtreamCredentialsAreRedactedBeforeEncryption() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val source = SourceConfig.Xtream(
+            host = "http://h",
+            username = "u",
+            password = "p",
+            sourceId = "xtream-1",
+        )
+        val channel = Channel(
+            id = "xt-1",
+            name = "Xtream One",
+            url = "http://h/live/u/p/1.m3u8",
+            kind = ChannelKind.LIVE,
+        )
+
+        storage.saveSource(source)
+        storage.saveChannels(source, listOf(channel))
+
+        val loaded = newStorage(prefs = prefs).loadAll()
+
+        assertEquals(source, loaded.source)
+        assertEquals(listOf(channel), loaded.channels)
+        assertEquals("http://h/live/u/p/1.m3u8", loaded.channels.single().url)
+
+        val decrypted = FakeCrypto()
+            .decrypt(File(tempFolder.root, "channels.enc").readBytes())
+            .toString(Charsets.UTF_8)
+        assertTrue(decrypted.contains(XtreamUrls.USER_TOKEN))
+        assertTrue(decrypted.contains(XtreamUrls.PASS_TOKEN))
+        assertTrue(
+            decrypted.contains(
+                "http://h/live/${XtreamUrls.USER_TOKEN}/${XtreamUrls.PASS_TOKEN}/1.m3u8"
+            )
+        )
+        assertFalse(decrypted.contains("u/p"))
+    }
+
+    @Test
+    fun corruptDataReturnsEmptyInsteadOfCrashing() = runBlocking {
+        val prefs = MapKeyValueStore()
+        prefs.put("jarvis.source.v3", "%%%not-base64%%%")
+        prefs.put("jarvis.draft.v1", "also-not-valid")
+        prefs.put("jarvis.favorites.v1", "not-json")
+        File(tempFolder.root, "channels.enc").writeBytes(
+            byteArrayOf(0x13, 0x37, 0x00, 0x7F, 0x42, 0x01, 0x02, 0x03)
+        )
+
+        val loaded = newStorage(prefs = prefs).loadAll()
+
+        assertNull(loaded.source)
+        assertTrue(loaded.channels.isEmpty())
+        assertTrue(loaded.favorites.isEmpty())
+        assertNull(loaded.draft)
+    }
+
+    @Test
+    fun clearSourceKeepsDraftAndFavorites() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val source = SourceConfig.Stalker(
+            portal = "http://portal.example/c/",
+            mac = "00:1A:79:AA:BB:CC",
+            sourceId = "stalker-1",
+        )
+        val draft = FormDraft(
+            mode = SourceMode.M3U_URL,
+            m3uUrl = "http://m3u.example/list.m3u",
+            m3uMac = "00:1A:79:AA:BB:CC",
+        )
+        val channels = listOf(
+            Channel(
+                id = "ch-1",
+                name = "One",
+                url = "http://portal.example/live/1.ts",
+                kind = ChannelKind.LIVE,
+            )
+        )
+        val favorites = setOf("ch-1")
+
+        storage.saveSource(source)
+        storage.saveDraft(draft)
+        storage.saveChannels(source, channels)
+        storage.saveFavorites(favorites)
+
+        storage.clearSourceAndChannels()
+
+        val loaded = newStorage(prefs = prefs).loadAll()
+
+        assertNull(loaded.source)
+        assertTrue(loaded.channels.isEmpty())
+        assertEquals(draft, loaded.draft)
+        assertEquals(favorites, loaded.favorites)
+        assertFalse(File(tempFolder.root, "channels.enc").exists())
+    }
+}
