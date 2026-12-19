@@ -154,9 +154,11 @@ def test_xtream_blocks_private_host(client):
 # ---- Stalker ----
 
 def test_stalker_load_validates_mac(client):
-    r = client.post("/api/stalker/load", json={"portal": "http://portal.test", "mac": "bad-mac"})
+    r = client.post("/api/stalker/load", json={"portal": "http://portal.test", "mac": "zz:zz:zz:zz:zz:zz"})
     assert r.status_code == 502
     assert "MAC" in r.json()["detail"]
+    short = client.post("/api/stalker/load", json={"portal": "http://portal.test", "mac": "bad"})
+    assert short.status_code == 422
 
 
 def test_stalker_load_endpoint(client, monkeypatch):
