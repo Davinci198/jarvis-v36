@@ -1,0 +1,123 @@
+package com.jarvis.iptv.data.remote
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
+import kotlin.math.min
+
+const val STALKER_UA =
+    "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 " +
+        "(KHTML, like Gecko) Mag200 stbapp ver: 2 rev: 250 Safari/533.3"
+
+data class TextResponse(val status: Int, val ok: Boolean, val body: String)
+
+class FetchException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+class HttpFetcher(private val client: OkHttpClient = defaultClient()) {
+    suspend fun getText(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        maxBytes: Int = 25 * 1024 * 1024,
+        retries: Int = 3,
+    ): TextResponse {
+        val target = url.trim()
+        if (!UrlSafety.isHttpUrl(target)) {
+            throw IllegalArgumentException("Doar URL-urile http/https sunt permise.")
+        }
+        var attempt = 0
+        while (true) {
+            val result = withContext(Dispatchers.IO) { executeOnce(target, headers, maxBytes) }
+            if (result.response.status in RETRYABLE_STATUSES && attempt < retries) {
+                delay(retryDelaySeconds(result.retryAfter, attempt) * 1000)
+                attempt += 1
+                continue
+            }
+            return result.response
+        }
+    }
+
+    fun buildMagHeaders(url: String, mac: String): Map<String, String> {
+        val parsed = url.trim().toHttpUrlOrNull() ?: return emptyMap()
+        val normalized = MacUtils.normalize(mac)
+        val defaultPort = if (parsed.isHttps) 443 else 80
+        val host = if (parsed.port == defaultPort) parsed.host else "${parsed.host}:${parsed.port}"
+        val origin = "${parsed.scheme}://$host"
+        return mapOf(
+            "User-Agent" to STALKER_UA,
+            "Referer" to "$origin/c/",
+            "X-User-Agent" to "Model: MAG250; Link: WiFi",
+            "Cookie" to "mac=$normalized; stb_lang=en; timezone=Europe/Bucharest",
+        )
+    }
+
+    private fun executeOnce(
+        url: String,
+        headers: Map<String, String>,
+        maxBytes: Int,
+    ): Attempt {
+        val builder = Request.Builder().url(url).get()
+        if (headers.isEmpty()) {
+            builder.header("Accept", "*/*")
+        } else {
+            for ((name, value) in headers) builder.header(name, value)
+        }
+        val call = client.newCall(builder.build())
+        return call.execute().use { response ->
+            val responseBody = response.body
+            if (responseBody != null && responseBody.contentLength() > maxBytes) {
+                throw FetchException("Răspunsul depășește limita de $maxBytes bytes.")
+            }
+            val contentType = responseBody?.contentType()
+            val source = responseBody?.source()
+            val out = ByteArrayOutputStream()
+            if (source != null) {
+                val buffer = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val read = source.read(buffer, 0, buffer.size)
+                    if (read == -1) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw FetchException("Răspunsul depășește limita de $maxBytes bytes.")
+                    }
+                    out.write(buffer, 0, read)
+                }
+            }
+            val charset = contentType?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+            Attempt(
+                response = TextResponse(
+                    status = response.code,
+                    ok = response.isSuccessful,
+                    body = String(out.toByteArray(), charset),
+                ),
+                retryAfter = response.header("Retry-After"),
+            )
+        }
+    }
+
+    private fun retryDelaySeconds(retryAfter: String?, attempt: Int): Long {
+        val seconds = retryAfter?.trim()?.toLongOrNull()
+        if (seconds != null && seconds >= 0) return min(seconds, MAX_RETRY_DELAY_SECONDS)
+        val backoff = 1L shl min(attempt, 10)
+        return min(backoff, MAX_RETRY_DELAY_SECONDS)
+    }
+
+    private data class Attempt(val response: TextResponse, val retryAfter: String?)
+
+    companion object {
+        private val RETRYABLE_STATUSES = setOf(429, 502, 503, 504)
+        private const val MAX_RETRY_DELAY_SECONDS = 5L
+
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+}
