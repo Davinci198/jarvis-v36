@@ -58,4 +58,4 @@
 
 - Local checks on branch: `tsc --noEmit` exit 0; backend unit tests (security/M3U/Stalker) passed; full OSV scan over resolved `frontend/yarn.lock` packages reported zero known advisories (after final lockfile refresh).
 - CI run `50533694045` on commit `ba98200`: Backend tests, Frontend typecheck and Android APK build (Expo prebuild + release APK + artifact upload) succeeded.
-- Follow-up scan after the fixes push: recorded below once the scan finishes; confirmation requires merge to `main` and a new scan per owner instruction.
+- Follow-up scan `692c253a-773d-4676-9189-404e96f472d6` (job `6e60a4d1-1956-421f-97a3-24cfc0e63a58`) succeeded at `2026-12-19T20:15:33Z`. It scanned default branch `main` at `2b2cd18` (unchanged; feature-branch pushes do not alter the scan target) and returned the same 45 `fix` + 175 `policy` findings, with no new fixes. `start_scan` after pushing `721047d` reused this recent scan because `main` is unchanged. Suricode confirmation of the fixes therefore requires merging `feat/tv-stalker-security` to `main` (owner confirmation pending) and running a new scan on the merged commit.
