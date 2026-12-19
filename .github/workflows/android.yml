@@ -61,6 +61,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Install JS dependencies
         run: yarn install --frozen-lockfile --ignore-scripts
+      - name: Patch Expo CLI tar compatibility
+        run: node scripts/patch-expo-cli-tar.cjs
       - name: Expo prebuild (Android)
         run: npx expo prebuild --platform android --no-install --clean
         env:
