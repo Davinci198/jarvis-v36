@@ -4,22 +4,22 @@ IPTV HUD player pentru Android TV / Xiaomi TV Box și telefon: playlist-uri **M3
 
 ## Ce știe să facă
 
-- Încarcă surse: **M3U din URL direct în aplicație** (fără server; câmp **MAC opțional** pentru linkuri M3U cu MAC — trimite User-Agent/Referer/Cookie de MAG), fișier `.m3u` local (parsat local), Xtream (host/user/par), **Stalker Portal cu MAC** (`portal.php` / `server/load.php`).
+- Încarcă surse **direct în aplicație, fără server**: **M3U din URL** (câmp **MAC opțional** — sau MAC detectat automat din link — pentru linkuri „M3U cu MAC”; trimite User-Agent/Referer/Cookie de MAG), fișier `.m3u` local (parsat local), **Xtream** (host/user/par), **Stalker Portal cu MAC** (`portal.php` / `server/load.php`: handshake, profile, liste live/VOD/serii, `create_link`).
 - Liste Live / VOD / Serii cu căutare, filtre pe categorii și favorite (ID-uri stabile pentru M3U, deci favoritele rezistă la re-încărcare).
 - Player intern (expo-video, HLS) + butoane **VLC** și **ALTE PLAYERE** (chooser Android: VLC, MX Player, Kodi, Just Player etc.).
 - Navigare cu telecomanda (D-pad) pentru Android TV: inel de focus vizibil, butoane focusabile, `play/pause` de pe telecomandă.
 - Credențiale (parolă Xtream, MAC Stalker) salvate în **SecureStore** (Keychain / EncryptedSharedPreferences), nu în AsyncStorage.
-- URL-ul serverului se poate schimba din aplicație: tab **SRC → SERVER URL** (util ca să nu rebuiltuiești APK-ul când schimbi IP-ul din LAN).
+- Aplicația e complet standalone: nu are nevoie de server/backend și nu cere nicio adresă de server.
 
 ## Structură
 
 ```
-backend/   FastAPI + MongoDB (Motor): parser M3U, Xtream, Stalker client, SSRF guard
-frontend/  Expo SDK 54 + React Native TV (react-native-tvos), expo-router
+backend/   FastAPI + MongoDB (Motor) — opțional/legacy; aplicația mobilă nu îl mai folosește
+frontend/  Expo SDK 54 + React Native TV (react-native-tvos), expo-router — standalone
 .github/   CI: teste backend, typecheck frontend, APK Android (TV + telefon)
 ```
 
-## Backend — pornire locală
+## Backend — opțional (legacy)
 
 ```bash
 cd backend
@@ -59,11 +59,10 @@ pytest backend/tests -q
 ```bash
 cd frontend
 yarn install
-cp .env.example .env   # EXPO_PUBLIC_BACKEND_URL=http://IP-ul-PC-ului:8000
 yarn start
 ```
 
-Pentru TV box, `EXPO_PUBLIC_BACKEND_URL` poate fi lăsat gol: pui adresa din **SRC → SERVER URL** direct pe tv box (ex. `http://192.168.1.10:8000`).
+Nu e nevoie de `.env` sau de niciun server: toate sursele (M3U, fișier local, Xtream, Stalker MAC) se încarcă direct pe device.
 
 Note TV:
 - `app.json` folosește `react-native-tvos` + `@react-native-tvos/config-tv` (banner TV, iconiță, leanback, fără touchscreen obligatoriu) și `expo-build-properties` cu `usesCleartextTraffic` pentru stream-uri HTTP.
@@ -72,10 +71,6 @@ Note TV:
 ## APK Android (TV + telefon)
 
 Workflow-ul `.github/workflows/android.yml` rulează la push/PR și produce artifactul **`jarvis-iptv-apk`** (`app-release.apk`, semnat cu cheia debug de template — instalabil cu `adb install -r` sau direct pe TV box).
-
-Opțional, în GitHub → Settings → Variables poți seta:
-- `EXPO_PUBLIC_BACKEND_URL` — adresa backend-ului inclusă implicit în APK
-- `EXPO_PUBLIC_API_KEY` — cheia API dacă backend-ul are `API_KEY` setat
 
 Build local (necesită JDK 17 + Android SDK):
 
@@ -89,10 +84,8 @@ cd android && ./gradlew assembleRelease
 ## Instalare pe Xiaomi TV Box
 
 1. Descarcă artifactul **`jarvis-iptv-apk`** din run-ul GitHub Actions (secțiunea Artifacts) și dezarhivează `app-release.apk`.
-2. Pornește backend-ul pe PC (sau orice device din rețeaua locală) cu `uvicorn server:app --host 0.0.0.0 --port 8000`.
-3. Instalează APK-ul: `adb connect <IP-tv-box>:5555` apoi `adb install -r app-release.apk` (sau copiază APK-ul pe USB).
-4. Deschide aplicația → tab **SRC** → pune în **SERVER URL** `http://<IP-PC>:8000` → **SAVE SERVER URL**.
-5. Alege modul **M3U**, **XTREAM** sau **STALKER MAC** și încarcă sursa. La M3U poți completa și un **MAC opțional** dacă linkul e unul „M3U cu MAC” (portal MAG). În lista de canale, OK pe card pornește player-ul intern; butonul **VLC** trimite stream-ul direct în VLC, **ALTE PLAYERE** deschide selectorul Android (MX Player, Kodi, Just Player etc.).
+2. Instalează APK-ul: `adb connect <IP-tv-box>:5555` apoi `adb install -r app-release.apk` (sau copiază APK-ul pe USB).
+3. Deschide aplicația → tab **SRC** → alege modul **M3U**, **XTREAM** sau **STALKER MAC** și încarcă sursa (nu trebuie nicio adresă de server). La M3U poți completa și un **MAC opțional** dacă linkul e unul „M3U cu MAC” (portal MAG). În lista de canale, OK pe card pornește player-ul intern; butonul **VLC** trimite stream-ul direct în VLC, **ALTE PLAYERE** deschide selectorul Android (MX Player, Kodi, Just Player etc.).
 
 ## Limitări cunoscute
 
@@ -102,6 +95,6 @@ cd android && ./gradlew assembleRelease
 
 ## Notă securitate
 
-- Backend-ul blochează schemele non-http(s), hostname-urile locale și IP-urile private/rezervate (inclusiv redirect-uri); `ALLOW_PRIVATE_URLS=1` relaxează doar dacă ai nevoie de surse din LAN.
-- Playlist-urile Xtream/Stalker nu sunt persistate în Mongo (URL-urile conțin credențiale); doar cache-ul M3U se salvează, cu TTL.
-- Credențialele sursei stau pe device în SecureStore.
+- Aplicația încarcă sursele direct pe device: acceptă doar linkuri `http(s)`; datele nu trec prin niciun server intermediar.
+- Channel URL-urile Xtream (care conțin user/par) sunt redactate în AsyncStorage; credențialele sursei stau în SecureStore.
+- Backend-ul opțional păstrează protecțiile SSRF (`ALLOW_PRIVATE_URLS=1` relaxează doar dacă ai nevoie de surse din LAN) și nu persistă playlist-uri Xtream/Stalker în Mongo.

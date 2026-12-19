@@ -24,8 +24,6 @@ const MAC_RE = /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/;
 export default function SourcesScreen() {
   const insets = useSafeAreaInsets();
   const {
-    backendUrl,
-    setBackendUrl,
     source,
     channels,
     loading,
@@ -38,7 +36,6 @@ export default function SourcesScreen() {
   } = useIPTV();
 
   const [mode, setMode] = useState<Mode>("m3u_url");
-  const [serverUrl, setServerUrl] = useState(backendUrl);
   const [m3uUrl, setM3uUrl] = useState("");
   const [m3uMac, setM3uMac] = useState("");
   const [host, setHost] = useState("");
@@ -49,14 +46,9 @@ export default function SourcesScreen() {
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
-    setServerUrl(backendUrl);
-  }, [backendUrl]);
-
-  useEffect(() => {
     log.info(
       "SOURCES_SCREEN",
       "mounted",
-      `backend=${backendUrl ? safeUrl(backendUrl) : "(empty)"}`,
       `channels=${channels.length}`,
       `source=${source ? source.type : "none"}`
     );
@@ -76,41 +68,12 @@ export default function SourcesScreen() {
     setTimeout(() => setToast(null), 2500);
   };
 
-  const onSaveServer = async () => {
-    const trimmed = serverUrl.trim();
-    log.info("SOURCES_ACTION", "save server pressed", `raw=${trimmed ? safeUrl(trimmed) : "(empty)"}`);
-    if (!trimmed) {
-      showToast("Completează URL-ul serverului");
-      return;
-    }
-    // Users often paste the playlist link into SERVER URL. Move it where it belongs.
-    const looksLikePlaylistUrl = /get\.php|player_api\.php|\.m3u(\?|$)|[?&](?:type=m3u|output=m3u)/i.test(
-      trimmed
-    );
-    if (looksLikePlaylistUrl) {
-      log.info("SOURCES_ACTION", "playlist URL pasted in server field - moved to M3U URL field");
-      setM3uUrl(trimmed);
-      setServerUrl("");
-      setMode("m3u_url");
-      showToast("E link de playlist, nu server — l-am mutat în M3U PLAYLIST URL. Apasă LOAD URL.");
-      return;
-    }
-    try {
-      await setBackendUrl(trimmed);
-      showToast("Server URL salvat");
-    } catch (e: any) {
-      log.error("SOURCES_ACTION", "save server failed", e);
-      showToast(e?.message || "Save failed");
-    }
-  };
-
   const onSubmit = async () => {
     log.info(
       "SOURCES_ACTION",
       "submit pressed",
       `mode=${mode}`,
-      `loading=${String(loading)}`,
-      `backend=${backendUrl ? safeUrl(backendUrl) : "(empty)"}`
+      `loading=${String(loading)}`
     );
     try {
       if (mode === "m3u_url") {
@@ -226,34 +189,6 @@ export default function SourcesScreen() {
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 90 }}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Backend server */}
-        <View style={s.panel}>
-          <Text style={s.panelLabel}>SERVER URL (OPȚIONAL PENTRU M3U)</Text>
-          <TextInput
-            testID="backend-url-input"
-            value={serverUrl}
-            onChangeText={setServerUrl}
-            placeholder="http://192.168.1.10:8000"
-            placeholderTextColor={theme.colors.textMuted}
-            style={s.input}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-          />
-          <FPressable
-            testID="save-backend-btn"
-            onPress={onSaveServer}
-            style={[s.btn, s.btnGhost, { marginTop: 10 }]}
-          >
-            <Ionicons name="save-outline" size={14} color={theme.colors.accent} />
-            <Text style={s.btnText}>SAVE SERVER URL</Text>
-          </FPressable>
-          <Text style={s.formHint}>
-            Lasă gol pentru M3U din URL sau fișier local (se încarcă direct în aplicație).
-            Completează-l doar pentru XTREAM / STALKER MAC.
-          </Text>
-        </View>
-
         {/* Active source card */}
         <View style={s.panel} testID="active-source-panel">
           <Text style={s.panelLabel}>ACTIVE CACHE</Text>
@@ -335,8 +270,8 @@ export default function SourcesScreen() {
               maxLength={17}
             />
             <Text style={s.formHint}>
-              M3U din URL se încarcă direct în aplicație (fără server). Completează MAC-ul doar dacă
-              linkul e „M3U cu MAC” (portal/MAG); altfel lasă gol.
+              M3U din URL se încarcă direct în aplicație. Completează MAC-ul doar dacă linkul e
+              „M3U cu MAC” (portal/MAG); altfel lasă gol.
             </Text>
             <FPressable
               testID="load-m3u-url-btn"
