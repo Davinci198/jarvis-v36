@@ -1,10 +1,10 @@
 package com.jarvis.iptv.data.storage
 
-import android.util.Log
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.remote.XtreamUrls
+import com.jarvis.iptv.util.JarvisLog
 import java.io.File
 import java.io.IOException
 import kotlin.io.encoding.Base64
@@ -37,6 +37,7 @@ class EncryptedSourceStorage(
     }
 
     override suspend fun loadAll(): PersistedData = withContext(io) {
+        JarvisLog.i("STORAGE loadAll start")
         val source = readPref(KEY_SOURCE) {
             json.decodeFromString(SourceConfig.serializer(), it)
         }
@@ -45,6 +46,10 @@ class EncryptedSourceStorage(
         }
         val favorites = readFavorites()
         val channels = readChannels(source)
+        JarvisLog.i(
+            "STORAGE loadAll done source=${source?.javaClass?.simpleName ?: "none"} " +
+                "channels=${channels.size} favorites=${favorites.size} draft=${draft != null}"
+        )
         PersistedData(
             source = source,
             channels = channels,
@@ -54,6 +59,7 @@ class EncryptedSourceStorage(
     }
 
     override suspend fun saveDraft(draft: FormDraft) = withContext(io) {
+        JarvisLog.i("STORAGE saveDraft mode=${draft.mode} portalSet=${draft.portal.isNotBlank()} macSet=${draft.mac.isNotBlank()}")
         prefs.put(
             KEY_DRAFT,
             encryptToBase64(json.encodeToString(FormDraft.serializer(), draft)),
@@ -62,8 +68,10 @@ class EncryptedSourceStorage(
 
     override suspend fun saveSource(source: SourceConfig?) = withContext(io) {
         if (source == null) {
+            JarvisLog.i("STORAGE saveSource clear")
             prefs.remove(KEY_SOURCE)
         } else {
+            JarvisLog.i("STORAGE saveSource type=${source.javaClass.simpleName}")
             prefs.put(
                 KEY_SOURCE,
                 encryptToBase64(json.encodeToString(SourceConfig.serializer(), source)),
@@ -88,11 +96,14 @@ class EncryptedSourceStorage(
         temp.writeBytes(encrypted)
         if (!temp.renameTo(target)) {
             temp.delete()
+            JarvisLog.w("STORAGE saveChannels rename failed count=${channels.size}")
             throw IOException("Failed to atomically replace $CHANNELS_FILE")
         }
+        JarvisLog.i("STORAGE saveChannels ok count=${channels.size} bytes=${encrypted.size}")
     }
 
     override suspend fun saveFavorites(ids: Set<String>) = withContext(io) {
+        JarvisLog.i("STORAGE saveFavorites count=${ids.size}")
         prefs.put(
             KEY_FAVORITES,
             json.encodeToString(SetSerializer(String.serializer()), ids),
@@ -101,6 +112,7 @@ class EncryptedSourceStorage(
 
     override suspend fun clearSourceAndChannels() {
         withContext(io) {
+            JarvisLog.i("STORAGE clearSourceAndChannels")
             prefs.remove(KEY_SOURCE)
             File(filesDir, CHANNELS_FILE).delete()
             File(filesDir, CHANNELS_TMP_FILE).delete()
@@ -167,15 +179,10 @@ class EncryptedSourceStorage(
         Base64.Default.encode(crypto.encrypt(plainJson.toByteArray(Charsets.UTF_8)))
 
     private fun warn(message: String) {
-        try {
-            Log.w(TAG, message)
-        } catch (error: RuntimeException) {
-            // android.util.Log is stubbed in local JVM tests.
-        }
+        JarvisLog.w("STORAGE $message")
     }
 
     private companion object {
-        const val TAG = "JARVIS"
         const val KEY_SOURCE = "jarvis.source.v3"
         const val KEY_DRAFT = "jarvis.draft.v1"
         const val KEY_FAVORITES = "jarvis.favorites.v1"

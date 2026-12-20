@@ -1,5 +1,7 @@
 package com.jarvis.iptv.data.remote
 
+import com.jarvis.iptv.util.JarvisLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -32,10 +34,22 @@ class HttpFetcher(private val client: OkHttpClient = defaultClient()) {
             throw IllegalArgumentException("Doar URL-urile http/https sunt permise.")
         }
         var attempt = 0
+        val masked = UrlSafety.maskUrl(target)
         while (true) {
-            val result = withContext(Dispatchers.IO) { executeOnce(target, headers, maxBytes) }
+            JarvisLog.i("HTTP GET $masked attempt=${attempt + 1} headers=${headers.keys.sorted()}")
+            val result = try {
+                withContext(Dispatchers.IO) { executeOnce(target, headers, maxBytes) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                JarvisLog.e("HTTP GET failed $masked", error)
+                throw error
+            }
+            JarvisLog.i("HTTP ${result.response.status} $masked chars=${result.response.body.length}")
             if (result.response.status in RETRYABLE_STATUSES && attempt < retries) {
-                delay(retryDelaySeconds(result.retryAfter, attempt) * 1000)
+                val waitSeconds = retryDelaySeconds(result.retryAfter, attempt)
+                JarvisLog.w("HTTP retry status=${result.response.status} in ${waitSeconds}s $masked")
+                delay(waitSeconds * 1000)
                 attempt += 1
                 continue
             }
@@ -91,7 +105,12 @@ class HttpFetcher(private val client: OkHttpClient = defaultClient()) {
                     }
                     if (resolved == null) throw FetchException("Redirect fără Location valid.")
                     if (++redirects > MAX_REDIRECTS) throw FetchException("Prea multe redirecturi.")
-                    if (!sameOrigin(response.request.url, resolved)) {
+                    val crossOrigin = !sameOrigin(response.request.url, resolved)
+                    JarvisLog.i(
+                        "HTTP redirect ${response.code} ${UrlSafety.maskUrl(response.request.url.toString())} -> " +
+                            "${UrlSafety.maskUrl(resolved.toString())} crossOrigin=$crossOrigin"
+                    )
+                    if (crossOrigin) {
                         currentHeaders = stripSensitiveHeaders(currentHeaders)
                     }
                     nextUrl = resolved.toString()

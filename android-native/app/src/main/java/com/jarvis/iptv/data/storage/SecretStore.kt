@@ -4,7 +4,6 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
-import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -45,9 +44,13 @@ class KeystoreCrypto : Crypto {
 
     override fun encrypt(plain: ByteArray): ByteArray {
         val key = getOrCreateKey()
-        val iv = ByteArray(IV_BYTES).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
+        // AndroidKeyStore keys with randomized encryption require the provider to
+        // generate the GCM IV; supplying a caller IV during init throws
+        // "Caller-provided IV not permitted".
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
+        require(iv.size == IV_BYTES) { "Unexpected GCM IV size: ${iv.size}" }
         val ciphertext = cipher.doFinal(plain)
         return iv + ciphertext
     }

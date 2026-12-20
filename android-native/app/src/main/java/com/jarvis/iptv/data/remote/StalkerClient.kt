@@ -2,6 +2,7 @@ package com.jarvis.iptv.data.remote
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.util.JarvisLog
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -115,10 +116,14 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
     ): StalkerLoadResult {
         val mac = StalkerUtils.normalizeMac(macRaw)
         val portal = StalkerUtils.normalizePortal(portalRaw)
+        JarvisLog.i(
+            "STALKER load start portal=${UrlSafety.maskUrl(portal.root)} mac=${UrlSafety.maskMac(mac)}"
+        )
         onProgress("STALKER_STEP", "handshake")
         val token = getToken(portal, mac, force = true)
         onProgress("STALKER_STEP", "profile")
         getProfile(portal, mac, token)
+        JarvisLog.i("STALKER handshake+profile ok")
 
         val warnings = mutableListOf<String>()
         val channels = mutableListOf<Channel>()
@@ -131,8 +136,10 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
                 mapItem(portal, item, ChannelKind.LIVE, liveGenres, seen)?.let { channels += it }
             }
         } catch (error: StalkerException) {
+            JarvisLog.w("STALKER live section failed: ${error.message}")
             warnings += "live: ${error.message}"
         }
+        JarvisLog.i("STALKER live done totalChannels=${channels.size}")
 
         try {
             onProgress("STALKER_STEP", "vod")
@@ -141,8 +148,10 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
                 mapItem(portal, item, ChannelKind.VOD, vodGenres, seen)?.let { channels += it }
             }
         } catch (error: StalkerException) {
+            JarvisLog.w("STALKER vod section failed: ${error.message}")
             warnings += "vod: ${error.message}"
         }
+        JarvisLog.i("STALKER vod done totalChannels=${channels.size}")
 
         try {
             onProgress("STALKER_STEP", "series")
@@ -151,8 +160,10 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
                 mapItem(portal, item, ChannelKind.SERIES, seriesGenres, seen)?.let { channels += it }
             }
         } catch (error: StalkerException) {
+            JarvisLog.w("STALKER series section failed: ${error.message}")
             warnings += "series: ${error.message}"
         }
+        JarvisLog.i("STALKER series done totalChannels=${channels.size} warnings=${warnings.size}")
 
         onProgress("STALKER_DONE", "channels=${channels.size}")
         return StalkerLoadResult(
@@ -185,11 +196,15 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
     ): String {
         val mac = StalkerUtils.normalizeMac(macRaw)
         val portal = StalkerUtils.normalizePortal(portalRaw)
+        JarvisLog.i("STALKER resolveLink start kind=$kind portal=${UrlSafety.maskUrl(portal.root)}")
         val stype = when (kind) {
             "live" -> "itv"
             "vod" -> "vod"
             "series" -> "series"
-            else -> throw StalkerException("Invalid channel kind")
+            else -> {
+                JarvisLog.w("STALKER resolveLink invalid kind=$kind")
+                throw StalkerException("Invalid channel kind")
+            }
         }
         if (cmd.isBlank() || cmd.length > 4096) {
             throw StalkerException("Invalid channel command")
@@ -230,10 +245,13 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
             }
             val linkStr = link.trim().replace(LINK_PREFIX_RE, "").trim()
             if (!HTTP_URL_RE.containsMatchIn(linkStr)) {
+                JarvisLog.w("STALKER resolveLink unsupported scheme kind=$kind")
                 throw StalkerException("Portal returned a link with an unsupported scheme")
             }
+            JarvisLog.i("STALKER resolveLink ok kind=$kind url=${UrlSafety.maskUrl(linkStr)}")
             return linkStr
         }
+        JarvisLog.w("STALKER resolveLink failed kind=$kind lastError=${lastError?.message}")
         throw lastError ?: StalkerException("Could not resolve the stream link")
     }
 
@@ -253,21 +271,34 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
             }
         }
         val url = "${portal.apiUrl}?$query"
+        val action = params["action"] ?: "call"
+        JarvisLog.d("STALKER portal call action=$action")
         val result = try {
             http.getText(url, headers = magHeaders(portal, mac, token), maxBytes = STALKER_MAX_BYTES)
         } catch (_: InterruptedIOException) {
+            JarvisLog.w("STALKER portal action=$action timeout")
             throw StalkerException("Portal request timed out")
         } catch (error: IOException) {
+            JarvisLog.e("STALKER portal action=$action io failure", error)
             throw StalkerException("Portal request failed: ${error.message ?: "network error"}")
         } catch (error: FetchException) {
+            JarvisLog.e("STALKER portal action=$action fetch failure", error)
             throw StalkerException("Portal request failed: ${error.message ?: "network error"}")
         }
-        if (!result.ok) throw StalkerException("Portal request failed: HTTP ${result.status}")
+        if (!result.ok) {
+            JarvisLog.w("STALKER portal action=$action HTTP ${result.status}")
+            throw StalkerException("Portal request failed: HTTP ${result.status}")
+        }
         val body = result.body.trim()
-        if (body.isEmpty()) throw StalkerException("Portal returned an empty response")
+        JarvisLog.d("STALKER portal action=$action HTTP ${result.status} chars=${body.length}")
+        if (body.isEmpty()) {
+            JarvisLog.w("STALKER portal action=$action empty response")
+            throw StalkerException("Portal returned an empty response")
+        }
         val payload = try {
             Json.parseToJsonElement(body)
         } catch (_: Exception) {
+            JarvisLog.e("STALKER portal action=$action non-JSON response")
             throw StalkerException("Portal returned a non-JSON response")
         }
         return if (payload is JsonObject && payload.containsKey("js")) {
@@ -303,8 +334,10 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         )
         val token = (payload as? JsonObject)?.get("token").truthyString()
         if (token == null) {
+            JarvisLog.w("STALKER handshake did not return token portal=${UrlSafety.maskUrl(portal.root)}")
             throw StalkerException("Portal did not return an auth token (is this a Stalker/MAG portal?)")
         }
+        JarvisLog.i("STALKER handshake ok tokenChars=${token.length}")
         return token
     }
 
@@ -335,15 +368,22 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         )
         val profile = payload as? JsonObject
         if (profile == null || profile.isEmpty()) {
+            JarvisLog.w("STALKER profile rejected empty portal=${UrlSafety.maskUrl(portal.root)}")
             throw StalkerException("Portal rejected the MAC address or returned an empty profile")
         }
         if (profile["blocked"].text() == "1") {
+            JarvisLog.w("STALKER profile blocked portal=${UrlSafety.maskUrl(portal.root)}")
             throw StalkerException("This MAC address is blocked on the portal")
         }
         val hasIdentity = listOf("id", "mac", "status", "expire").any { profile[it].isTruthy() }
         if (!hasIdentity) {
+            JarvisLog.w("STALKER profile has no identity portal=${UrlSafety.maskUrl(portal.root)}")
             throw StalkerException("Portal rejected the MAC address (empty profile identity)")
         }
+        JarvisLog.i(
+            "STALKER profile ok status=${profile["status"].text().orEmpty()} " +
+                "expire=${profile["expire"].isTruthy()}"
+        )
         return profile
     }
 
@@ -351,8 +391,12 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         val key = "${portal.apiUrl}|$mac"
         if (!force) {
             val cached = synchronized(tokenCache) { tokenCache[key] }
-            if (cached != null && System.currentTimeMillis() < cached.expiresAt) return cached.token
+            if (cached != null && System.currentTimeMillis() < cached.expiresAt) {
+                JarvisLog.d("STALKER token cache hit portal=${UrlSafety.maskUrl(portal.root)}")
+                return cached.token
+            }
         }
+        JarvisLog.i("STALKER token fetch force=$force portal=${UrlSafety.maskUrl(portal.root)}")
         val token = handshake(portal, mac)
         synchronized(tokenCache) {
             tokenCache[key] = CachedToken(token, System.currentTimeMillis() + TOKEN_TTL_MS)

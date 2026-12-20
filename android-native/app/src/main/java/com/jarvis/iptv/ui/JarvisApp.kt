@@ -26,6 +26,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,6 +54,7 @@ import com.jarvis.iptv.ui.player.PlayerScreen
 import com.jarvis.iptv.ui.sources.SourcesScreen
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
+import com.jarvis.iptv.util.JarvisLog
 
 private const val ROUTE_TABS = "tabs"
 private const val ROUTE_PLAYER = "player"
@@ -78,6 +80,13 @@ fun JarvisApp(viewModel: JarvisViewModel) {
     var selectedTabName by rememberSaveable { mutableStateOf(JarvisTab.LIVE.name) }
     val selectedTab = JarvisTab.entries.firstOrNull { it.name == selectedTabName } ?: JarvisTab.LIVE
     val stateHolder = rememberSaveableStateHolder()
+
+    LaunchedEffect(selectedTabName) {
+        JarvisLog.i("UI tab selected=$selectedTabName")
+    }
+    LaunchedEffect(currentRoute) {
+        JarvisLog.i("UI route=$currentRoute")
+    }
 
     JarvisSurface {
         Scaffold(

@@ -62,6 +62,7 @@ import com.jarvis.iptv.ui.JarvisUiState
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
+import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -81,15 +82,18 @@ fun SourcesScreen(ui: JarvisUiState, viewModel: JarvisViewModel) {
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
+        JarvisLog.i("UI file picker result hasUri=${uri != null}")
         if (uri != null) {
             scope.launch {
                 readingFile = true
                 try {
                     val text = readM3uUri(context, uri)
+                    JarvisLog.i("UI file read ok chars=${text.length}")
                     viewModel.loadM3uFile(text)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
+                    JarvisLog.e("UI file read failed", error)
                     fileToast = error.message ?: "Fișierul M3U nu a putut fi citit."
                 } finally {
                     readingFile = false
@@ -151,9 +155,11 @@ fun SourcesScreen(ui: JarvisUiState, viewModel: JarvisViewModel) {
                         onMacChange = viewModel::onM3uMacChange,
                         onSubmit = viewModel::submit,
                         onPickFile = {
+                            JarvisLog.i("UI open file picker")
                             try {
                                 filePicker.launch(arrayOf("*/*"))
                             } catch (error: Exception) {
+                                JarvisLog.e("UI file picker launch failed", error)
                                 fileToast = error.message
                                     ?: "Nu există un selector de fișiere pe acest dispozitiv."
                             }

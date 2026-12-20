@@ -14,6 +14,7 @@ import com.jarvis.iptv.data.storage.EncryptedSourceStorage
 import com.jarvis.iptv.data.storage.KeystoreCrypto
 import com.jarvis.iptv.data.storage.SharedPrefsKeyValueStore
 import com.jarvis.iptv.data.storage.SourceStorage
+import com.jarvis.iptv.util.JarvisLog
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -28,6 +29,10 @@ class AppContainer(context: Context) {
     val xtream: XtreamRemote = XtreamClient(http)
     val stalker: StalkerRemote = StalkerClient(http)
     val repo: SourceRepository = SourceRepository(storage, m3u, xtream, stalker)
+
+    init {
+        JarvisLog.i("APP container initialized")
+    }
 }
 
 class JarvisApplication : Application() {

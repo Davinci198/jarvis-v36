@@ -51,6 +51,7 @@ import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
+import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.CancellationException
 
 private sealed interface StreamState {
@@ -64,15 +65,22 @@ fun PlayerScreen(viewModel: JarvisViewModel, channel: Channel, onBack: () -> Uni
     var attempt by remember(channel) { mutableStateOf(0) }
     var streamState by remember(channel) { mutableStateOf<StreamState>(StreamState.Resolving) }
 
-    BackHandler { onBack() }
+    BackHandler {
+        JarvisLog.i("UI player back id=${channel.id}")
+        onBack()
+    }
 
     LaunchedEffect(channel, attempt) {
         streamState = StreamState.Resolving
+        JarvisLog.i("PLAYER resolve start id=${channel.id} name=${channel.name.take(80)} attempt=$attempt")
         streamState = try {
-            StreamState.Ready(viewModel.resolveStream(channel))
+            val url = viewModel.resolveStream(channel)
+            JarvisLog.i("PLAYER resolve ok id=${channel.id} url=${PlayerUrls.maskStreamUrl(url)}")
+            StreamState.Ready(url)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            JarvisLog.e("PLAYER resolve failed id=${channel.id}", error)
             StreamState.Error(error.message ?: "Stream indisponibil.")
         }
     }
@@ -194,6 +202,7 @@ private fun PlayerContent(
     val playFocus = remember { FocusRequester() }
 
     val exoPlayer = remember(streamUrl) {
+        JarvisLog.i("PLAYER setup id=${channel.id} url=${PlayerUrls.maskStreamUrl(streamUrl)}")
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(streamUrl))
             playWhenReady = true
@@ -204,6 +213,7 @@ private fun PlayerContent(
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
+                JarvisLog.i("PLAYER playing=$playing")
                 isPlaying = playing
             }
 
@@ -215,6 +225,7 @@ private fun PlayerContent(
                     Player.STATE_ENDED -> "ENDED"
                     else -> "UNKNOWN"
                 }
+                JarvisLog.i("PLAYER state=$engineStatus")
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) playbackError = null
                 isPlaying = exoPlayer.isPlaying
@@ -222,6 +233,7 @@ private fun PlayerContent(
 
             override fun onPlayerError(error: PlaybackException) {
                 engineStatus = "ERROR"
+                JarvisLog.e("PLAYER playback error code=${error.errorCodeName}", error)
                 playbackError = "Stream playback failed (${error.errorCodeName})."
             }
         }
@@ -236,6 +248,7 @@ private fun PlayerContent(
             exoPlayer.playbackState == Player.STATE_IDLE
         isPlaying = exoPlayer.isPlaying
         onDispose {
+            JarvisLog.i("PLAYER release id=${channel.id}")
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -246,10 +259,12 @@ private fun PlayerContent(
     }
 
     fun togglePlayPause() {
+        JarvisLog.i("PLAYER toggle playPause (playWhenReady=${exoPlayer.playWhenReady})")
         if (exoPlayer.playWhenReady) exoPlayer.pause() else exoPlayer.play()
     }
 
     fun launchExternal(useVlc: Boolean) {
+        JarvisLog.i("PLAYER launchExternal useVlc=$useVlc id=${channel.id}")
         externalNotice = null
         val launched = if (useVlc) {
             ExternalPlayer.openInVlc(context, streamUrl)
@@ -443,6 +458,7 @@ private fun PlayerContent(
                 HudButton(
                     label = "RELOAD",
                     onClick = {
+                        JarvisLog.i("PLAYER reload id=${channel.id}")
                         playbackError = null
                         exoPlayer.seekTo(0)
                         exoPlayer.prepare()

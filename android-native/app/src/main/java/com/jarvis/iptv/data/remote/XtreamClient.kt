@@ -2,6 +2,7 @@ package com.jarvis.iptv.data.remote
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.util.JarvisLog
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -31,6 +32,7 @@ class XtreamClient(private val http: HttpFetcher) : XtreamRemote {
         onProgress: (String, String?) -> Unit,
     ): XtreamLoadResult {
         val normalizedHost = normalizeHost(host)
+        JarvisLog.i("XTREAM load start host=${UrlSafety.maskUrl(normalizedHost)}")
         onProgress("XTREAM_STEP", "login")
         authenticate(normalizedHost, username, password)
         onProgress("XTREAM_STEP", "fetch lists")
@@ -41,6 +43,10 @@ class XtreamClient(private val http: HttpFetcher) : XtreamRemote {
         val liveStreams = call(normalizedHost, username, password, "get_live_streams")
         val vodStreams = call(normalizedHost, username, password, "get_vod_streams")
         val seriesStreams = call(normalizedHost, username, password, "get_series")
+        JarvisLog.i(
+            "XTREAM lists live=${liveStreams.objects().size} vod=${vodStreams.objects().size} " +
+                "series=${seriesStreams.objects().size}"
+        )
 
         val liveMap = categoryMap(liveCats)
         val vodMap = categoryMap(vodCats)
@@ -88,6 +94,7 @@ class XtreamClient(private val http: HttpFetcher) : XtreamRemote {
             )
         }
 
+        JarvisLog.i("XTREAM load done channels=${channels.size}")
         onProgress("XTREAM_DONE", "channels=${channels.size}")
         return XtreamLoadResult(channels = channels, warnings = emptyList())
     }
@@ -96,8 +103,10 @@ class XtreamClient(private val http: HttpFetcher) : XtreamRemote {
         val info = xtreamGet(host, mapOf("username" to username, "password" to password))
         val userInfo = (info as? JsonObject)?.get("user_info") as? JsonObject
         if (!userInfo?.get("auth").isTruthy()) {
+            JarvisLog.w("XTREAM login rejected by server")
             throw IllegalStateException("Date Xtream invalide (user/par greșite)")
         }
+        JarvisLog.i("XTREAM login ok")
     }
 
     private suspend fun call(
@@ -111,31 +120,39 @@ class XtreamClient(private val http: HttpFetcher) : XtreamRemote {
     )
 
     private suspend fun xtreamGet(host: String, params: Map<String, String>): JsonElement {
+        val action = params["action"] ?: "login"
         val query = params.entries.joinToString("&") { (key, value) ->
             "${encodeUriComponent(key)}=${encodeUriComponent(value)}"
         }
         val url = "$host/player_api.php?$query"
+        JarvisLog.i("XTREAM request action=$action host=${UrlSafety.maskUrl(host)}")
         val result = try {
             http.getText(url, headers = mapOf("Accept" to "*/*"))
         } catch (error: InterruptedIOException) {
+            JarvisLog.e("XTREAM timeout action=$action", error)
             throw IllegalStateException("Xtream server timeout", error)
         } catch (error: IOException) {
+            JarvisLog.e("XTREAM io failure action=$action", error)
             throw IllegalStateException(
                 "Xtream server unreachable: ${error.message ?: "network error"}",
                 error,
             )
         } catch (error: FetchException) {
+            JarvisLog.e("XTREAM fetch limit action=$action", error)
             throw IllegalStateException(
                 "Xtream server unreachable: ${error.message ?: "network error"}",
                 error,
             )
         }
         if (!result.ok) {
+            JarvisLog.w("XTREAM HTTP ${result.status} action=$action")
             throw IllegalStateException("Xtream server HTTP ${result.status}")
         }
+        JarvisLog.i("XTREAM HTTP ${result.status} action=$action chars=${result.body.length}")
         return try {
             Json.parseToJsonElement(result.body)
         } catch (error: Exception) {
+            JarvisLog.e("XTREAM invalid JSON action=$action", error)
             throw IllegalStateException("Xtream server returned invalid JSON", error)
         }
     }

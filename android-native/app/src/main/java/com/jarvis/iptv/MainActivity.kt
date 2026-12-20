@@ -12,10 +12,12 @@ import com.jarvis.iptv.ui.JarvisApp
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisTheme
+import com.jarvis.iptv.util.JarvisLog
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        JarvisLog.i("APP MainActivity onCreate")
         val app = application as JarvisApplication
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -38,5 +40,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        JarvisLog.i("APP MainActivity content set")
+    }
+
+    override fun onStart() {
+        super.onStart()
+        JarvisLog.i("APP MainActivity onStart")
+    }
+
+    override fun onStop() {
+        JarvisLog.i("APP MainActivity onStop")
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        JarvisLog.i("APP MainActivity onDestroy")
+        super.onDestroy()
     }
 }

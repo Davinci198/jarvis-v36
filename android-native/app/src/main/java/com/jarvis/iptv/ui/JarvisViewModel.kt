@@ -1,6 +1,5 @@
 package com.jarvis.iptv.ui
 
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jarvis.iptv.data.model.Channel
@@ -9,6 +8,7 @@ import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.data.repository.SourceRepository
+import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -30,6 +30,7 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
     private val touchedBeforeHydration = mutableSetOf<DraftField>()
 
     init {
+        JarvisLog.i("UI ViewModel init")
         viewModelScope.launch {
             repo.state.collect { sourceState ->
                 _ui.update { it.copy(source = sourceState) }
@@ -38,11 +39,16 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
         viewModelScope.launch {
             repo.hydrate()
             restoreDraft()
+            JarvisLog.i(
+                "UI init ready formReady=${_ui.value.draft.formReady} " +
+                    "channels=${_ui.value.source.channels.size} favorites=${_ui.value.source.favorites.size}"
+            )
         }
     }
 
     fun onModeChange(mode: SourceMode) {
         markTouched(DraftField.MODE)
+        JarvisLog.i("UI mode change -> $mode")
         updateDraft { it.copy(mode = mode) }
     }
 
@@ -87,7 +93,11 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
 
     fun submit() {
         val snapshot = _ui.value.draft
-        if (!snapshot.formReady) return
+        if (!snapshot.formReady) {
+            JarvisLog.w("UI submit ignored: form not ready")
+            return
+        }
+        logLoaded(snapshot, label = "submit")
         draftSaveJob?.cancel()
         viewModelScope.launch {
             persistDraft(snapshot.toFormDraft())
@@ -124,32 +134,37 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
             }
             result.onSuccess {
                 showToast("Playlist loaded")
-                logLoaded(snapshot)
+                JarvisLog.i("UI submit success mode=${snapshot.mode}")
             }.onFailure { error ->
+                JarvisLog.e("UI submit failed mode=${snapshot.mode}", error)
                 showToast(error.message ?: "Încărcarea sursei a eșuat.")
             }
         }
     }
 
     fun loadM3uFile(content: String) {
+        JarvisLog.i("UI loadM3uFile chars=${content.length}")
         viewModelScope.launch {
             val result = repo.loadM3uRaw(content)
             result.onSuccess {
                 showToast("Playlist loaded")
-                runCatching { Log.i(TAG, "SOURCES loaded mode=M3U_FILE") }
+                JarvisLog.i("SOURCES loaded mode=M3U_FILE")
             }.onFailure { error ->
+                JarvisLog.e("UI loadM3uFile failed", error)
                 showToast(error.message ?: "Fișierul M3U nu a putut fi încărcat.")
             }
         }
     }
 
     fun clearSource() {
+        JarvisLog.i("UI clearSource requested")
         viewModelScope.launch {
             repo.clearSource()
         }
     }
 
     fun toggleFavorite(id: String) {
+        JarvisLog.i("UI toggleFavorite id=$id")
         repo.toggleFavorite(id)
     }
 
@@ -158,10 +173,17 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
     }
 
     fun playChannel(channel: Channel) {
+        JarvisLog.i(
+            "UI playChannel id=${channel.id} kind=${channel.kind} name=${channel.name.take(80)} " +
+                "stalking=${channel.stalker} hasUrl=${channel.url.isNotBlank()} hasCmd=${!channel.cmd.isNullOrBlank()}"
+        )
         _ui.update { it.copy(activeChannel = channel) }
     }
 
-    suspend fun resolveStream(channel: Channel): String = repo.resolveStream(channel)
+    suspend fun resolveStream(channel: Channel): String {
+        JarvisLog.i("UI resolveStream id=${channel.id} kind=${channel.kind}")
+        return repo.resolveStream(channel)
+    }
 
     private suspend fun restoreDraft() {
         val stored = repo.loadStoredDraft()
@@ -180,6 +202,10 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
             prefillFromSource(repo.state.value.source)
         }
         val hadPreHydrationEdits = touchedBeforeHydration.isNotEmpty()
+        JarvisLog.i(
+            "UI draft restore source=${if (stored != null) "stored" else "prefill"} " +
+                "preHydrationEdits=$hadPreHydrationEdits"
+        )
         _ui.update { state ->
             val merged = mergeTouched(restored, state.draft)
             state.copy(
@@ -248,29 +274,31 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
     private suspend fun persistDraft(draft: FormDraft) {
         try {
             repo.saveDraft(draft)
+            JarvisLog.i("UI draft saved mode=${draft.mode}")
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
-            // Keep the form usable even if a draft write fails; the next edit retries.
+        } catch (error: Exception) {
+            JarvisLog.e("UI draft save failed mode=${draft.mode}", error)
         }
     }
 
     private fun showToast(message: String) {
+        JarvisLog.i("UI toast ${JarvisLog.scrub(message)}")
         _ui.update { it.copy(draft = it.draft.copy(toast = message)) }
     }
 
-    private fun logLoaded(draft: DraftState) {
+    private fun logLoaded(draft: DraftState, label: String = "loaded") {
         val detail = when (draft.mode) {
             SourceMode.M3U_URL ->
                 "url=${UrlSafety.maskUrl(draft.m3uUrl.trim())} mac=${UrlSafety.maskMac(draft.m3uMac.trim())}"
 
             SourceMode.XTREAM ->
-                "host=${UrlSafety.maskUrl(draft.host.trim())}"
+                "host=${UrlSafety.maskUrl(draft.host.trim())} userSet=${draft.username.isNotBlank()} passSet=${draft.password.isNotBlank()}"
 
             SourceMode.STALKER ->
                 "portal=${UrlSafety.maskUrl(draft.portal.trim())} mac=${UrlSafety.maskMac(draft.mac.trim())}"
         }
-        runCatching { Log.i(TAG, "SOURCES loaded mode=${draft.mode} $detail") }
+        JarvisLog.i("SOURCES $label mode=${draft.mode} $detail")
     }
 
     private fun DraftState.toFormDraft(): FormDraft = FormDraft(
@@ -285,7 +313,6 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
     )
 
     private companion object {
-        const val TAG = "JARVIS"
         const val DEBOUNCE_MS = 300L
         val MAC_REGEX = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
     }
