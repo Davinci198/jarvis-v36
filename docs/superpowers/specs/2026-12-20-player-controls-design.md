@@ -29,7 +29,7 @@ Pe TV box (MiTV, Android 14), în fullscreen, primul `KEYCODE_BACK` apăsat cât
 ## Constraints
 - Doar Android nativ Kotlin/Compose; fără modificări în `frontend/` / `backend/`.
 - Build/test doar în GitHub Actions; verificare pe dispozitive prin ADB.
-- Versiune: `51.0.0` / `versionCode 51` (build 50 adaugă seek pe bară, ținere apăsată pe `±10s` și reluare; build 51 afișează doar bara de seek la derulare și ridică subtitrările deasupra panoului de controale).
+- Versiune: `52.0.0` / `versionCode 52` (build 50 adaugă seek pe bară, ținere apăsată pe `±10s` și reluare; build 51–52 mută controalele sus și afișează întâi doar bara de derulare, ca subtitrările să nu mai fie acoperite).
 
 ## Build 50 — seek pe bară, hold pe ±10s, reluare
 
@@ -41,3 +41,9 @@ Pe TV box (MiTV, Android 14), în fullscreen, primul `KEYCODE_BACK` apăsat cât
 
 - **Seek cu controalele ascunse** (taste media rewind/fast-forward): nu mai deschide panoul complet; apare doar `PlayerSeekHud` — o bară subțire de progres cu timp curent/total, sus-centru, care se ascunde după 2,5 s de la ultima derulare. Pașii consecutivi se acumulează din `positionMs`.
 - **Subtitrări deasupra panoului**: `PlayerVideoSurface` primește fracția de ridicare calculată de `PlayerOverlay.subtitleFraction(panelHeightPx, rootHeightPx, gapPx)` din înălțimea reală a panoului de jos (`onSizeChanged`) și o aplică pe `PlayerView.subtitleView.setBottomPaddingFraction(...)`. Când panoul complet e vizibil (inclusiv la ținerea apăsată pe `±10s`), subtitrările urcă deasupra lui; când controalele sunt ascunse revin la poziția implicită.
+
+## Build 52 — centru = bară de derulare, panou sus (fără acoperirea subtitrărilor)
+
+- **OK / butonul din mijloc când controalele sunt ascunse**: afișează doar bara compactă de derulare (`PlayerSeekHud`, sus-centru, 3 s). Cu bara vizibilă: Stânga/Dreapta derulează ±10 s, Back o închide, iar **OK din nou** deschide panoul complet de controale. Tastele media rewind/fast-forward afișează și ele doar bara.
+- **Panoul complet mutat sus**: în fullscreen, bara de titlu și panoul cu seek + butoane sunt acum un singur `Column` aliniat `TopStart`; nimic nu mai acoperă zona de jos unde apar subtitrările (inclusiv cele arse în video). `PlayerOverlay`/`subtitleFraction`/`setBottomPaddingFraction` au fost eliminate.
+- **Banner scurt actualizat**: `← EPISOADE · ↑↓ EPISOD · OK BARĂ · OK×2 MENIU` (respectiv `CANALE`).

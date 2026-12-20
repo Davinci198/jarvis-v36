@@ -111,3 +111,5 @@
   - Build 50 (în lucru): seek pe bară (tap/drag), ținere apăsată pe `-10s`/`+10s` și reluare poziție VOD/seriale; teste `PlayerSeekTest`, `PlaybackPositionsTest`, `EncryptedSourceStorageTest`, `SourceRepositoryTest`, `JarvisViewModelTest`.
   - Build 50 (`e018208`, CI `50644648353` SUCCESS): seek pe bară, hold ±10s, reluare poziție; instalat pe telefon și TV box.
   - Build 51: seek cu controalele ascunse → doar bara de derulare sus (`PlayerSeekHud`), panoul complet nu mai acoperă subtitrările; subtitrările se ridică automat deasupra panoului când acesta e vizibil (`PlayerOverlay.subtitleFraction` + `SubtitleView.setBottomPaddingFraction`).
+  - Build 51 (`28324d7` + fix `87592a8`, CI `50645710788` SUCCESS): seek cu controalele ascunse afișa doar `PlayerSeekHud`; lift subtitrări prin `SubtitleView` (depășit de build 52).
+  - Build 52: butonul din mijloc afișează doar bara de derulare (al doilea OK deschide meniul); cât bara e vizibilă, Stânga/Dreapta derulează ±10 s, Back o închide; panoul complet mutat sus în fullscreen ca să nu mai acopere subtitrările; eliminat `PlayerOverlay`/`PlayerOverlayTest`.

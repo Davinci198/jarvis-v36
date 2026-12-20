@@ -58,9 +58,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -282,9 +280,6 @@ private fun PlayerContent(
     var controlsVisible by remember { mutableStateOf(false) }
     var seekHudVisible by remember { mutableStateOf(false) }
     var seekHudTick by remember { mutableIntStateOf(0) }
-    var rootHeightPx by remember { mutableIntStateOf(0) }
-    var bottomPanelHeightPx by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current
     var channelListOpen by remember { mutableStateOf(false) }
     var pickerIndex by remember { mutableStateOf(0) }
     var showChannelBanner by remember { mutableStateOf(true) }
@@ -499,7 +494,7 @@ private fun PlayerContent(
 
     LaunchedEffect(seekHudVisible, seekHudTick) {
         if (seekHudVisible) {
-            delay(2500)
+            delay(3000)
             seekHudVisible = false
         }
     }
@@ -723,21 +718,10 @@ private fun PlayerContent(
         }
     }
 
-    val subtitleFraction = if (isFullscreen && !isInPip && controlsVisible) {
-        PlayerOverlay.subtitleFraction(
-            panelHeightPx = bottomPanelHeightPx,
-            rootHeightPx = rootHeightPx,
-            gapPx = with(density) { 16.dp.roundToPx() },
-        )
-    } else {
-        PlayerOverlay.DEFAULT_SUBTITLE_FRACTION
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(if (isFullscreen || isInPip) Color.Black else JarvisColors.bg)
-            .onSizeChanged { rootHeightPx = it.height }
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { event ->
@@ -796,6 +780,13 @@ private fun PlayerContent(
                     return@onPreviewKeyEvent true
                 }
 
+                if (!isInPip && isFullscreen && !controlsVisible && seekHudVisible && isBackKey) {
+                    if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
+                        seekHudVisible = false
+                    }
+                    return@onPreviewKeyEvent true
+                }
+
                 if (isBackKey) {
                     if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
                         JarvisLog.i("UI player back id=${channel.id}")
@@ -808,11 +799,31 @@ private fun PlayerContent(
                     interactionTick += 1
                 }
                 if (!isInPip && isFullscreen && !controlsVisible && isCenterKey) {
-                    if (action == KeyEvent.ACTION_UP) {
+                    if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
                         interactionTick += 1
-                        controlsVisible = true
+                        if (seekHudVisible) {
+                            controlsVisible = true
+                        } else {
+                            seekHudVisible = true
+                            seekHudTick += 1
+                        }
                     }
                     return@onPreviewKeyEvent true
+                }
+                if (!isInPip && isFullscreen && !controlsVisible && seekHudVisible &&
+                    action == KeyEvent.ACTION_DOWN
+                ) {
+                    when {
+                        isLeft -> {
+                            if (native.repeatCount == 0) seekBy(-PlayerSeek.STEP_MS)
+                            return@onPreviewKeyEvent true
+                        }
+
+                        isRight -> {
+                            if (native.repeatCount == 0) seekBy(PlayerSeek.STEP_MS)
+                            return@onPreviewKeyEvent true
+                        }
+                    }
                 }
                 if (!isInPip && isFullscreen && !controlsVisible && action == KeyEvent.ACTION_DOWN) {
                     when {
@@ -864,11 +875,7 @@ private fun PlayerContent(
             },
     ) {
         if (isFullscreen || isInPip) {
-            PlayerVideoSurface(
-                exoPlayer = exoPlayer,
-                subtitleBottomPaddingFraction = subtitleFraction,
-                modifier = Modifier.fillMaxSize(),
-            )
+            PlayerVideoSurface(exoPlayer = exoPlayer, modifier = Modifier.fillMaxSize())
             if (!isInPip) {
             Box(
                 modifier = Modifier
@@ -889,7 +896,7 @@ private fun PlayerContent(
                 isBuffering = isBuffering,
                 modifier = Modifier.fillMaxSize(),
             )
-            resumeNotice?.let { notice ->
+            resumeNotice?.takeIf { !seekHudVisible }?.let { notice ->
                 Text(
                     text = notice,
                     color = JarvisColors.bg,
@@ -913,7 +920,7 @@ private fun PlayerContent(
                         .padding(top = 20.dp),
                 )
             }
-            if (showChannelBanner && !controlsVisible && !channelListOpen) {
+            if (showChannelBanner && !controlsVisible && !channelListOpen && !seekHudVisible) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -947,9 +954,9 @@ private fun PlayerContent(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = if (isSeriesEpisode) {
-                            "← EPISOADE · ↑↓ SCHIMBĂ EPISODUL · OK CONTROALE"
+                            "← EPISOADE · ↑↓ EPISOD · OK BARĂ · OK×2 MENIU"
                         } else {
-                            "← CANALE · ↑↓ SCHIMBĂ CANALUL · OK CONTROALE"
+                            "← CANALE · ↑↓ CANAL · OK BARĂ · OK×2 MENIU"
                         },
                         color = JarvisColors.textDim,
                         fontFamily = JarvisFontFamily,
@@ -959,9 +966,13 @@ private fun PlayerContent(
                 }
             }
             if (controlsVisible) {
-                Row(
+                Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
+                        .fillMaxWidth(),
+                ) {
+                Row(
+                    modifier = Modifier
                         .fillMaxWidth()
                         .background(JarvisColors.bg.copy(alpha = 0.78f))
                         .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1009,9 +1020,7 @@ private fun PlayerContent(
                 }
                 Column(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .onSizeChanged { bottomPanelHeightPx = it.height }
                         .background(JarvisColors.bg.copy(alpha = 0.78f))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1079,6 +1088,7 @@ private fun PlayerContent(
                             compact = true,
                         )
                     }
+                }
                 }
             }
             if (channelListOpen) {
@@ -1546,25 +1556,19 @@ private fun ChannelPickerPanel(
 }
 
 @Composable
-private fun PlayerVideoSurface(
-    exoPlayer: ExoPlayer,
-    modifier: Modifier = Modifier,
-    subtitleBottomPaddingFraction: Float = PlayerOverlay.DEFAULT_SUBTITLE_FRACTION,
-) {
+private fun PlayerVideoSurface(exoPlayer: ExoPlayer, modifier: Modifier = Modifier) {
     AndroidView(
         factory = { viewContext ->
             PlayerView(viewContext).apply {
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 useController = false
-                subtitleView?.setBottomPaddingFraction(subtitleBottomPaddingFraction)
                 player = exoPlayer
             }
         },
         update = { view ->
             view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             view.useController = false
-            view.subtitleView?.setBottomPaddingFraction(subtitleBottomPaddingFraction)
             view.player = exoPlayer
         },
         modifier = modifier,
