@@ -593,6 +593,99 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun loadEpisodesDerivesSeriesIdFromLegacyStalkerChannelId() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val source = SourceConfig.Stalker(portal = portal, mac = mac, sourceId = "stalker-1")
+        val storage = FakeStorage(PersistedData(source, emptyList(), emptySet(), null))
+        val stalker = FakeStalker().apply {
+            seasons = listOf(StalkerSeason(1, "cmd-season-1", listOf(1, 2)))
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+        val legacySeries = Channel(
+            id = "stalker-series-6461:6461",
+            name = "Legacy Show",
+            group = "Shows",
+            kind = ChannelKind.SERIES,
+            seriesId = null,
+            stalker = true,
+        )
+
+        val episodes = repo.loadEpisodes(legacySeries)
+
+        assertEquals(listOf(1, 2), episodes.map { it.episodeNumber })
+        assertEquals("stalker-series-6461:6461-s1-e1", episodes.first().channel.id)
+        assertEquals("6461:6461", episodes.first().channel.seriesId)
+        assertEquals(listOf(Triple(portal, mac, "6461:6461")), stalker.seasonCalls)
+    }
+
+    @Test
+    fun loadEpisodesDerivesSeriesIdFromLegacyXtreamChannelId() = runTest {
+        val storage = FakeStorage(PersistedData(xtreamSource, emptyList(), emptySet(), null))
+        val xtream = FakeXtream().apply {
+            episodes = listOf(
+                XtreamEpisode(1, 1, "Pilot", "http://xtream.example:8080/series/user/pass/9001.mkv"),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), xtream, FakeStalker(), scope = this)
+        repo.hydrate()
+        val legacySeries = Channel(
+            id = "series-301",
+            name = "Show One",
+            kind = ChannelKind.SERIES,
+            seriesId = null,
+        )
+
+        val episodes = repo.loadEpisodes(legacySeries)
+
+        assertEquals(1, episodes.size)
+        assertEquals("series-301-s1-e1", episodes.first().channel.id)
+        assertEquals("301", episodes.first().channel.seriesId)
+        assertEquals(listOf("301"), xtream.episodeCalls)
+    }
+
+    @Test
+    fun resolveHistoryEpisodeFindsLegacyParentById() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val source = SourceConfig.Stalker(portal = portal, mac = mac, sourceId = "stalker-1")
+        val legacyParent = Channel(
+            id = "stalker-series-6461:6461",
+            name = "A Show",
+            logo = "http://img/show.jpg",
+            group = "Shows",
+            kind = ChannelKind.SERIES,
+            seriesId = null,
+            stalker = true,
+        )
+        val storage = FakeStorage(PersistedData(source, listOf(legacyParent), emptySet(), null))
+        val stalker = FakeStalker().apply {
+            seasons = listOf(StalkerSeason(1, "cmd-season-1", listOf(1, 2)))
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+        val entry = WatchHistoryEntry(
+            channelId = "stalker-series-6461:6461-s1-e2",
+            watchedAt = 2000L,
+            name = "A Show · S01E02",
+            kind = ChannelKind.SERIES,
+            group = "Shows",
+            logo = null,
+            seriesId = "6461:6461",
+            seasonNumber = 1,
+            episodeNumber = 2,
+        )
+
+        val resolved = repo.resolveHistoryEpisode(entry)
+
+        assertEquals("stalker-series-6461:6461-s1-e2", resolved?.id)
+        assertEquals("cmd-season-1", resolved?.cmd)
+        assertEquals("http://img/show.jpg", resolved?.logo)
+        assertEquals(1, stalker.seasonCalls.size)
+    }
+
+    @Test
     fun resolveStreamRequiresActiveStalkerSource() = runTest {
         val repo = SourceRepository(FakeStorage(), FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
         val stalkerChannel = channel("s", "Stalker", kind = ChannelKind.LIVE, cmd = "create_link x", stalker = true)
