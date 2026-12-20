@@ -219,6 +219,8 @@ object XmltvParser {
             result.mapValues { entry -> entry.value.toList() }
 
         private fun elementName(localName: String?, qName: String?): String =
-            (localName ?: qName ?: "").substringAfter(':').lowercase(Locale.ROOT)
+            (localName?.takeIf { it.isNotEmpty() } ?: qName ?: "")
+                .substringAfter(':')
+                .lowercase(Locale.ROOT)
     }
 }
