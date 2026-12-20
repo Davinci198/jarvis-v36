@@ -21,7 +21,7 @@ class PlayerChannelsTest {
 
     @Test
     fun stepIndexWrapsInBothDirections() {
-        assertEquals(0, PlayerChannels.stepIndex(0, -1, 3))
+        assertEquals(2, PlayerChannels.stepIndex(0, -1, 3))
         assertEquals(2, PlayerChannels.stepIndex(2, 1, 3))
         assertEquals(1, PlayerChannels.stepIndex(0, 1, 3))
         assertEquals(1, PlayerChannels.stepIndex(2, -1, 3))
