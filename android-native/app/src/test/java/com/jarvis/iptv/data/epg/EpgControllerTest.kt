@@ -221,3 +221,44 @@ class EpgControllerTest {
         assertTrue(controller.state.value.channelPrograms.isEmpty())
     }
 }
+
+    @Test
+    fun stalkerFailureClearsAttemptedAndRetries() = runTest {
+        var calls = 0
+        val remote = object : EpgRemote {
+            override suspend fun fetchPlaylistEpgUrls(playlistUrl: String, mac: String?): List<String> = emptyList()
+            override suspend fun fetchXmltv(
+                url: String,
+                headers: Map<String, String>,
+                wantedTvgIds: Set<String>,
+                nowMs: Long,
+                windowMs: Long,
+                maxPerChannel: Int,
+            ): Map<String, List<EpgProgram>> = emptyMap()
+            override suspend fun fetchStalkerShortEpg(
+                portal: String,
+                mac: String,
+                channelId: String,
+                nowMs: Long,
+            ): List<EpgProgram> {
+                calls += 1
+                if (calls == 1) error("boom")
+                return listOf(EpgProgram(startMs = 1000L, endMs = 4600L, title = "Recovered", description = "d"))
+            }
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val live = channel("stalker-live-42", stalker = true)
+        val source = SourceConfig.Stalker("http://portal.test/c/", "AA:BB:CC:DD:EE:FF", "src-s")
+
+        controller.prepare(source, listOf(live))
+        controller.request(live)
+        advanceUntilIdle()
+        assertTrue(controller.state.value.programsFor(live).isEmpty())
+        assertEquals(1, calls)
+
+        controller.request(live)
+        advanceUntilIdle()
+        assertEquals("Recovered", controller.state.value.programsFor(live).single().title)
+        assertEquals(2, calls)
+    }
+}

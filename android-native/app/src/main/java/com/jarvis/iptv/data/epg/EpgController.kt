@@ -41,6 +41,8 @@ class EpgController(
     private val stalkerJobs = mutableMapOf<String, Job>()
     private val stalkerAttempted = mutableSetOf<String>()
     private val stalkerOrder = LinkedHashSet<String>()
+    private var lastStalkerRequestChannelId: String? = null
+    private var lastStalkerRequestAtMs: Long = Long.MIN_VALUE
 
     fun prepare(source: SourceConfig?, channels: List<Channel>) {
         val newActive = source?.let { src ->
@@ -92,6 +94,21 @@ class EpgController(
             is SourceConfig.Stalker -> {
                 val target = channel ?: return
                 if (target.kind != ChannelKind.LIVE || !target.stalker) return
+                val now = clock()
+                val shouldSkip = synchronized(lock) {
+                    val inFlight = stalkerJobs.containsKey(target.id)
+                    val hasPrograms = _state.value.channelPrograms[target.id]?.isNotEmpty() == true
+                    val recentDuplicate = lastStalkerRequestChannelId == target.id &&
+                        (now - lastStalkerRequestAtMs) in 0..999
+                    // Skip in-flight/fresh duplicates; allow retry when previous attempt failed.
+                    val skip = inFlight || hasPrograms || (recentDuplicate && target.id in stalkerAttempted)
+                    if (!skip) {
+                        lastStalkerRequestChannelId = target.id
+                        lastStalkerRequestAtMs = now
+                    }
+                    skip
+                }
+                if (shouldSkip) return
                 ensureStalker(current, target)
             }
 
@@ -159,7 +176,7 @@ class EpgController(
                             .take(XmltvParser.DEFAULT_MAX_PER_CHANNEL)
                         if (combined.isNotEmpty()) merged[tvgId] = combined
                     }
-                    if (merged.isNotEmpty()) break
+                    if (merged.keys.containsAll(current.wantedTvgIds)) break
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -211,6 +228,7 @@ class EpgController(
     }
 
     private fun ensureStalker(current: Active, target: Channel) {
+        val evictedJobs = mutableListOf<Job>()
         synchronized(lock) {
             if (active?.sourceId != current.sourceId) return
             if (target.id in stalkerAttempted || stalkerJobs.containsKey(target.id)) return
@@ -223,6 +241,7 @@ class EpgController(
                 if (oldest != target.id) {
                     stalkerAttempted.remove(oldest)
                     evicted += oldest
+                    stalkerJobs.remove(oldest)?.let { evictedJobs += it }
                 }
             }
             _state.update { state ->
@@ -239,6 +258,7 @@ class EpgController(
             val gen = generation
             stalkerJobs[target.id] = scope.launch { loadStalker(current, target, gen) }
         }
+        evictedJobs.forEach { it.cancel() }
     }
 
     private suspend fun loadStalker(current: Active, target: Channel, gen: Int) {
@@ -256,6 +276,11 @@ class EpgController(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            synchronized(lock) {
+                if (active?.sourceId == current.sourceId) {
+                    stalkerAttempted.remove(target.id)
+                }
+            }
             applyStalker(current.sourceId, target.id, emptyList(), gen)
             JarvisLog.w("EPG stalker failed channel=${target.id} type=${error.javaClass.simpleName}")
         } finally {
@@ -266,6 +291,7 @@ class EpgController(
     private fun applyStalker(sourceId: String, channelId: String, programs: List<EpgProgram>, gen: Int) {
         synchronized(lock) {
             if (active?.sourceId != sourceId || generation != gen) return
+            if (channelId !in stalkerOrder && channelId !in stalkerAttempted) return
             _state.update { state ->
                 if (state.sourceId != sourceId) {
                     state
