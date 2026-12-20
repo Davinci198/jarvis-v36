@@ -464,8 +464,10 @@ private fun SourcesHeader(onOpenMenu: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             FocusableHudButton(
                 onClick = onOpenMenu,
-                modifier = Modifier.height(36.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp),
+                modifier = Modifier
+                    .width(42.dp)
+                    .height(36.dp),
+                contentPadding = PaddingValues(horizontal = 0.dp),
             ) {
                 Text(
                     text = "☰",
