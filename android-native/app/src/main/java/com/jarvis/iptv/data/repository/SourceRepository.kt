@@ -3,7 +3,11 @@ package com.jarvis.iptv.data.repository
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.ProviderGroups
+import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.data.model.deriveProviderGroups
+import com.jarvis.iptv.data.model.withKind
 import com.jarvis.iptv.data.remote.M3uParser
 import com.jarvis.iptv.data.remote.M3uRemote
 import com.jarvis.iptv.data.remote.MacUtils
@@ -31,9 +35,18 @@ data class SourceState(
     val source: SourceConfig? = null,
     val channels: List<Channel> = emptyList(),
     val favorites: Set<String> = emptySet(),
+    val providerGroups: ProviderGroups = ProviderGroups(),
+    val savedLists: List<SavedList> = emptyList(),
+    val hiddenGroups: ProviderGroups = ProviderGroups(),
     val loading: Boolean = false,
     val error: String? = null,
     val hydrated: Boolean = false,
+)
+
+private data class LoadedSource(
+    val source: SourceConfig,
+    val channels: List<Channel>,
+    val groups: ProviderGroups,
 )
 
 class SourceRepository(
@@ -49,6 +62,7 @@ class SourceRepository(
     private var cachedDraft: FormDraft? = null
     private var draftLoaded = false
     private val favoritesMutex = Mutex()
+    private val hiddenGroupsMutex = Mutex()
 
     suspend fun hydrate() {
         JarvisLog.i("REPO hydrate start")
@@ -56,11 +70,19 @@ class SourceRepository(
             val data = storage.loadAll()
             cachedDraft = data.draft
             draftLoaded = true
+            val providerGroups = if (data.providerGroups.isEmpty()) {
+                deriveProviderGroups(data.channels)
+            } else {
+                data.providerGroups
+            }
             _state.update {
                 it.copy(
                     source = data.source,
                     channels = data.channels,
                     favorites = data.favorites,
+                    providerGroups = providerGroups,
+                    savedLists = data.savedLists,
+                    hiddenGroups = data.hiddenGroups,
                     loading = false,
                     error = null,
                     hydrated = true,
@@ -103,7 +125,7 @@ class SourceRepository(
         if (draftLoaded) cachedDraft = draft
     }
 
-    suspend fun loadM3uUrl(url: String, mac: String?): Result<Unit> = persistLoad("m3u_url") {
+    suspend fun loadM3uUrl(url: String, mac: String?, listName: String? = null): Result<Unit> = persistLoad("m3u_url", listName) {
         JarvisLog.i(
             "REPO loadM3uUrl start url=${UrlSafety.maskUrl(url)} macProvided=${!mac.isNullOrBlank()}"
         )
@@ -123,10 +145,10 @@ class SourceRepository(
             mac = effectiveMac,
             sourceId = newSourceId("local-m3u"),
         )
-        source to channels
+        LoadedSource(source, channels, deriveProviderGroups(channels))
     }
 
-    suspend fun loadM3uRaw(content: String): Result<Unit> = persistLoad("m3u_file") {
+    suspend fun loadM3uRaw(content: String, listName: String? = null): Result<Unit> = persistLoad("m3u_file", listName) {
         JarvisLog.i("REPO loadM3uRaw start chars=${content.length}")
         val channels = M3uParser.parse(content)
         if (channels.isEmpty()) {
@@ -137,10 +159,15 @@ class SourceRepository(
             url = "local-file",
             sourceId = newSourceId("local-file"),
         )
-        source to channels
+        LoadedSource(source, channels, deriveProviderGroups(channels))
     }
 
-    suspend fun loadXtream(host: String, username: String, password: String): Result<Unit> = persistLoad("xtream") {
+    suspend fun loadXtream(
+        host: String,
+        username: String,
+        password: String,
+        listName: String? = null,
+    ): Result<Unit> = persistLoad("xtream", listName) {
         JarvisLog.i("REPO loadXtream start host=${UrlSafety.maskUrl(host)} userProvided=${username.isNotBlank()}")
         val loaded = xtream.load(host, username, password)
         JarvisLog.i("REPO loadXtream parsed channels=${loaded.channels.size} warnings=${loaded.warnings.size}")
@@ -150,10 +177,11 @@ class SourceRepository(
             password = password,
             sourceId = newSourceId("xtream"),
         )
-        source to loaded.channels
+        val groups = if (loaded.groups.isEmpty()) deriveProviderGroups(loaded.channels) else loaded.groups
+        LoadedSource(source, loaded.channels, groups)
     }
 
-    suspend fun loadStalker(portal: String, mac: String): Result<Unit> = persistLoad("stalker") {
+    suspend fun loadStalker(portal: String, mac: String, listName: String? = null): Result<Unit> = persistLoad("stalker", listName) {
         JarvisLog.i(
             "REPO loadStalker start portal=${UrlSafety.maskUrl(portal)} mac=${UrlSafety.maskMac(mac)}"
         )
@@ -174,7 +202,8 @@ class SourceRepository(
             mac = loaded.mac.ifBlank { StalkerUtils.normalizeMac(mac) },
             sourceId = newSourceId("stalker"),
         )
-        source to loaded.channels
+        val groups = if (loaded.groups.isEmpty()) deriveProviderGroups(loaded.channels) else loaded.groups
+        LoadedSource(source, loaded.channels, groups)
     }
 
     fun streamHeaders(channel: Channel): Map<String, String> {
@@ -240,6 +269,7 @@ class SourceRepository(
             it.copy(
                 source = null,
                 channels = emptyList(),
+                providerGroups = ProviderGroups(),
                 loading = false,
                 error = null,
             )
@@ -251,6 +281,100 @@ class SourceRepository(
         } catch (error: Exception) {
             JarvisLog.e("REPO clearSource failed", error)
             _state.update { it.copy(error = error.message) }
+        }
+    }
+
+    suspend fun saveCurrentList(name: String?): Result<Unit> {
+        val state = _state.value
+        val source = state.source
+        if (source == null || state.channels.isEmpty()) {
+            return Result.failure(IllegalStateException("Nu există o sursă activă de salvat."))
+        }
+        return try {
+            val updated = saveListEntry(
+                existing = state.savedLists,
+                requestedName = name,
+                source = source,
+                channels = state.channels,
+                groups = state.providerGroups,
+            )
+            _state.update { it.copy(savedLists = updated) }
+            JarvisLog.i("REPO saveCurrentList ok lists=${updated.size}")
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            JarvisLog.e("REPO saveCurrentList failed", error)
+            Result.failure(error)
+        }
+    }
+
+    suspend fun activateSavedList(id: String): Result<Unit> {
+        val state = _state.value
+        val list = state.savedLists.firstOrNull { it.id == id }
+            ?: return Result.failure(IllegalStateException("Lista salvată nu există."))
+        JarvisLog.i("REPO activateSavedList id=$id")
+        return try {
+            val stored = storage.loadListChannels(list)
+                ?: return Result.failure(
+                    IllegalStateException("Fișierul listei salvate nu a putut fi citit.")
+                )
+            if (stored.channels.isEmpty()) {
+                return Result.failure(IllegalStateException("Lista salvată nu conține canale."))
+            }
+            storage.saveChannels(list.source, stored.channels, stored.groups)
+            storage.saveSource(list.source)
+            _state.update {
+                it.copy(
+                    source = list.source,
+                    channels = stored.channels,
+                    providerGroups = stored.groups,
+                    loading = false,
+                    error = null,
+                )
+            }
+            JarvisLog.i("REPO activateSavedList ok id=$id channels=${stored.channels.size}")
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            JarvisLog.e("REPO activateSavedList failed", error)
+            Result.failure(error)
+        }
+    }
+
+    suspend fun deleteSavedList(id: String): Result<Unit> {
+        val state = _state.value
+        val list = state.savedLists.firstOrNull { it.id == id }
+            ?: return Result.failure(IllegalStateException("Lista salvată nu există."))
+        JarvisLog.i("REPO deleteSavedList id=$id")
+        return try {
+            val updated = state.savedLists.filterNot { it.id == id }
+            storage.saveSavedLists(updated)
+            storage.deleteListChannels(id)
+            val isActive = state.source?.sourceId == list.source.sourceId
+            if (isActive) {
+                storage.clearSourceAndChannels()
+                _state.update {
+                    it.copy(
+                        source = null,
+                        channels = emptyList(),
+                        providerGroups = ProviderGroups(),
+                        savedLists = updated,
+                        loading = false,
+                        error = null,
+                    )
+                }
+            } else {
+                _state.update { it.copy(savedLists = updated) }
+            }
+            JarvisLog.i("REPO deleteSavedList ok id=$id active=$isActive")
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            JarvisLog.e("REPO deleteSavedList failed", error)
+            Result.failure(error)
         }
     }
 
@@ -274,21 +398,64 @@ class SourceRepository(
 
     fun isFavorite(id: String): Boolean = id in _state.value.favorites
 
+    fun toggleGroupHidden(kind: ChannelKind, group: String) {
+        val name = group.trim()
+        if (name.isEmpty()) return
+        var hidden = false
+        _state.update { current ->
+            val existing = current.hiddenGroups.forKind(kind)
+            hidden = name !in existing
+            val updated = if (hidden) (existing + name).distinct() else existing - name
+            current.copy(hiddenGroups = current.hiddenGroups.withKind(kind, updated))
+        }
+        JarvisLog.i("REPO group visibility kind=${kind.name} hidden=$hidden")
+        persistHiddenGroups()
+    }
+
+    fun setHiddenGroups(kind: ChannelKind, groups: List<String>) {
+        val names = groups.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        _state.update { current ->
+            current.copy(hiddenGroups = current.hiddenGroups.withKind(kind, names))
+        }
+        JarvisLog.i("REPO group visibility kind=${kind.name} hiddenCount=${names.size}")
+        persistHiddenGroups()
+    }
+
+    private fun persistHiddenGroups() {
+        scope.launch {
+            hiddenGroupsMutex.withLock {
+                val latest = _state.value.hiddenGroups
+                runCatching { storage.saveHiddenGroups(latest) }
+                    .onFailure { JarvisLog.e("REPO saveHiddenGroups failed", it) }
+            }
+        }
+    }
+
     private suspend fun persistLoad(
         label: String,
-        block: suspend () -> Pair<SourceConfig, List<Channel>>,
+        listName: String?,
+        block: suspend () -> LoadedSource,
     ): Result<Unit> {
         val previous = _state.value
         JarvisLog.i("REPO load $label begin (previous=${previous.source?.javaClass?.simpleName ?: "none"})")
         _state.update { it.copy(loading = true, error = null) }
         return try {
-            val (source, channels) = block()
-            storage.saveChannels(source, channels)
+            val (source, channels, groups) = block()
+            val savedLists = saveListEntry(
+                existing = previous.savedLists,
+                requestedName = listName,
+                source = source,
+                channels = channels,
+                groups = groups,
+            )
+            storage.saveChannels(source, channels, groups)
             storage.saveSource(source)
             _state.update {
                 it.copy(
                     source = source,
                     channels = channels,
+                    providerGroups = groups,
+                    savedLists = savedLists,
                     loading = false,
                     error = null,
                 )
@@ -301,6 +468,8 @@ class SourceRepository(
                 it.copy(
                     source = previous.source,
                     channels = previous.channels,
+                    providerGroups = previous.providerGroups,
+                    savedLists = previous.savedLists,
                     loading = false,
                 )
             }
@@ -312,6 +481,8 @@ class SourceRepository(
                 it.copy(
                     source = previous.source,
                     channels = previous.channels,
+                    providerGroups = previous.providerGroups,
+                    savedLists = previous.savedLists,
                     loading = false,
                     error = message,
                 )
@@ -320,9 +491,79 @@ class SourceRepository(
         }
     }
 
+    private suspend fun saveListEntry(
+        existing: List<SavedList>,
+        requestedName: String?,
+        source: SourceConfig,
+        channels: List<Channel>,
+        groups: ProviderGroups,
+    ): List<SavedList> {
+        val trimmed = requestedName?.trim().orEmpty()
+        val match = if (trimmed.isNotEmpty()) {
+            existing.firstOrNull { it.name.trim().equals(trimmed, ignoreCase = true) }
+        } else {
+            null
+        }
+        val now = System.currentTimeMillis()
+        val name = match?.name ?: trimmed.ifEmpty { nextAutoListName(existing) }
+        val list = if (match != null) {
+            match.copy(
+                source = source,
+                channelCount = channels.size,
+                updatedAt = now,
+            )
+        } else {
+            val listSource = if (existing.any { it.source.sourceId == source.sourceId }) {
+                cloneSourceWithNewId(source)
+            } else {
+                source
+            }
+            SavedList(
+                id = newListId(),
+                name = name,
+                source = listSource,
+                channelCount = channels.size,
+                createdAt = now,
+                updatedAt = now,
+            )
+        }
+        storage.saveListChannels(list, channels, groups)
+        val updated = if (match != null) {
+            existing.map { if (it.id == match.id) list else it }
+        } else {
+            existing + list
+        }
+        storage.saveSavedLists(updated)
+        JarvisLog.i(
+            "REPO list saved id=${list.id} name=${JarvisLog.scrub(list.name)} " +
+                "channels=${channels.size} updated=${match != null}"
+        )
+        return updated
+    }
+
+    private fun nextAutoListName(existing: List<SavedList>): String {
+        val names = existing.map { it.name.trim() }
+        var n = 1
+        while (names.any { it.equals("Listă $n", ignoreCase = true) }) n += 1
+        return "Listă $n"
+    }
+
+    private fun cloneSourceWithNewId(source: SourceConfig): SourceConfig = when (source) {
+        is SourceConfig.M3uUrl -> source.copy(sourceId = newSourceId("local-m3u"))
+        is SourceConfig.M3uFile -> source.copy(sourceId = newSourceId("local-file"))
+        is SourceConfig.Xtream -> source.copy(sourceId = newSourceId("xtream"))
+        is SourceConfig.Stalker -> source.copy(sourceId = newSourceId("stalker"))
+    }
+
     private fun newSourceId(prefix: String): String {
         val time = System.currentTimeMillis().toString(36)
         val random = UUID.randomUUID().toString().replace("-", "").take(6)
         return "$prefix-$time-$random"
+    }
+
+    private fun newListId(): String {
+        val time = System.currentTimeMillis().toString(36)
+        val random = UUID.randomUUID().toString().replace("-", "").take(6)
+        return "list-$time-$random"
     }
 }

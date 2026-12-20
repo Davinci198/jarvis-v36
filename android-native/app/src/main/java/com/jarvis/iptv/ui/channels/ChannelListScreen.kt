@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +30,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.ui.components.FocusableButton
 import com.jarvis.iptv.ui.components.FocusableCard
@@ -117,22 +118,30 @@ fun ChannelListScreen(
     title: String,
     channels: List<Channel>,
     favorites: Set<String>,
+    providerGroups: ProviderGroups,
+    activeGroup: String,
     source: SourceConfig?,
     loading: Boolean,
     error: String?,
     onToggleFavorite: (String) -> Unit,
     onPlay: (Channel) -> Unit,
+    onOpenMenu: () -> Unit,
+    onSearchFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
-    var activeGroup by rememberSaveable { mutableStateOf("ALL") }
     var notice by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose { onSearchFocusChanged(false) }
+    }
 
     val base = remember(channels, kind, favorites) {
         ChannelFilters.forTab(channels, kind, favorites)
     }
-    val groups = remember(base) { ChannelFilters.groups(base) }
-    val selectedGroup = if (activeGroup in groups) activeGroup else "ALL"
+    val providerOrder = if (kind != null) providerGroups.forKind(kind) else emptyList()
+    val groups = remember(base, providerOrder) { ChannelFilters.groups(base, providerOrder) }
+    val selectedGroup = if (activeGroup in groups) activeGroup else ChannelFilters.ALL
     val filtered = remember(base, search, selectedGroup) {
         ChannelFilters.filter(base, search, selectedGroup)
     }
@@ -167,40 +176,14 @@ fun ChannelListScreen(
             count = filtered.size,
             source = source,
             loading = loading,
+            activeGroup = selectedGroup,
+            onOpenMenu = onOpenMenu,
         )
         SearchField(
             value = search,
             onValueChange = { search = it },
+            onFocusChanged = onSearchFocusChanged,
         )
-        if (groups.size > 1) {
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    horizontal = 16.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(groups, key = { it }) { group ->
-                    FocusableButton(
-                        onClick = { activeGroup = group },
-                        selected = group == selectedGroup,
-                    ) {
-                        Text(
-                            text = group,
-                            color = if (group == selectedGroup) {
-                                JarvisColors.accent
-                            } else {
-                                JarvisColors.textDim
-                            },
-                            fontFamily = JarvisFontFamily,
-                            fontSize = 11.sp,
-                            letterSpacing = 1.sp,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
         if (notice != null) {
             Row(
                 modifier = Modifier
@@ -282,6 +265,8 @@ private fun ChannelHeader(
     count: Int,
     source: SourceConfig?,
     loading: Boolean,
+    activeGroup: String,
+    onOpenMenu: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -292,6 +277,22 @@ private fun ChannelHeader(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            FocusableButton(
+                onClick = onOpenMenu,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    horizontal = 10.dp,
+                    vertical = 6.dp,
+                ),
+            ) {
+                Text(
+                    text = "☰",
+                    color = JarvisColors.accent,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
             Box(
                 modifier = Modifier
                     .size(8.dp)
@@ -327,8 +328,15 @@ private fun ChannelHeader(
             )
         }
         Spacer(Modifier.height(4.dp))
+        val subtitle = buildString {
+            append(sourceSubtitle(source))
+            if (activeGroup != ChannelFilters.ALL) {
+                append(" · ")
+                append(if (activeGroup == ChannelFilters.UNCATEGORIZED) "UNCATEGORIZED" else activeGroup)
+            }
+        }
         Text(
-            text = sourceSubtitle(source),
+            text = subtitle,
             color = JarvisColors.textDim,
             fontFamily = JarvisFontFamily,
             fontSize = 11.sp,
@@ -358,6 +366,7 @@ private fun sourceSubtitle(source: SourceConfig?): String = when (source) {
 private fun SearchField(
     value: String,
     onValueChange: (String) -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
@@ -368,7 +377,8 @@ private fun SearchField(
         onValueChange = onValueChange,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .onFocusChanged { onFocusChanged(it.isFocused) },
         singleLine = true,
         textStyle = TextStyle(
             color = JarvisColors.text,
@@ -491,7 +501,7 @@ private fun ChannelCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
-                val group = channel.group?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED"
+                val group = channel.group?.trim()?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED"
                 val suffix = if (channel.kind == ChannelKind.SERIES && channel.url.isBlank() && channel.cmd.isNullOrBlank()) {
                     " · EPISODES N/A"
                 } else {

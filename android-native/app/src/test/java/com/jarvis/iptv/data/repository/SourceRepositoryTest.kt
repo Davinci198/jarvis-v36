@@ -3,6 +3,8 @@ package com.jarvis.iptv.data.repository
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.ProviderGroups
+import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.remote.M3uRemote
@@ -12,6 +14,7 @@ import com.jarvis.iptv.data.remote.XtreamLoadResult
 import com.jarvis.iptv.data.remote.XtreamRemote
 import com.jarvis.iptv.data.storage.PersistedData
 import com.jarvis.iptv.data.storage.SourceStorage
+import com.jarvis.iptv.data.storage.StoredChannels
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -30,8 +33,13 @@ class SourceRepositoryTest {
         var loadAllCalls = 0
         val savedDrafts = mutableListOf<FormDraft>()
         val savedSources = mutableListOf<SourceConfig?>()
-        val savedChannels = mutableListOf<Pair<SourceConfig?, List<Channel>>>()
+        val savedChannels = mutableListOf<Triple<SourceConfig?, List<Channel>, ProviderGroups>>()
         val savedFavorites = mutableListOf<Set<String>>()
+        val savedHiddenGroups = mutableListOf<ProviderGroups>()
+        val savedListsWrites = mutableListOf<List<SavedList>>()
+        val listChannelWrites = mutableListOf<Triple<SavedList, List<Channel>, ProviderGroups>>()
+        val deletedListIds = mutableListOf<String>()
+        val listFiles = mutableMapOf<String, StoredChannels>()
         val order = mutableListOf<String>()
         var clearCount = 0
 
@@ -51,10 +59,14 @@ class SourceRepositoryTest {
             data = data.copy(source = source)
         }
 
-        override suspend fun saveChannels(source: SourceConfig?, channels: List<Channel>) {
+        override suspend fun saveChannels(
+            source: SourceConfig?,
+            channels: List<Channel>,
+            groups: ProviderGroups,
+        ) {
             order += "channels"
-            savedChannels += source to channels
-            data = data.copy(channels = channels)
+            savedChannels += Triple(source, channels, groups)
+            data = data.copy(channels = channels, providerGroups = groups)
         }
 
         override suspend fun saveFavorites(ids: Set<String>) {
@@ -62,9 +74,35 @@ class SourceRepositoryTest {
             data = data.copy(favorites = ids)
         }
 
+        override suspend fun saveHiddenGroups(groups: ProviderGroups) {
+            savedHiddenGroups += groups
+            data = data.copy(hiddenGroups = groups)
+        }
+
         override suspend fun clearSourceAndChannels() {
             clearCount++
             data = data.copy(source = null, channels = emptyList())
+        }
+
+        override suspend fun saveSavedLists(lists: List<SavedList>) {
+            savedListsWrites += lists
+            data = data.copy(savedLists = lists)
+        }
+
+        override suspend fun saveListChannels(
+            list: SavedList,
+            channels: List<Channel>,
+            groups: ProviderGroups,
+        ) {
+            listChannelWrites += Triple(list, channels, groups)
+            listFiles[list.id] = StoredChannels(channels, groups)
+        }
+
+        override suspend fun loadListChannels(list: SavedList): StoredChannels? = listFiles[list.id]
+
+        override suspend fun deleteListChannels(listId: String) {
+            deletedListIds += listId
+            listFiles.remove(listId)
         }
     }
 
@@ -212,7 +250,10 @@ class SourceRepositoryTest {
         assertEquals(listOf(url to "00:1A:79:AA:BB:CC"), m3u.calls)
         assertEquals(listOf("channels", "source"), storage.order)
         assertEquals(listOf(source), storage.savedSources)
-        assertEquals(listOf(source to state.channels), storage.savedChannels)
+        assertEquals(
+            listOf(Triple(source, state.channels, state.providerGroups)),
+            storage.savedChannels,
+        )
     }
 
     @Test
@@ -332,6 +373,35 @@ class SourceRepositoryTest {
         val error = runCatching { repo.resolveStream(stalkerChannel) }.exceptionOrNull()
 
         assertEquals("Sursa Stalker nu este activă — reîncarcă portalul din SRC.", error?.message)
+    }
+
+    @Test
+    fun toggleGroupHiddenPersistsAndHydrates() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        repo.toggleGroupHidden(ChannelKind.LIVE, " News ")
+        advanceUntilIdle()
+        assertEquals(listOf("News"), repo.state.value.hiddenGroups.live)
+        assertEquals(listOf("News"), storage.data.hiddenGroups.live)
+
+        repo.setHiddenGroups(ChannelKind.VOD, listOf("Filme", " Filme ", "Sport"))
+        advanceUntilIdle()
+        assertEquals(listOf("Filme", "Sport"), repo.state.value.hiddenGroups.vod)
+
+        val restored = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        restored.hydrate()
+        assertEquals(listOf("News"), restored.state.value.hiddenGroups.live)
+        assertEquals(listOf("Filme", "Sport"), restored.state.value.hiddenGroups.vod)
+
+        restored.toggleGroupHidden(ChannelKind.LIVE, "News")
+        advanceUntilIdle()
+        assertTrue(restored.state.value.hiddenGroups.live.isEmpty())
+
+        restored.setHiddenGroups(ChannelKind.VOD, emptyList())
+        advanceUntilIdle()
+        assertTrue(restored.state.value.hiddenGroups.vod.isEmpty())
     }
 
     @Test
@@ -457,5 +527,185 @@ class SourceRepositoryTest {
         assertNull(state.error)
         assertEquals(listOf("portal.example/c/" to "00-1a-79-aa-bb-cc"), stalker.loadCalls)
         assertEquals(listOf("channels", "source"), storage.order)
+    }
+
+    @Test
+    fun loadXtreamPreservesProviderGroupOrder() = runTest {
+        val storage = FakeStorage()
+        val channels = listOf(
+            channel("live-1", "One", "http://xtream.example/live/1.m3u8").copy(group = "News"),
+        )
+        val groups = ProviderGroups(live = listOf("News"), vod = emptyList(), series = emptyList())
+        val xtream = FakeXtream().apply { result = XtreamLoadResult(channels, emptyList(), groups) }
+        val repo = SourceRepository(storage, FakeM3u(), xtream, FakeStalker(), scope = this)
+
+        val result = repo.loadXtream("http://xtream.example:8080", "user", "pass")
+
+        assertTrue(result.isSuccess)
+        assertEquals(groups, repo.state.value.providerGroups)
+        assertEquals(groups, storage.data.providerGroups)
+        assertEquals(groups, storage.savedChannels.single().third)
+    }
+
+    @Test
+    fun hydrateDerivesProviderGroupsWhenMissing() = runTest {
+        val channels = listOf(
+            channel("live-1", "One", "http://x/1").copy(group = "Romania"),
+            channel("live-2", "Two", "http://x/2").copy(group = "News"),
+            channel("vod-1", "Three", "http://x/3.mp4", ChannelKind.VOD).copy(group = "Filme 4K"),
+        )
+        val storage = FakeStorage(
+            PersistedData(xtreamSource, channels, emptySet(), null),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+
+        repo.hydrate()
+
+        assertEquals(listOf("Romania", "News"), repo.state.value.providerGroups.live)
+        assertEquals(listOf("Filme 4K"), repo.state.value.providerGroups.vod)
+    }
+
+    @Test
+    fun loadWithNameAutoSavesNamedListAndBlankUsesAutoNames() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "Netflix").isSuccess)
+        val first = repo.state.value.savedLists.single()
+        assertEquals("Netflix", first.name)
+        assertEquals(2, first.channelCount)
+        assertEquals(repo.state.value.source, first.source)
+        assertEquals(2, storage.listFiles[first.id]?.channels?.size)
+        assertEquals(repo.state.value.providerGroups, storage.listFiles[first.id]?.groups)
+
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, null).isSuccess)
+        assertTrue(repo.loadM3uUrl("http://example.com/c.m3u", null, "   ").isSuccess)
+        assertEquals(
+            listOf("Netflix", "Listă 1", "Listă 2"),
+            repo.state.value.savedLists.map { it.name },
+        )
+    }
+
+    @Test
+    fun sameListNameUpdatesExistingListKeepingId() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "Netflix").isSuccess)
+        val original = repo.state.value.savedLists.single()
+        m3u.content = "#EXTINF:-1,Only\nhttp://example.com/only"
+
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "  netflix ").isSuccess)
+
+        val updated = repo.state.value.savedLists.single()
+        assertEquals(original.id, updated.id)
+        assertEquals("Netflix", updated.name)
+        assertEquals(original.createdAt, updated.createdAt)
+        assertEquals(1, updated.channelCount)
+        assertEquals(repo.state.value.source, updated.source)
+        assertEquals(1, storage.listFiles[original.id]?.channels?.size)
+        assertEquals(2, storage.savedListsWrites.size)
+    }
+
+    @Test
+    fun saveCurrentListStoresActiveSourceWithoutNetwork() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uRaw(m3uContent, "Local").isSuccess)
+        m3u.calls.clear()
+        val original = repo.state.value.savedLists.single()
+
+        assertTrue(repo.saveCurrentList("Copia").isSuccess)
+        assertEquals(
+            listOf("Local", "Copia"),
+            repo.state.value.savedLists.map { it.name },
+        )
+        assertTrue(m3u.calls.isEmpty())
+        assertEquals(2, storage.listFiles.size)
+
+        assertTrue(repo.saveCurrentList(" local ").isSuccess)
+        assertEquals(2, repo.state.value.savedLists.size)
+        assertEquals(
+            original.id,
+            repo.state.value.savedLists.first { it.name == "Local" }.id,
+        )
+        assertEquals(
+            2,
+            repo.state.value.savedLists.map { it.source.sourceId }.distinct().size,
+        )
+
+        val copia = repo.state.value.savedLists.first { it.name == "Copia" }
+        assertTrue(repo.deleteSavedList(copia.id).isSuccess)
+        assertTrue(repo.state.value.source != null)
+        assertEquals(listOf("Local"), repo.state.value.savedLists.map { it.name })
+    }
+
+    @Test
+    fun saveCurrentListFailsWithoutActiveSource() = runTest {
+        val repo = SourceRepository(FakeStorage(), FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+
+        val result = repo.saveCurrentList("X")
+
+        assertTrue(result.isFailure)
+        assertEquals("Nu există o sursă activă de salvat.", result.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun activateAndDeleteSavedListsUpdatesActiveSource() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "A").isSuccess)
+        val listA = repo.state.value.savedLists.single()
+        m3u.content = "#EXTINF:-1,Bee\nhttp://example.com/bee"
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "B").isSuccess)
+        val listB = repo.state.value.savedLists.first { it.name == "B" }
+        val sourceB = repo.state.value.source
+
+        assertTrue(repo.activateSavedList(listA.id).isSuccess)
+        assertEquals(listA.source, repo.state.value.source)
+        assertEquals(2, repo.state.value.channels.size)
+        assertEquals(listA.source, storage.data.source)
+        assertEquals(2, storage.data.channels.size)
+
+        assertTrue(repo.deleteSavedList(listA.id).isSuccess)
+        assertNull(repo.state.value.source)
+        assertTrue(repo.state.value.channels.isEmpty())
+        assertEquals(listOf("B"), repo.state.value.savedLists.map { it.name })
+        assertTrue(listA.id in storage.deletedListIds)
+        assertNull(storage.data.source)
+
+        assertTrue(repo.activateSavedList(listB.id).isSuccess)
+        assertEquals(sourceB, repo.state.value.source)
+        assertEquals(1, repo.state.value.channels.size)
+
+        assertTrue(repo.deleteSavedList("missing").isFailure)
+        assertTrue(repo.activateSavedList("missing").isFailure)
+    }
+
+    @Test
+    fun hydrateLoadsSavedLists() = runTest {
+        val list = SavedList(
+            id = "list-1",
+            name = "Netflix",
+            source = xtreamSource,
+            channelCount = 2,
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = xtreamSource,
+                channels = emptyList(),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(list),
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+
+        repo.hydrate()
+
+        assertEquals(listOf(list), repo.state.value.savedLists)
     }
 }

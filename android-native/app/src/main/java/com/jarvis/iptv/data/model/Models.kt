@@ -60,6 +60,16 @@ sealed interface SourceConfig {
 enum class SourceMode { M3U_URL, XTREAM, STALKER }
 
 @Serializable
+data class SavedList(
+    val id: String,
+    val name: String,
+    val source: SourceConfig,
+    val channelCount: Int = 0,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+)
+
+@Serializable
 data class FormDraft(
     val mode: SourceMode = SourceMode.M3U_URL,
     val m3uUrl: String = "",
@@ -69,4 +79,5 @@ data class FormDraft(
     val password: String = "",
     val portal: String = "",
     val mac: String = "",
+    val listName: String = "",
 )

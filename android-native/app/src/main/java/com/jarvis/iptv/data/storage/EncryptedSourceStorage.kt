@@ -2,7 +2,10 @@ package com.jarvis.iptv.data.storage
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.ProviderGroups
+import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.data.model.deriveProviderGroups
 import com.jarvis.iptv.data.remote.XtreamUrls
 import com.jarvis.iptv.util.JarvisLog
 import java.io.File
@@ -22,6 +25,7 @@ import kotlinx.serialization.json.Json
 private data class ChannelsEnvelope(
     val sourceId: String,
     val channels: List<Channel>,
+    val groups: ProviderGroups = ProviderGroups(),
 )
 
 @OptIn(ExperimentalEncodingApi::class)
@@ -45,16 +49,30 @@ class EncryptedSourceStorage(
             json.decodeFromString(FormDraft.serializer(), it)
         }
         val favorites = readFavorites()
-        val channels = readChannels(source)
+        val savedLists = readSavedLists()
+        val hiddenGroups = readPref(KEY_HIDDEN_GROUPS) {
+            json.decodeFromString(ProviderGroups.serializer(), it)
+        } ?: ProviderGroups()
+        val stored = readChannels(source)
+        val channels = stored.channels
+        val providerGroups = if (stored.groups.isEmpty()) {
+            deriveProviderGroups(channels)
+        } else {
+            stored.groups
+        }
         JarvisLog.i(
             "STORAGE loadAll done source=${source?.javaClass?.simpleName ?: "none"} " +
-                "channels=${channels.size} favorites=${favorites.size} draft=${draft != null}"
+                "channels=${channels.size} favorites=${favorites.size} draft=${draft != null} " +
+                "savedLists=${savedLists.size}"
         )
         PersistedData(
             source = source,
             channels = channels,
             favorites = favorites,
             draft = draft,
+            providerGroups = providerGroups,
+            savedLists = savedLists,
+            hiddenGroups = hiddenGroups,
         )
     }
 
@@ -82,24 +100,95 @@ class EncryptedSourceStorage(
     override suspend fun saveChannels(
         source: SourceConfig?,
         channels: List<Channel>,
+        groups: ProviderGroups,
     ) = withContext(io) {
         val redacted = XtreamUrls.redact(source, channels)
         val envelope = ChannelsEnvelope(
             sourceId = source?.sourceId.orEmpty(),
             channels = redacted,
+            groups = groups,
         )
-        val plain = json.encodeToString(ChannelsEnvelope.serializer(), envelope)
-        val encrypted = crypto.encrypt(plain.toByteArray(Charsets.UTF_8))
-        if (!filesDir.exists()) filesDir.mkdirs()
-        val target = File(filesDir, CHANNELS_FILE)
-        val temp = File(filesDir, CHANNELS_TMP_FILE)
-        temp.writeBytes(encrypted)
-        if (!temp.renameTo(target)) {
-            temp.delete()
-            JarvisLog.w("STORAGE saveChannels rename failed count=${channels.size}")
-            throw IOException("Failed to atomically replace $CHANNELS_FILE")
+        writeEnvelope(filesDir, CHANNELS_FILE, envelope, "saveChannels", channels.size)
+        JarvisLog.i("STORAGE saveChannels ok count=${channels.size}")
+    }
+
+    override suspend fun saveSavedLists(lists: List<SavedList>) = withContext(io) {
+        JarvisLog.i("STORAGE saveSavedLists count=${lists.size}")
+        prefs.put(
+            KEY_SAVED_LISTS,
+            encryptToBase64(json.encodeToString(ListSerializer(SavedList.serializer()), lists)),
+        )
+    }
+
+    override suspend fun saveHiddenGroups(groups: ProviderGroups) = withContext(io) {
+        JarvisLog.i(
+            "STORAGE saveHiddenGroups live=${groups.live.size} " +
+                "vod=${groups.vod.size} series=${groups.series.size}"
+        )
+        prefs.put(
+            KEY_HIDDEN_GROUPS,
+            encryptToBase64(json.encodeToString(ProviderGroups.serializer(), groups)),
+        )
+    }
+
+    override suspend fun saveListChannels(
+        list: SavedList,
+        channels: List<Channel>,
+        groups: ProviderGroups,
+    ) = withContext(io) {
+        if (!isValidListId(list.id)) {
+            throw IOException("Invalid saved list id")
         }
-        JarvisLog.i("STORAGE saveChannels ok count=${channels.size} bytes=${encrypted.size}")
+        val redacted = XtreamUrls.redact(list.source, channels)
+        val envelope = ChannelsEnvelope(
+            sourceId = list.source.sourceId,
+            channels = redacted,
+            groups = groups,
+        )
+        val dir = File(filesDir, LISTS_DIR)
+        writeEnvelope(dir, "${list.id}.enc", envelope, "saveListChannels", channels.size)
+        JarvisLog.i("STORAGE saveListChannels ok id=${list.id} count=${channels.size}")
+    }
+
+    override suspend fun loadListChannels(list: SavedList): StoredChannels? = withContext(io) {
+        if (!isValidListId(list.id)) {
+            warn("loadListChannels invalid id")
+            return@withContext null
+        }
+        val file = File(File(filesDir, LISTS_DIR), "${list.id}.enc")
+        if (!file.exists()) {
+            warn("loadListChannels missing file id=${list.id}")
+            return@withContext null
+        }
+        try {
+            val plain = crypto.decrypt(file.readBytes()).toString(Charsets.UTF_8)
+            val envelope = json.decodeFromString(ChannelsEnvelope.serializer(), plain)
+            if (envelope.sourceId != list.source.sourceId) {
+                warn("loadListChannels source mismatch id=${list.id}")
+                return@withContext null
+            }
+            val channels = XtreamUrls.restore(list.source, envelope.channels)
+            val groups = if (envelope.groups.isEmpty()) {
+                deriveProviderGroups(channels)
+            } else {
+                envelope.groups
+            }
+            StoredChannels(channels, groups)
+        } catch (error: Exception) {
+            warn("loadListChannels failed id=${list.id} (${error.javaClass.simpleName})")
+            null
+        }
+    }
+
+    override suspend fun deleteListChannels(listId: String) = withContext(io) {
+        if (!isValidListId(listId)) {
+            warn("deleteListChannels invalid id")
+            return@withContext
+        }
+        val dir = File(filesDir, LISTS_DIR)
+        File(dir, "$listId.enc").delete()
+        File(dir, "$listId.enc.tmp").delete()
+        JarvisLog.i("STORAGE deleteListChannels id=$listId")
     }
 
     override suspend fun saveFavorites(ids: Set<String>) = withContext(io) {
@@ -115,7 +204,7 @@ class EncryptedSourceStorage(
             JarvisLog.i("STORAGE clearSourceAndChannels")
             prefs.remove(KEY_SOURCE)
             File(filesDir, CHANNELS_FILE).delete()
-            File(filesDir, CHANNELS_TMP_FILE).delete()
+            File(filesDir, "$CHANNELS_FILE.tmp").delete()
         }
     }
 
@@ -141,9 +230,37 @@ class EncryptedSourceStorage(
         }
     }
 
-    private fun readChannels(source: SourceConfig?): List<Channel> {
+    private fun readSavedLists(): List<SavedList> =
+        readPref(KEY_SAVED_LISTS) {
+            json.decodeFromString(ListSerializer(SavedList.serializer()), it)
+        }.orEmpty()
+
+    private fun writeEnvelope(
+        dir: File,
+        fileName: String,
+        envelope: ChannelsEnvelope,
+        label: String,
+        count: Int,
+    ) {
+        val plain = json.encodeToString(ChannelsEnvelope.serializer(), envelope)
+        val encrypted = crypto.encrypt(plain.toByteArray(Charsets.UTF_8))
+        if (!dir.exists()) dir.mkdirs()
+        val target = File(dir, fileName)
+        val temp = File(dir, "$fileName.tmp")
+        temp.writeBytes(encrypted)
+        if (!temp.renameTo(target)) {
+            temp.delete()
+            JarvisLog.w("STORAGE $label rename failed count=$count")
+            throw IOException("Failed to atomically replace $fileName")
+        }
+        JarvisLog.i("STORAGE $label ok count=$count bytes=${encrypted.size}")
+    }
+
+    private fun isValidListId(id: String): Boolean = LIST_ID_RE.matches(id)
+
+    private fun readChannels(source: SourceConfig?): StoredChannels {
         val file = File(filesDir, CHANNELS_FILE)
-        if (!file.exists()) return emptyList()
+        if (!file.exists()) return StoredChannels(emptyList(), ProviderGroups())
         return try {
             val plain = crypto.decrypt(file.readBytes()).toString(Charsets.UTF_8)
             val envelope = try {
@@ -156,22 +273,26 @@ class EncryptedSourceStorage(
                     // Channels belong to a different source generation; never restore
                     // them against another source's credentials.
                     warn("Discarding $CHANNELS_FILE for mismatched source")
-                    emptyList()
+                    StoredChannels(emptyList(), ProviderGroups())
                 } else {
-                    XtreamUrls.restore(source, envelope.channels)
+                    StoredChannels(
+                        channels = XtreamUrls.restore(source, envelope.channels),
+                        groups = envelope.groups,
+                    )
                 }
             } else {
                 // Legacy plain-list file: only safe to restore when a source exists.
                 if (source == null) {
-                    emptyList()
+                    StoredChannels(emptyList(), ProviderGroups())
                 } else {
                     val channels = json.decodeFromString(ListSerializer(Channel.serializer()), plain)
-                    XtreamUrls.restore(source, channels)
+                    val restored = XtreamUrls.restore(source, channels)
+                    StoredChannels(restored, deriveProviderGroups(restored))
                 }
             }
         } catch (error: Exception) {
             warn("Failed to read $CHANNELS_FILE (${error.javaClass.simpleName})")
-            emptyList()
+            StoredChannels(emptyList(), ProviderGroups())
         }
     }
 
@@ -186,7 +307,10 @@ class EncryptedSourceStorage(
         const val KEY_SOURCE = "jarvis.source.v3"
         const val KEY_DRAFT = "jarvis.draft.v1"
         const val KEY_FAVORITES = "jarvis.favorites.v1"
+        const val KEY_SAVED_LISTS = "jarvis.lists.v1"
+        const val KEY_HIDDEN_GROUPS = "jarvis.hidden.groups.v1"
         const val CHANNELS_FILE = "channels.enc"
-        const val CHANNELS_TMP_FILE = "channels.enc.tmp"
+        const val LISTS_DIR = "lists"
+        val LIST_ID_RE = Regex("^[A-Za-z0-9_-]{1,80}$")
     }
 }

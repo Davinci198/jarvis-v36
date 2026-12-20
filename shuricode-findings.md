@@ -59,3 +59,26 @@
 - Local checks on branch: `tsc --noEmit` exit 0; backend unit tests (security/M3U/Stalker) passed; full OSV scan over resolved `frontend/yarn.lock` packages reported zero known advisories (after final lockfile refresh).
 - CI run `50533694045` on commit `ba98200`: Backend tests, Frontend typecheck and Android APK build (Expo prebuild + release APK + artifact upload) succeeded.
 - Follow-up scan `692c253a-773d-4676-9189-404e96f472d6` (job `6e60a4d1-1956-421f-97a3-24cfc0e63a58`) succeeded at `2026-12-19T20:15:33Z`. It scanned default branch `main` at `2b2cd18` (unchanged; feature-branch pushes do not alter the scan target) and returned the same 45 `fix` + 175 `policy` findings, with no new fixes. `start_scan` after pushing `721047d` reused this recent scan because `main` is unchanged. Suricode confirmation of the fixes therefore requires merging `feat/tv-stalker-security` to `main` (owner confirmation pending) and running a new scan on the merged commit.
+
+## Scan on Kotlin-native `main` (`bdad68d`) — 2026-12-20
+
+- **Scan run:** `2df1a74a-618c-4cf2-ba57-3cba2e721ee4` (job `3c1bb709-cd87-429c-9714-4d169bcbad53`), default branch `main` at `bdad68d`, finished `2026-12-20T08:17:11Z`.
+- **Triage counts:** `fix: 3`, `rotate: 0`, `uncertain: 0`, `policy: 0`, `ignore: 8`.
+- **Note:** feature-branch pushes do not change Suricode's scan target; confirmation scans require merging to `main` (owner confirmation pending).
+
+1. **Pin GitHub Actions to commit SHAs** — verdict: `fix` — files: `.github/workflows/android.yml`, `.github/workflows/android-native.yml` — reason: workflows used mutable tags (`@v4`, `@v5`) for third-party actions, allowing upstream retagging supply-chain risk. — status: **fixed on branch `feat/panou-lateral`** — every `uses:` entry now pins the full 40-char commit SHA for the exact release tag (checkout v4, setup-java v4/v5, setup-node v4, setup-python v5, setup-gradle v4, upload-artifact v4).
+2. **Set least-privilege GitHub token permissions** — verdict: `fix` — files: `.github/workflows/android.yml`, `.github/workflows/android-native.yml` — reason: neither workflow declared `permissions`, inheriting broader default `GITHUB_TOKEN` scope. — status: **fixed on branch `feat/panou-lateral`** — both workflows declare top-level `permissions: { contents: read }`; jobul `release` din `android-native.yml` (doar pe push în `main`) are `permissions: contents: write` izolat la nivel de job pentru publicarea APK-ului în GitHub Releases, restul joburilor rămânând read-only.
+3. **Refresh backend dependencies to patched cert and URL handling versions** — verdict: `fix` — file: `backend/requirements.txt` — reason: outbound HTTPS via `requests` and cert handling in `backend/security.py`/`backend/server.py` use versions with patched releases available. — status: **pending owner decision** — `backend/` and `frontend/` are intentionally untouched on this branch per user instruction; not marked false positive.
+- Verification: CI run on branch `feat/panou-lateral` after workflow pinning + SRC header fix must succeed before confirmation scan.
+- **2026-12-20 — actualizare din aplicație + grupe (branch `feat/panou-lateral`):**
+  - CI run `50613768338` pe `dbc759b` (`versionCode 38`, `versionName 38.0.0`): **SUCCESS** (unit tests + APK).
+  - CI run `50614058456` pe `e534c75` (`versionCode 39`, `versionName 39.0.0`): **SUCCESS** (unit tests + APK).
+  - GitHub Release `v39` publicat cu `jarvis-iptv-39.0.0.apk` (SHA-256 verificat de GitHub API).
+  - Verificare pe telefon (`emulator-5554`) și TV box (`192.168.0.13:5555`, MiTV-AFKR0, Android 14): build 38 instalat, loguri `UPDATE check ok available=true latest=39` și `UI update check available=true latest=39`; descărcarea/instalarea urmează să fie confirmate din butonul `ACTUALIZEAZĂ ACUM` din SRC.
+  - TV box: VLC 3.7.2 pornește direct `VideoPlayerActivity` din JARVIS; portalul activ `myvipmedia.com` răspunde HTTP 456 pentru linkurile play live/VOD (și cu headerele Stalker), deci VLC se închide după eroare. VLC pe TV box a redat corect un flux HLS public de test — problema rămasă este la provider/portal, nu la lansarea VLC.
+  - Ulterior utilizatorul a schimbat adresa MAC în sursa Stalker și redarea a început să funcționeze (portalul recunoștea MAC-ul vechi ca activ, dar serverul de streaming îl refuza cu 456).
+- **2026-12-20 — player fullscreen + audio unic la VLC (branch `feat/panou-lateral`):**
+  - CI run `50616987534` pe `0a4d1fd` (`versionCode 40`, `versionName 40.0.0`): **SUCCESS** (unit tests + APK).
+  - GitHub Release `v40` publicat cu `jarvis-iptv-40.0.0.apk` (SHA-256 `14091db8…` verificat de GitHub API).
+  - Build 40 instalat pe telefon (`emulator-5554`) și TV box (`192.168.0.13:5555`); pe TV box redarea pornește implicit pe ecran complet, controalele overlay se ascund automat după 6 s (verificat prin capturi ADB), iar la lansarea VLC playerul intern este pus pe pauză înainte de deschiderea playerului extern (elimină suprapunerea audio a două canale).
+  - Suricode: scanarea `d95077b8-02d9-4763-81da-1e05da583634` a revenit pe `main` neschimbat (`bdad68d`, 22 finding-uri) — confirmarea pe `main` rămâne după merge.

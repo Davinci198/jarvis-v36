@@ -3,6 +3,8 @@ package com.jarvis.iptv.data.storage
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.ProviderGroups
+import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.remote.XtreamUrls
@@ -112,6 +114,26 @@ class EncryptedSourceStorageTest {
         assertFalse(storedText.contains("00:1A:79"))
         assertFalse(storedText.contains(portal))
         assertFalse(storedText.contains("Canal Secret One"))
+    }
+
+    @Test
+    fun hiddenGroupsArePersistedEncryptedAndRestored() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val hidden = ProviderGroups(
+            live = listOf("News", "Sport"),
+            vod = listOf("Filme"),
+            series = emptyList(),
+        )
+
+        storage.saveHiddenGroups(hidden)
+        val loaded = newStorage(prefs = prefs).loadAll()
+
+        assertEquals(hidden, loaded.hiddenGroups)
+        val rawPrefs = prefs.values.values.joinToString("\n")
+        assertFalse(rawPrefs.contains("News"))
+        assertFalse(rawPrefs.contains("Sport"))
+        assertFalse(rawPrefs.contains("Filme"))
     }
 
     @Test
@@ -241,5 +263,138 @@ class EncryptedSourceStorageTest {
 
         assertEquals(sourceB, loaded.source)
         assertTrue(loaded.channels.isEmpty())
+    }
+
+    @Test
+    fun providerGroupsRoundTripAndLegacyEnvelopeDerivesThem() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val source = SourceConfig.M3uUrl(
+            url = "http://m3u.example/list.m3u",
+            sourceId = "local-m3u-1",
+        )
+        val channels = listOf(
+            Channel(id = "1", name = "One", url = "http://e/1", group = "Romania", kind = ChannelKind.LIVE),
+            Channel(id = "2", name = "Two", url = "http://e/2", group = "News", kind = ChannelKind.LIVE),
+            Channel(id = "3", name = "Three", url = "http://e/3.mp4", group = "Filme 4K", kind = ChannelKind.VOD),
+        )
+        val groups = ProviderGroups(
+            live = listOf("News", "Romania"),
+            vod = listOf("Filme 4K"),
+            series = emptyList(),
+        )
+
+        storage.saveSource(source)
+        storage.saveChannels(source, channels, groups)
+
+        val loaded = newStorage(prefs = prefs).loadAll()
+        assertEquals(groups, loaded.providerGroups)
+
+        // Legacy envelope written before groups existed: derive from channel order.
+        val legacyPlain =
+            """{"sourceId":"local-m3u-1","channels":[""" +
+                """{"id":"1","name":"One","url":"http://e/1","group":"Romania","kind":"LIVE"},""" +
+                """{"id":"2","name":"Two","url":"http://e/2","group":"News","kind":"LIVE"},""" +
+                """{"id":"3","name":"Three","url":"http://e/3.mp4","group":"Filme 4K","kind":"VOD"}]}"""
+        File(tempFolder.root, "channels.enc").writeBytes(
+            FakeCrypto().encrypt(legacyPlain.toByteArray(Charsets.UTF_8))
+        )
+
+        val legacy = newStorage(prefs = prefs).loadAll()
+        assertEquals(listOf("Romania", "News"), legacy.providerGroups.live)
+        assertEquals(listOf("Filme 4K"), legacy.providerGroups.vod)
+        assertEquals(3, legacy.channels.size)
+    }
+
+    @Test
+    fun savedListsRoundTripEncryptedAndIsolatedPerList() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val sourceA = SourceConfig.Xtream(
+            host = "http://a.example",
+            username = "alice",
+            password = "secret-a",
+            sourceId = "xtream-a",
+        )
+        val sourceB = SourceConfig.Stalker(
+            portal = "http://portal.example/c/",
+            mac = "00:1A:79:AA:BB:CC",
+            sourceId = "stalker-b",
+        )
+        val listA = SavedList(
+            id = "list-a",
+            name = "Netflix",
+            source = sourceA,
+            channelCount = 1,
+            createdAt = 1L,
+            updatedAt = 2L,
+        )
+        val listB = SavedList(
+            id = "list-b",
+            name = "Portal",
+            source = sourceB,
+            channelCount = 2,
+            createdAt = 3L,
+            updatedAt = 4L,
+        )
+        val channelsA = listOf(
+            Channel(
+                id = "a1",
+                name = "A One",
+                url = "http://a.example/live/alice/secret-a/1.m3u8",
+                kind = ChannelKind.LIVE,
+            ),
+        )
+        val channelsB = listOf(
+            Channel(id = "b1", name = "B One", url = "http://portal.example/live/1.ts", kind = ChannelKind.LIVE),
+            Channel(id = "b2", name = "B Two", url = "http://portal.example/vod/2.mp4", kind = ChannelKind.VOD),
+        )
+        val groupsA = ProviderGroups(live = listOf("Live"))
+        val groupsB = ProviderGroups(live = listOf("News"), vod = listOf("Filme"))
+
+        storage.saveSavedLists(listOf(listA, listB))
+        storage.saveListChannels(listA, channelsA, groupsA)
+        storage.saveListChannels(listB, channelsB, groupsB)
+
+        val loaded = newStorage(prefs = prefs).loadAll()
+        assertEquals(listOf(listA, listB), loaded.savedLists)
+        assertEquals(channelsA, newStorage(prefs = prefs).loadListChannels(listA)?.channels)
+        assertEquals(groupsA, newStorage(prefs = prefs).loadListChannels(listA)?.groups)
+        assertEquals(channelsB, newStorage(prefs = prefs).loadListChannels(listB)?.channels)
+        assertEquals(groupsB, newStorage(prefs = prefs).loadListChannels(listB)?.groups)
+
+        val rawPrefs = prefs.values.values.joinToString("\n")
+        assertFalse(rawPrefs.contains("secret-a"))
+        assertFalse(rawPrefs.contains("Netflix"))
+        assertFalse(rawPrefs.contains("00:1A:79"))
+
+        val fileA = File(tempFolder.root, "lists/list-a.enc")
+        assertTrue(fileA.exists())
+        val decryptedA = FakeCrypto().decrypt(fileA.readBytes()).toString(Charsets.UTF_8)
+        assertFalse(decryptedA.contains("alice"))
+        assertFalse(decryptedA.contains("secret-a"))
+
+        storage.deleteListChannels("list-a")
+        assertFalse(fileA.exists())
+        assertNull(newStorage(prefs = prefs).loadListChannels(listA))
+        assertTrue(File(tempFolder.root, "lists/list-b.enc").exists())
+    }
+
+    @Test
+    fun savedListRejectsInvalidIds() = runBlocking {
+        val storage = newStorage()
+        val bad = SavedList(
+            id = "../evil",
+            name = "Bad",
+            source = SourceConfig.M3uFile(sourceId = "file-1"),
+        )
+
+        assertNull(storage.loadListChannels(bad))
+        val result = runCatching {
+            storage.saveListChannels(bad, emptyList(), ProviderGroups())
+        }
+        assertTrue(result.isFailure)
+        storage.deleteListChannels("../evil")
+        assertFalse(File(tempFolder.root.parentFile, "evil.enc").exists())
     }
 }

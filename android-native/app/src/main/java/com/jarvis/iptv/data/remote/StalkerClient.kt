@@ -2,6 +2,8 @@ package com.jarvis.iptv.data.remote
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ProviderGroups
+import com.jarvis.iptv.data.model.orderedGroupNames
 import com.jarvis.iptv.util.JarvisLog
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -26,6 +28,7 @@ data class StalkerLoadResult(
     val mac: String,
     val channels: List<Channel>,
     val warnings: List<String>,
+    val groups: ProviderGroups = ProviderGroups(),
 )
 
 class StalkerException(message: String) : Exception(message)
@@ -127,13 +130,23 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
 
         val warnings = mutableListOf<String>()
         val channels = mutableListOf<Channel>()
+        val liveChannels = mutableListOf<Channel>()
+        val vodChannels = mutableListOf<Channel>()
+        val seriesChannels = mutableListOf<Channel>()
+        var liveGenreOrder: List<String> = emptyList()
+        var vodGenreOrder: List<String> = emptyList()
+        var seriesGenreOrder: List<String> = emptyList()
         val seen = mutableMapOf<String, Int>()
 
         try {
             onProgress("STALKER_STEP", "live")
             val liveGenres = categories(portal, mac, token, "itv", "get_genres")
+            liveGenreOrder = liveGenres.values.toList()
             for (item in liveItems(portal, mac, token)) {
-                mapItem(portal, item, ChannelKind.LIVE, liveGenres, seen)?.let { channels += it }
+                mapItem(portal, item, ChannelKind.LIVE, liveGenres, seen)?.let {
+                    liveChannels += it
+                    channels += it
+                }
             }
         } catch (error: StalkerException) {
             JarvisLog.w("STALKER live section failed: ${error.message}")
@@ -144,8 +157,12 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         try {
             onProgress("STALKER_STEP", "vod")
             val vodGenres = categories(portal, mac, token, "vod", "get_categories")
+            vodGenreOrder = vodGenres.values.toList()
             for (item in pagedList(portal, mac, token, "vod", "get_ordered_list")) {
-                mapItem(portal, item, ChannelKind.VOD, vodGenres, seen)?.let { channels += it }
+                mapItem(portal, item, ChannelKind.VOD, vodGenres, seen)?.let {
+                    vodChannels += it
+                    channels += it
+                }
             }
         } catch (error: StalkerException) {
             JarvisLog.w("STALKER vod section failed: ${error.message}")
@@ -156,8 +173,12 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         try {
             onProgress("STALKER_STEP", "series")
             val seriesGenres = categories(portal, mac, token, "series", "get_categories")
+            seriesGenreOrder = seriesGenres.values.toList()
             for (item in pagedList(portal, mac, token, "series", "get_ordered_list")) {
-                mapItem(portal, item, ChannelKind.SERIES, seriesGenres, seen)?.let { channels += it }
+                mapItem(portal, item, ChannelKind.SERIES, seriesGenres, seen)?.let {
+                    seriesChannels += it
+                    channels += it
+                }
             }
         } catch (error: StalkerException) {
             JarvisLog.w("STALKER series section failed: ${error.message}")
@@ -165,12 +186,18 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         }
         JarvisLog.i("STALKER series done totalChannels=${channels.size} warnings=${warnings.size}")
 
+        val groups = ProviderGroups(
+            live = orderedGroupNames(liveChannels, liveGenreOrder),
+            vod = orderedGroupNames(vodChannels, vodGenreOrder),
+            series = orderedGroupNames(seriesChannels, seriesGenreOrder),
+        )
         onProgress("STALKER_DONE", "channels=${channels.size}")
         return StalkerLoadResult(
             portal = portal.root,
             mac = mac,
             channels = channels,
             warnings = warnings,
+            groups = groups,
         )
     }
 

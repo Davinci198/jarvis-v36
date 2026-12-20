@@ -3,6 +3,8 @@ package com.jarvis.iptv.ui
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.ProviderGroups
+import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.remote.M3uRemote
@@ -13,6 +15,7 @@ import com.jarvis.iptv.data.remote.XtreamRemote
 import com.jarvis.iptv.data.repository.SourceRepository
 import com.jarvis.iptv.data.storage.PersistedData
 import com.jarvis.iptv.data.storage.SourceStorage
+import com.jarvis.iptv.data.storage.StoredChannels
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -59,6 +62,8 @@ class JarvisViewModelTest {
         var loadGate: CompletableDeferred<Unit>? = null
         val savedDrafts = mutableListOf<FormDraft>()
         val events = mutableListOf<String>()
+        val listFiles = mutableMapOf<String, StoredChannels>()
+        val deletedListIds = mutableListOf<String>()
 
         override suspend fun loadAll(): PersistedData {
             loadAllCalls++
@@ -76,16 +81,43 @@ class JarvisViewModelTest {
             data = data.copy(source = source)
         }
 
-        override suspend fun saveChannels(source: SourceConfig?, channels: List<Channel>) {
-            data = data.copy(channels = channels)
+        override suspend fun saveChannels(
+            source: SourceConfig?,
+            channels: List<Channel>,
+            groups: ProviderGroups,
+        ) {
+            data = data.copy(channels = channels, providerGroups = groups)
         }
 
         override suspend fun saveFavorites(ids: Set<String>) {
             data = data.copy(favorites = ids)
         }
 
+        override suspend fun saveHiddenGroups(groups: ProviderGroups) {
+            data = data.copy(hiddenGroups = groups)
+        }
+
         override suspend fun clearSourceAndChannels() {
             data = data.copy(source = null, channels = emptyList())
+        }
+
+        override suspend fun saveSavedLists(lists: List<SavedList>) {
+            data = data.copy(savedLists = lists)
+        }
+
+        override suspend fun saveListChannels(
+            list: SavedList,
+            channels: List<Channel>,
+            groups: ProviderGroups,
+        ) {
+            listFiles[list.id] = StoredChannels(channels, groups)
+        }
+
+        override suspend fun loadListChannels(list: SavedList): StoredChannels? = listFiles[list.id]
+
+        override suspend fun deleteListChannels(listId: String) {
+            deletedListIds += listId
+            listFiles.remove(listId)
         }
     }
 
@@ -275,6 +307,7 @@ class JarvisViewModelTest {
         assertFalse(vm.ui.value.draft.formReady)
 
         vm.onPortalChange("http://typed.example/c/")
+        vm.onListNameChange("Typed List")
         storage.loadGate?.complete(Unit)
         advanceUntilIdle()
 
@@ -283,9 +316,11 @@ class JarvisViewModelTest {
         assertEquals(SourceMode.STALKER, draft.mode)
         assertEquals("http://typed.example/c/", draft.portal)
         assertEquals("00:1A:79:AA:BB:CC", draft.mac)
+        assertEquals("Typed List", draft.listName)
         val saved = storage.savedDrafts.last()
         assertEquals("http://typed.example/c/", saved.portal)
         assertEquals("00:1A:79:AA:BB:CC", saved.mac)
+        assertEquals("Typed List", saved.listName)
     }
 
     @Test
@@ -378,5 +413,96 @@ class JarvisViewModelTest {
         assertNull(ui.source.error)
         assertFalse(ui.source.loading)
         assertEquals("http://example.com/list.m3u", storage.savedDrafts.last().m3uUrl)
+    }
+
+    @Test
+    fun persistsListNameDraftAndRestoresIt() = runTest {
+        val storedDraft = FormDraft(mode = SourceMode.M3U_URL, listName = "Netflix")
+        val storage = FakeStorage(
+            PersistedData(null, emptyList(), emptySet(), storedDraft),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        assertEquals("Netflix", vm.ui.value.draft.listName)
+
+        vm.onListNameChange("Digi")
+        advanceTimeBy(301)
+        runCurrent()
+
+        assertEquals("Digi", storage.savedDrafts.last().listName)
+    }
+
+    @Test
+    fun successfulSubmitSavesNamedListAndSyncsAutoName() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply {
+            content = "#EXTINF:-1,One\nhttp://example.com/one"
+        }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.onM3uUrlChange("http://example.com/list.m3u")
+        vm.onListNameChange("Netflix")
+        vm.submit()
+        advanceUntilIdle()
+
+        assertEquals("Playlist loaded", vm.ui.value.draft.toast)
+        assertEquals("Netflix", vm.ui.value.source.savedLists.single().name)
+        assertEquals("Netflix", vm.ui.value.draft.listName)
+
+        vm.onM3uUrlChange("http://example.com/list2.m3u")
+        vm.onListNameChange("")
+        vm.submit()
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("Netflix", "Listă 1"),
+            vm.ui.value.source.savedLists.map { it.name },
+        )
+        assertEquals("Listă 1", vm.ui.value.draft.listName)
+    }
+
+    @Test
+    fun savedListActionsDelegateAndShowToasts() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply {
+            content = "#EXTINF:-1,One\nhttp://example.com/one"
+        }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.onM3uUrlChange("http://example.com/list.m3u")
+        vm.onListNameChange("A")
+        vm.submit()
+        advanceUntilIdle()
+        val listA = vm.ui.value.source.savedLists.single()
+
+        vm.onM3uUrlChange("http://example.com/list2.m3u")
+        vm.onListNameChange("B")
+        vm.submit()
+        advanceUntilIdle()
+        assertEquals("B", vm.ui.value.draft.listName)
+
+        vm.activateSavedList(listA.id)
+        advanceUntilIdle()
+        assertEquals("A", vm.ui.value.draft.listName)
+        assertEquals(listA.source, vm.ui.value.source.source)
+        assertEquals("Listă activată: A", vm.ui.value.draft.toast)
+
+        vm.onListNameChange("A2")
+        vm.saveCurrentList()
+        advanceUntilIdle()
+        assertEquals("Listă salvată", vm.ui.value.draft.toast)
+        assertEquals("A2", vm.ui.value.draft.listName)
+        assertTrue(vm.ui.value.source.savedLists.any { it.name == "A2" })
+
+        vm.deleteSavedList(listA.id)
+        advanceUntilIdle()
+        assertEquals("Listă ștearsă", vm.ui.value.draft.toast)
+        assertTrue(vm.ui.value.source.savedLists.none { it.id == listA.id })
     }
 }
