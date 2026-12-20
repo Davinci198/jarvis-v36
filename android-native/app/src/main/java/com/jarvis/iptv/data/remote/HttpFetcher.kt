@@ -20,6 +20,20 @@ const val STALKER_UA =
 
 data class TextResponse(val status: Int, val ok: Boolean, val body: String)
 
+internal fun magHeadersFor(url: String, mac: String): Map<String, String> {
+    val parsed = url.trim().toHttpUrlOrNull() ?: return emptyMap()
+    val normalized = MacUtils.normalize(mac)
+    val defaultPort = if (parsed.isHttps) 443 else 80
+    val host = if (parsed.port == defaultPort) parsed.host else "${parsed.host}:${parsed.port}"
+    val origin = "${parsed.scheme}://$host"
+    return mapOf(
+        "User-Agent" to STALKER_UA,
+        "Referer" to "$origin/c/",
+        "X-User-Agent" to "Model: MAG250; Link: WiFi",
+        "Cookie" to "mac=$normalized; stb_lang=en; timezone=Europe/Bucharest",
+    )
+}
+
 class FetchException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 class HttpFetcher(private val client: OkHttpClient = defaultClient()) {
@@ -57,19 +71,7 @@ class HttpFetcher(private val client: OkHttpClient = defaultClient()) {
         }
     }
 
-    fun buildMagHeaders(url: String, mac: String): Map<String, String> {
-        val parsed = url.trim().toHttpUrlOrNull() ?: return emptyMap()
-        val normalized = MacUtils.normalize(mac)
-        val defaultPort = if (parsed.isHttps) 443 else 80
-        val host = if (parsed.port == defaultPort) parsed.host else "${parsed.host}:${parsed.port}"
-        val origin = "${parsed.scheme}://$host"
-        return mapOf(
-            "User-Agent" to STALKER_UA,
-            "Referer" to "$origin/c/",
-            "X-User-Agent" to "Model: MAG250; Link: WiFi",
-            "Cookie" to "mac=$normalized; stb_lang=en; timezone=Europe/Bucharest",
-        )
-    }
+    fun buildMagHeaders(url: String, mac: String): Map<String, String> = magHeadersFor(url, mac)
 
     private fun executeOnce(
         url: String,

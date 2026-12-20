@@ -11,6 +11,7 @@ import com.jarvis.iptv.data.remote.StalkerRemote
 import com.jarvis.iptv.data.remote.StalkerUtils
 import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.data.remote.XtreamRemote
+import com.jarvis.iptv.data.remote.magHeadersFor
 import com.jarvis.iptv.data.storage.SourceStorage
 import com.jarvis.iptv.util.JarvisLog
 import java.util.UUID
@@ -174,6 +175,32 @@ class SourceRepository(
             sourceId = newSourceId("stalker"),
         )
         source to loaded.channels
+    }
+
+    fun streamHeaders(channel: Channel): Map<String, String> {
+        val source = _state.value.source
+        val headers = when (source) {
+            is SourceConfig.Stalker -> if (channel.stalker || channel.url.isBlank()) {
+                magHeadersFor(source.portal, source.mac)
+            } else {
+                emptyMap()
+            }
+
+            is SourceConfig.M3uUrl -> {
+                val mac = source.mac
+                if (!mac.isNullOrBlank()) {
+                    magHeadersFor(channel.url.ifBlank { source.url }, mac)
+                } else {
+                    emptyMap()
+                }
+            }
+
+            else -> emptyMap()
+        }
+        JarvisLog.i(
+            "REPO streamHeaders channel=${channel.id} headers=${headers.keys.sorted()}"
+        )
+        return headers
     }
 
     suspend fun resolveStream(channel: Channel): String {

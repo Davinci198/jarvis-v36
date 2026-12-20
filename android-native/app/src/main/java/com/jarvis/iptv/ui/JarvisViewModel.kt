@@ -185,6 +185,8 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
         return repo.resolveStream(channel)
     }
 
+    fun streamHeaders(channel: Channel): Map<String, String> = repo.streamHeaders(channel)
+
     private suspend fun restoreDraft() {
         val stored = repo.loadStoredDraft()
         val restored = if (stored != null) {

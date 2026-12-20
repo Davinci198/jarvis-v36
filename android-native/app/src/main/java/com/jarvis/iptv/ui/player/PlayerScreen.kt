@@ -44,7 +44,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.jarvis.iptv.data.model.Channel
@@ -56,7 +58,7 @@ import kotlinx.coroutines.CancellationException
 
 private sealed interface StreamState {
     data object Resolving : StreamState
-    data class Ready(val url: String) : StreamState
+    data class Ready(val url: String, val headers: Map<String, String>) : StreamState
     data class Error(val message: String) : StreamState
 }
 
@@ -75,8 +77,12 @@ fun PlayerScreen(viewModel: JarvisViewModel, channel: Channel, onBack: () -> Uni
         JarvisLog.i("PLAYER resolve start id=${channel.id} name=${channel.name.take(80)} attempt=$attempt")
         streamState = try {
             val url = viewModel.resolveStream(channel)
-            JarvisLog.i("PLAYER resolve ok id=${channel.id} url=${PlayerUrls.maskStreamUrl(url)}")
-            StreamState.Ready(url)
+            val headers = viewModel.streamHeaders(channel)
+            JarvisLog.i(
+                "PLAYER resolve ok id=${channel.id} url=${PlayerUrls.maskStreamUrl(url)} " +
+                    "headers=${headers.keys.sorted()}"
+            )
+            StreamState.Ready(url, headers)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -96,6 +102,7 @@ fun PlayerScreen(viewModel: JarvisViewModel, channel: Channel, onBack: () -> Uni
             viewModel = viewModel,
             channel = channel,
             streamUrl = state.url,
+            streamHeaders = state.headers,
             onBack = onBack,
         )
     }
@@ -188,6 +195,7 @@ private fun PlayerContent(
     viewModel: JarvisViewModel,
     channel: Channel,
     streamUrl: String,
+    streamHeaders: Map<String, String>,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -201,9 +209,20 @@ private fun PlayerContent(
     var externalNotice by remember { mutableStateOf<String?>(null) }
     val playFocus = remember { FocusRequester() }
 
-    val exoPlayer = remember(streamUrl) {
-        JarvisLog.i("PLAYER setup id=${channel.id} url=${PlayerUrls.maskStreamUrl(streamUrl)}")
-        ExoPlayer.Builder(context).build().apply {
+    val exoPlayer = remember(streamUrl, streamHeaders) {
+        JarvisLog.i(
+            "PLAYER setup id=${channel.id} url=${PlayerUrls.maskStreamUrl(streamUrl)} " +
+                "headers=${streamHeaders.keys.sorted()}"
+        )
+        val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000)
+            .setAllowCrossProtocolRedirects(true)
+        if (streamHeaders.isNotEmpty()) {
+            dataSourceFactory.setDefaultRequestProperties(streamHeaders)
+        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        ExoPlayer.Builder(context, mediaSourceFactory).build().apply {
             setMediaItem(MediaItem.fromUri(streamUrl))
             playWhenReady = true
             prepare()
@@ -233,7 +252,10 @@ private fun PlayerContent(
 
             override fun onPlayerError(error: PlaybackException) {
                 engineStatus = "ERROR"
-                JarvisLog.e("PLAYER playback error code=${error.errorCodeName}", error)
+                JarvisLog.e(
+                    "PLAYER playback error code=${error.errorCodeName} cause=${error.cause?.message}",
+                    error,
+                )
                 playbackError = "Stream playback failed (${error.errorCodeName})."
             }
         }
