@@ -40,7 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -108,8 +108,13 @@ private fun Modifier.playerBackKey(onBack: () -> Unit): Modifier = onPreviewKeyE
     val native = event.nativeKeyEvent
     val isBack = native.keyCode == KeyEvent.KEYCODE_BACK || native.keyCode == KeyEvent.KEYCODE_ESCAPE
     if (!isBack) return@onPreviewKeyEvent false
-    if (native.action == KeyEvent.ACTION_UP && native.repeatCount == 0) onBack()
-    true
+    // Single back path: consume only the ACTION_UP event that triggers navigation.
+    if (native.action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
+        onBack()
+        true
+    } else {
+        false
+    }
 }
 
 private sealed interface StreamState {
@@ -266,7 +271,7 @@ private fun PlayerContent(
     val context = LocalContext.current
     val localView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val uiState by viewModel.ui.collectAsState()
+    val uiState by viewModel.ui.collectAsStateWithLifecycle()
     val isFavorite = channel.id in uiState.source.favorites
 
     var isPlaying by remember { mutableStateOf(false) }
@@ -307,7 +312,22 @@ private fun PlayerContent(
     val activity = remember(context) { context.findActivity() }
     var isInPip by remember { mutableStateOf(activity?.isInPictureInPictureMode == true) }
 
-    val exoPlayer = remember(streamUrl, streamHeaders) {
+    val httpClient = remember(streamUrl, streamHeaders) {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addNetworkInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                JarvisLog.i(
+                    "PLAYER HTTP ${response.code} ${PlayerUrls.maskStreamUrl(response.request.url.toString())}"
+                )
+                response
+            }
+            .build()
+    }
+    val exoPlayer = remember(streamUrl, streamHeaders, httpClient) {
         JarvisLog.i(
             "PLAYER setup id=${channel.id} url=${PlayerUrls.maskStreamUrl(streamUrl)} " +
                 "headers=${streamHeaders.keys.sorted()}"
@@ -321,19 +341,6 @@ private fun PlayerContent(
                 put("Accept-Encoding", "identity")
             }
         }
-        val httpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .addNetworkInterceptor { chain ->
-                val response = chain.proceed(chain.request())
-                JarvisLog.i(
-                    "PLAYER HTTP ${response.code} ${PlayerUrls.maskStreamUrl(response.request.url.toString())}"
-                )
-                response
-            }
-            .build()
         val dataSourceFactory = OkHttpDataSource.Factory(httpClient)
             .setDefaultRequestProperties(requestHeaders)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
@@ -348,7 +355,7 @@ private fun PlayerContent(
         }
     }
 
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(exoPlayer, httpClient) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 JarvisLog.i("PLAYER playing=$playing")
@@ -457,6 +464,10 @@ private fun PlayerContent(
             JarvisLog.i("PLAYER release id=${channel.id}")
             exoPlayer.removeListener(listener)
             exoPlayer.release()
+            // Local lifecycle cleanup only; dispose after player release.
+            httpClient.dispatcher.executorService.shutdown()
+            httpClient.connectionPool.evictAll()
+            httpClient.cache?.close()
         }
     }
 
