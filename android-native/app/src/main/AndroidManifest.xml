@@ -27,6 +27,7 @@
     </queries>
 
     <application
+        android:name=".JarvisApplication"
         android:allowBackup="false"
         android:banner="@drawable/tv_banner"
         android:icon="@mipmap/ic_launcher"

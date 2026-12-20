@@ -1,0 +1,98 @@
+package com.jarvis.iptv.ui.channels
+
+import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class ChannelFiltersTest {
+    private fun channel(
+        id: String,
+        name: String,
+        kind: ChannelKind,
+        group: String? = null,
+    ) = Channel(
+        id = id,
+        name = name,
+        url = "https://example.test/$id.m3u8",
+        group = group,
+        kind = kind,
+    )
+
+    @Test
+    fun favoritesTabShowsOnlyFavoritedLiveVodSeries() {
+        val live = channel("live-1", "ProTV HD", ChannelKind.LIVE, "News")
+        val vod = channel("vod-1", "PRO Cinema", ChannelKind.VOD, "Movies")
+        val series = channel("series-1", "Dark", ChannelKind.SERIES, "Drama")
+        val channels = listOf(live, vod, series)
+        val favorites = setOf(live.id, vod.id)
+
+        // FAVS tab (kind == null) keeps favorited channels of every kind.
+        assertEquals(
+            listOf(live, vod),
+            ChannelFilters.forTab(channels, null, favorites),
+        )
+        // Kind tabs restrict to the requested kind regardless of favorites.
+        assertEquals(
+            listOf(live),
+            ChannelFilters.forTab(channels, ChannelKind.LIVE, favorites),
+        )
+        assertEquals(
+            listOf(vod),
+            ChannelFilters.forTab(channels, ChannelKind.VOD, favorites),
+        )
+        assertEquals(
+            listOf(series),
+            ChannelFilters.forTab(channels, ChannelKind.SERIES, favorites),
+        )
+        // A non-favorited live channel is not shown in FAVS.
+        val otherLive = channel("live-2", "Antena 1", ChannelKind.LIVE, "News")
+        assertEquals(
+            listOf(live, vod),
+            ChannelFilters.forTab(listOf(live, vod, series, otherLive), null, favorites),
+        )
+    }
+
+    @Test
+    fun filterIsCaseInsensitiveAndAppliesGroup() {
+        val proTv = channel("1", "ProTV HD", ChannelKind.LIVE, "News")
+        val proCinema = channel("2", "PRO Cinema", ChannelKind.VOD, "Movies")
+        val otherNews = channel("3", "BBC News", ChannelKind.LIVE, "News")
+        val channels = listOf(proTv, proCinema, otherNews)
+
+        assertEquals(
+            listOf(proTv, proCinema),
+            ChannelFilters.filter(channels, search = "pro", group = "ALL"),
+        )
+        assertEquals(
+            listOf(proTv),
+            ChannelFilters.filter(channels, search = "pro", group = "News"),
+        )
+        assertEquals(
+            listOf(proTv, otherNews),
+            ChannelFilters.filter(channels, search = "  ", group = "News"),
+        )
+        assertEquals(
+            emptyList<Channel>(),
+            ChannelFilters.filter(channels, search = "nothing", group = "ALL"),
+        )
+    }
+
+    @Test
+    fun groupsReturnsAllFirstThenSortedUnique() {
+        val channels = listOf(
+            channel("1", "One", ChannelKind.LIVE, "News"),
+            channel("2", "Two", ChannelKind.LIVE, "News"),
+            channel("3", "Three", ChannelKind.LIVE, "Movies"),
+            channel("4", "Four", ChannelKind.LIVE, null),
+            channel("5", "Five", ChannelKind.LIVE, "Drama"),
+            channel("6", "Six", ChannelKind.LIVE, "  "),
+        )
+
+        assertEquals(
+            listOf("ALL", "Drama", "Movies", "News"),
+            ChannelFilters.groups(channels),
+        )
+        assertEquals(listOf("ALL"), ChannelFilters.groups(emptyList()))
+    }
+}

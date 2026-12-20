@@ -124,6 +124,10 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
         _ui.update { it.copy(draft = it.draft.copy(toast = null)) }
     }
 
+    fun playChannel(channel: Channel) {
+        _ui.update { it.copy(activeChannel = channel) }
+    }
+
     suspend fun resolveStream(channel: Channel): String = repo.resolveStream(channel)
 
     private suspend fun restoreDraft() {
