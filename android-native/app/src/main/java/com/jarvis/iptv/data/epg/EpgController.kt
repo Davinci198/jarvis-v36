@@ -123,6 +123,7 @@ class EpgController(
                 )
 
                 is SourceConfig.M3uFile -> emptyList()
+                is SourceConfig.Stalker -> emptyList()
             }
             if (urls.isEmpty()) {
                 markStatus(current.sourceId, EpgStatus.UNAVAILABLE)
