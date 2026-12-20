@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -179,11 +180,22 @@ fun ChannelListScreen(
             activeGroup = selectedGroup,
             onOpenMenu = onOpenMenu,
         )
-        SearchField(
-            value = search,
-            onValueChange = { search = it },
-            onFocusChanged = onSearchFocusChanged,
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            SearchField(
+                value = search,
+                onValueChange = { search = it },
+                onFocusChanged = onSearchFocusChanged,
+                modifier = Modifier
+                    .widthIn(max = 360.dp)
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+            )
+        }
         if (notice != null) {
             Row(
                 modifier = Modifier
@@ -367,6 +379,7 @@ private fun SearchField(
     value: String,
     onValueChange: (String) -> Unit,
     onFocusChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
@@ -375,9 +388,7 @@ private fun SearchField(
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+        modifier = modifier
             .onFocusChanged { onFocusChanged(it.isFocused) },
         singleLine = true,
         textStyle = TextStyle(
