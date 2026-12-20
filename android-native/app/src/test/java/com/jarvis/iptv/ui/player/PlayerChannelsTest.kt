@@ -1,8 +1,11 @@
 package com.jarvis.iptv.ui.player
 
+import android.view.KeyEvent
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerChannelsTest {
@@ -26,6 +29,34 @@ class PlayerChannelsTest {
         assertEquals(1, PlayerChannels.stepIndex(0, 1, 3))
         assertEquals(1, PlayerChannels.stepIndex(2, -1, 3))
         assertEquals(-1, PlayerChannels.stepIndex(0, 1, 0))
+    }
+
+    @Test
+    fun centerKeyGateIgnoresStrayKeyUpWithoutMatchingDown() {
+        val gate = CenterKeyGate()
+        assertFalse(gate.onKeyEvent(KeyEvent.ACTION_UP, 0))
+    }
+
+    @Test
+    fun centerKeyGateClicksOnceOnMatchingDownAndUp() {
+        val gate = CenterKeyGate()
+        assertFalse(gate.onKeyEvent(KeyEvent.ACTION_DOWN, 0))
+        assertTrue(gate.onKeyEvent(KeyEvent.ACTION_UP, 0))
+        assertFalse(gate.onKeyEvent(KeyEvent.ACTION_UP, 0))
+    }
+
+    @Test
+    fun centerKeyGateIgnoresRepeatsAndResetsOnFocusLoss() {
+        val gate = CenterKeyGate()
+        assertFalse(gate.onKeyEvent(KeyEvent.ACTION_DOWN, 0))
+        assertFalse(gate.onKeyEvent(KeyEvent.ACTION_DOWN, 1))
+        assertTrue(gate.onKeyEvent(KeyEvent.ACTION_UP, 0))
+        assertFalse(gate.onKeyEvent(KeyEvent.ACTION_DOWN, 1))
+        assertFalse(gate.onKeyEvent(KeyEvent.ACTION_UP, 0))
+
+        assertFalse(gate.onKeyEvent(KeyEvent.ACTION_DOWN, 0))
+        gate.reset()
+        assertFalse(gate.onKeyEvent(KeyEvent.ACTION_UP, 0))
     }
 
     @Test

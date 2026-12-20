@@ -1195,6 +1195,7 @@ private fun HudButton(
     compact: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val centerKeyGate = remember { CenterKeyGate() }
     val containerColor = when {
         primary && focused -> JarvisColors.borderActive
         primary -> JarvisColors.accent
@@ -1209,7 +1210,10 @@ private fun HudButton(
     Button(
         onClick = onClick,
         modifier = modifier
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused) centerKeyGate.reset()
+            }
             .onPreviewKeyEvent { event ->
                 val native = event.nativeKeyEvent
                 val isCenterKey = native.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
@@ -1217,11 +1221,14 @@ private fun HudButton(
                     native.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
                 if (!isCenterKey) return@onPreviewKeyEvent false
                 when (native.action) {
-                    KeyEvent.ACTION_UP -> {
-                        onClick()
+                    KeyEvent.ACTION_DOWN -> {
+                        centerKeyGate.onKeyEvent(KeyEvent.ACTION_DOWN, native.repeatCount)
                         true
                     }
-                    KeyEvent.ACTION_DOWN -> true
+                    KeyEvent.ACTION_UP -> {
+                        if (centerKeyGate.onKeyEvent(KeyEvent.ACTION_UP)) onClick()
+                        true
+                    }
                     else -> false
                 }
             }
