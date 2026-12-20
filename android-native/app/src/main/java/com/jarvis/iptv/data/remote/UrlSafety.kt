@@ -51,6 +51,7 @@ object UrlSafety {
         }
         return "?$masked"
     }
+}
 
 object MacUtils {
     private const val INVALID = "MAC invalid (format AA:BB:CC:DD:EE:FF)"
