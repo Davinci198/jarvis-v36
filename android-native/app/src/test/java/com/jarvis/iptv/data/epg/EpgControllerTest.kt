@@ -3,6 +3,7 @@ package com.jarvis.iptv.data.epg
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.SourceConfig
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -220,7 +221,6 @@ class EpgControllerTest {
         assertEquals(EpgStatus.IDLE, controller.state.value.status)
         assertTrue(controller.state.value.channelPrograms.isEmpty())
     }
-}
 
     @Test
     fun stalkerFailureClearsAttemptedAndRetries() = runTest {
@@ -259,6 +259,87 @@ class EpgControllerTest {
         controller.request(live)
         advanceUntilIdle()
         assertEquals("Recovered", controller.state.value.programsFor(live).single().title)
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun xmltvBulkMergesPartialSourcesInsteadOfStoppingAtFirstNonEmpty() = runTest {
+        val remote = object : EpgRemote {
+            override suspend fun fetchPlaylistEpgUrls(playlistUrl: String, mac: String?): List<String> =
+                listOf("http://epg.test/one.xml", "http://epg.test/two.xml")
+
+            override suspend fun fetchXmltv(
+                url: String,
+                headers: Map<String, String>,
+                wantedTvgIds: Set<String>,
+                nowMs: Long,
+                windowMs: Long,
+                maxPerChannel: Int,
+            ): Map<String, List<EpgProgram>> = when (url) {
+                "http://epg.test/one.xml" -> mapOf("a.ro" to listOf(program("A")))
+                "http://epg.test/two.xml" -> mapOf("b.ro" to listOf(program("B")))
+                else -> emptyMap()
+            }
+
+            override suspend fun fetchStalkerShortEpg(
+                portal: String,
+                mac: String,
+                channelId: String,
+                nowMs: Long,
+            ): List<EpgProgram> = emptyList()
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val a = channel("live-a", tvgId = "a.ro")
+        val b = channel("live-b", tvgId = "b.ro")
+        controller.prepare(SourceConfig.M3uUrl("http://list.test/list.m3u", null, "src-1"), listOf(a, b))
+
+        controller.request(null)
+        advanceUntilIdle()
+
+        assertEquals(listOf("A"), controller.state.value.programsFor(a).map { it.title })
+        assertEquals(listOf("B"), controller.state.value.programsFor(b).map { it.title })
+    }
+
+    @Test
+    fun stalkerRequestSkipsDuplicateWhileFreshOrInFlight() = runTest {
+        var calls = 0
+        val remote = object : EpgRemote {
+            override suspend fun fetchPlaylistEpgUrls(playlistUrl: String, mac: String?): List<String> = emptyList()
+            override suspend fun fetchXmltv(
+                url: String,
+                headers: Map<String, String>,
+                wantedTvgIds: Set<String>,
+                nowMs: Long,
+                windowMs: Long,
+                maxPerChannel: Int,
+            ): Map<String, List<EpgProgram>> = emptyMap()
+            override suspend fun fetchStalkerShortEpg(
+                portal: String,
+                mac: String,
+                channelId: String,
+                nowMs: Long,
+            ): List<EpgProgram> {
+                calls += 1
+                return listOf(program("P$calls"))
+            }
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val first = channel("stalker-live-1", stalker = true)
+        val second = channel("stalker-live-2", stalker = true)
+        val source = SourceConfig.Stalker("http://portal.test/c/", "AA:BB:CC:DD:EE:FF", "src-s")
+        controller.prepare(source, listOf(first, second))
+
+        controller.request(first)
+        controller.request(first) // duplicate while in-flight/same focus window
+        advanceUntilIdle()
+        assertEquals(1, calls)
+
+        controller.request(first) // already has fresh programs
+        advanceUntilIdle()
+        assertEquals(1, calls)
+
+        controller.request(second)
+        advanceUntilIdle()
         assertEquals(2, calls)
     }
 }
