@@ -220,7 +220,7 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         kind: ChannelKind,
         cmd: String,
         episode: Int?,
-    ): String = resolveLinkForKind(portalRaw, macRaw, kindKey(kind), cmd)
+    ): String = resolveLinkForKind(portalRaw, macRaw, kindKey(kind), cmd, episode)
 
     suspend fun resolveLink(
         portalRaw: String,
@@ -228,27 +228,91 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         kind: String,
         cmd: String,
         episode: Int? = null,
-    ): String = resolveLinkForKind(portalRaw, macRaw, kind, cmd)
+    ): String = resolveLinkForKind(portalRaw, macRaw, kind, cmd, episode)
 
     override suspend fun loadSeasons(
         portalRaw: String,
         macRaw: String,
         seriesId: String,
-    ): List<StalkerSeason> = emptyList()
+    ): List<StalkerSeason> {
+        val mac = StalkerUtils.normalizeMac(macRaw)
+        val portal = StalkerUtils.normalizePortal(portalRaw)
+        val sid = seriesId.trim()
+        if (sid.isEmpty() || sid.length > 128) {
+            throw StalkerException("Invalid series id")
+        }
+        JarvisLog.i(
+            "STALKER loadSeasons start portal=${UrlSafety.maskUrl(portal.root)} series=$sid"
+        )
+        val token = getToken(portal, mac)
+        val items = pagedList(
+            portal,
+            mac,
+            token,
+            "series",
+            "get_ordered_list",
+            extra = mapOf(
+                "movie_id" to sid,
+                "season_id" to "0",
+                "episode_id" to "0",
+            ),
+        )
+        val seasons = items.mapIndexedNotNull { index, item -> mapSeason(item, index) }
+        JarvisLog.i(
+            "STALKER loadSeasons done series=$sid seasons=${seasons.size} " +
+                "episodes=${seasons.sumOf { it.episodes.size }}"
+        )
+        return seasons
+    }
+
+    private fun mapSeason(item: JsonObject, index: Int): StalkerSeason? {
+        val cmd = item["cmd"].truthyString() ?: return null
+        val number = item["season_num"].text()?.toIntOrNull()
+            ?: item["season_number"].text()?.toIntOrNull()
+            ?: item["id"].text()?.substringAfterLast(':')?.toIntOrNull()
+            ?: SEASON_NUM_RE.find(item["name"].text().orEmpty())
+                ?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: (index + 1)
+        val episodes = episodeNumbers(item["series"])
+        if (episodes.isEmpty()) return null
+        return StalkerSeason(number = number, cmd = cmd, episodes = episodes)
+    }
+
+    private fun episodeNumbers(element: JsonElement?): List<Int> {
+        val array = element as? JsonArray ?: return emptyList()
+        return array.mapNotNull { entry ->
+            when (entry) {
+                is JsonPrimitive -> entry.content.toIntOrNull()
+                is JsonObject -> entry["series_number"].text()?.toIntOrNull()
+                    ?: entry["episode_num"].text()?.toIntOrNull()
+                    ?: entry["number"].text()?.toIntOrNull()
+                    ?: entry["episode"].text()?.toIntOrNull()
+                else -> null
+            }
+        }.filter { it > 0 }.distinct().sorted()
+    }
 
     private suspend fun resolveLinkForKind(
         portalRaw: String,
         macRaw: String,
         kind: String,
         cmd: String,
+        episode: Int?,
     ): String {
         val mac = StalkerUtils.normalizeMac(macRaw)
         val portal = StalkerUtils.normalizePortal(portalRaw)
-        JarvisLog.i("STALKER resolveLink start kind=$kind portal=${UrlSafety.maskUrl(portal.root)}")
-        val stype = when (kind) {
-            "live" -> "itv"
-            "vod" -> "vod"
-            "series" -> "series"
+        JarvisLog.i(
+            "STALKER resolveLink start kind=$kind episode=${episode ?: 0} " +
+                "portal=${UrlSafety.maskUrl(portal.root)}"
+        )
+        if (episode != null && episode <= 0) {
+            throw StalkerException("Invalid episode number")
+        }
+        val stype = when {
+            kind == "series" && episode != null -> "vod"
+            kind == "live" -> "itv"
+            kind == "vod" -> "vod"
+            kind == "series" -> "series"
             else -> {
                 JarvisLog.w("STALKER resolveLink invalid kind=$kind")
                 throw StalkerException("Invalid channel kind")
@@ -269,7 +333,7 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
                         "type" to stype,
                         "action" to "create_link",
                         "cmd" to cmd.trim(),
-                        "series" to "",
+                        "series" to (episode?.toString() ?: ""),
                         "forced_storage" to "",
                         "disable_ad" to "0",
                         "download" to "0",
@@ -592,6 +656,11 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         }
         val tvgId = item["xmltv_id"].truthyString() ?: item["epg_channel_id"].truthyString()
         val cmd = if (kind != ChannelKind.SERIES) item["cmd"].truthyString() else null
+        val seriesId = if (kind == ChannelKind.SERIES) {
+            item["series_id"].truthyString() ?: rawId
+        } else {
+            null
+        }
         return Channel(
             id = channelId,
             name = name,
@@ -600,6 +669,7 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
             group = genres[genreKey]?.takeIf { it.isNotEmpty() },
             tvgId = tvgId,
             kind = kind,
+            seriesId = seriesId,
             cmd = cmd,
             stalker = true,
         )
@@ -627,6 +697,7 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         private const val STALKER_MAX_BYTES = 20 * 1024 * 1024
         private val ITEM_KEYS = listOf("data", "results", "channels", "items")
         private val WHITESPACE_RE = Regex("\\s+")
+        private val SEASON_NUM_RE = Regex("(\\d+)")
         private val LINK_PREFIX_RE = Regex("^(?:ffmpeg|ffrt\\d*|ffmpegv\\d*|auto)\\s+", RegexOption.IGNORE_CASE)
         private val HTTP_URL_RE = Regex("^https?://", RegexOption.IGNORE_CASE)
         private const val STB_VER =

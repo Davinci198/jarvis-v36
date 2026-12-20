@@ -129,7 +129,54 @@ class XtreamClient(private val http: HttpFetcher) : XtreamRemote {
         username: String,
         password: String,
         seriesId: String,
-    ): List<XtreamEpisode> = emptyList()
+    ): List<XtreamEpisode> {
+        val normalizedHost = normalizeHost(host)
+        val sid = seriesId.trim()
+        if (sid.isEmpty()) throw IllegalArgumentException("ID serial invalid")
+        val payload = xtreamGet(
+            normalizedHost,
+            mapOf(
+                "username" to username,
+                "password" to password,
+                "action" to "get_series_info",
+                "series_id" to sid,
+            ),
+        )
+        val episodesObj = (payload as? JsonObject)?.get("episodes") as? JsonObject
+            ?: return emptyList()
+        val userQ = encodeUriComponent(username)
+        val passQ = encodeUriComponent(password)
+        val collected = mutableListOf<XtreamEpisode>()
+        for ((seasonKey, seasonValue) in episodesObj) {
+            val seasonFallback = seasonKey.toIntOrNull()?.takeIf { it > 0 } ?: 1
+            val array = seasonValue as? JsonArray ?: continue
+            for (entry in array) {
+                val item = entry as? JsonObject ?: continue
+                val id = item.str("id") ?: item.str("stream_id") ?: continue
+                val epNum = item.str("episode_num")?.toIntOrNull()
+                    ?: item.str("episode")?.toIntOrNull()
+                    ?: continue
+                if (epNum <= 0) continue
+                val season = item.str("season")?.toIntOrNull()?.takeIf { it > 0 } ?: seasonFallback
+                val ext = encodeUriComponent(
+                    item.str("container_extension")?.ifEmpty { null } ?: "mp4"
+                )
+                val url = "$normalizedHost/series/$userQ/$passQ/${encodeUriComponent(id)}.$ext"
+                val title = item.str("title")?.trim()?.ifEmpty { null }
+                collected += XtreamEpisode(
+                    seasonNumber = season,
+                    episodeNumber = epNum,
+                    title = title,
+                    url = url,
+                )
+            }
+        }
+        val episodes = collected
+            .distinctBy { it.seasonNumber to it.episodeNumber }
+            .sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+        JarvisLog.i("XTREAM loadEpisodes series=$sid count=${episodes.size}")
+        return episodes
+    }
 
     private suspend fun authenticate(host: String, username: String, password: String) {
         val info = xtreamGet(host, mapOf("username" to username, "password" to password))
