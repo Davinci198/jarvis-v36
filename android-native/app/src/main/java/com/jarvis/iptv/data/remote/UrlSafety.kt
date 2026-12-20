@@ -1,30 +1,31 @@
 package com.jarvis.iptv.data.remote
 
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import java.net.URI
 import java.net.URLDecoder
 
 object UrlSafety {
-    private val SENSITIVE_QUERY = Regex("pass|token|secret|key|auth|mac", RegexOption.IGNORE_CASE)
     private val CREDENTIAL_PATH = Regex("/(live|movie|series)/([^/]+)/([^/]+)(?=/|$)")
     private val HTTP_PREFIX = Regex("^https?://", RegexOption.IGNORE_CASE)
 
     fun maskUrl(url: String): String {
-        if (url.isEmpty()) return "(empty)"
-        val parsed = try {
-            URI(url)
-        } catch (_: Exception) {
-            null
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return "(empty)"
+        val parsed = trimmed.toHttpUrlOrNull()
+        if (parsed == null) {
+            // Never echo an unparseable URL: it may contain credentials or query secrets.
+            return if (HTTP_PREFIX.containsMatchIn(trimmed)) {
+                "${trimmed.substringBefore("://").lowercase()}://***"
+            } else {
+                "(invalid url)"
+            }
         }
-        if (parsed == null || parsed.scheme == null || parsed.host.isNullOrEmpty()) {
-            return truncate(url)
-        }
-        val auth = if (!parsed.userInfo.isNullOrEmpty()) "***@" else ""
-        val port = if (parsed.port != -1) ":${parsed.port}" else ""
-        val path = CREDENTIAL_PATH.replace(parsed.rawPath ?: "") { match ->
+        val auth = if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) "***@" else ""
+        val port = if (parsed.port != HttpUrl.defaultPort(parsed.scheme)) ":${parsed.port}" else ""
+        val path = CREDENTIAL_PATH.replace(parsed.encodedPath) { match ->
             "/${match.groupValues[1]}/***/***"
         }
-        val query = maskQuery(parsed.rawQuery)
+        val query = maskQuery(parsed.encodedQuery)
         return "${parsed.scheme}://$auth${parsed.host}$port$path$query"
     }
 
@@ -41,17 +42,15 @@ object UrlSafety {
 
     private fun maskQuery(rawQuery: String?): String {
         if (rawQuery.isNullOrEmpty()) return ""
+        // Mask every query value by default: query strings often carry usernames,
+        // tokens, MACs or portal keys whose names we cannot enumerate.
         val masked = rawQuery.split("&").joinToString("&") { part ->
+            if (part.isEmpty()) return@joinToString part
             val eq = part.indexOf('=')
-            val key = if (eq >= 0) part.substring(0, eq) else part
-            if (SENSITIVE_QUERY.containsMatchIn(key)) "$key=***" else part
+            if (eq >= 0) "${part.substring(0, eq)}=***" else "***"
         }
         return "?$masked"
     }
-
-    private fun truncate(raw: String): String =
-        if (raw.length > 140) raw.take(140) + "…" else raw
-}
 
 object MacUtils {
     private const val INVALID = "MAC invalid (format AA:BB:CC:DD:EE:FF)"

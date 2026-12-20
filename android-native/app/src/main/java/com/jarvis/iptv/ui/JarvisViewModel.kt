@@ -19,10 +19,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
+    private enum class DraftField {
+        MODE, M3U_URL, M3U_MAC, HOST, USERNAME, PASSWORD, PORTAL, MAC,
+    }
+
     private val _ui = MutableStateFlow(JarvisUiState())
     val ui: StateFlow<JarvisUiState> = _ui.asStateFlow()
 
     private var draftSaveJob: Job? = null
+    private val touchedBeforeHydration = mutableSetOf<DraftField>()
 
     init {
         viewModelScope.launch {
@@ -36,21 +41,49 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
         }
     }
 
-    fun onModeChange(mode: SourceMode) = updateDraft { it.copy(mode = mode) }
+    fun onModeChange(mode: SourceMode) {
+        markTouched(DraftField.MODE)
+        updateDraft { it.copy(mode = mode) }
+    }
 
-    fun onM3uUrlChange(v: String) = updateDraft { it.copy(m3uUrl = v) }
+    fun onM3uUrlChange(v: String) {
+        markTouched(DraftField.M3U_URL)
+        updateDraft { it.copy(m3uUrl = v) }
+    }
 
-    fun onM3uMacChange(v: String) = updateDraft { it.copy(m3uMac = v) }
+    fun onM3uMacChange(v: String) {
+        markTouched(DraftField.M3U_MAC)
+        updateDraft { it.copy(m3uMac = v) }
+    }
 
-    fun onHostChange(v: String) = updateDraft { it.copy(host = v) }
+    fun onHostChange(v: String) {
+        markTouched(DraftField.HOST)
+        updateDraft { it.copy(host = v) }
+    }
 
-    fun onUsernameChange(v: String) = updateDraft { it.copy(username = v) }
+    fun onUsernameChange(v: String) {
+        markTouched(DraftField.USERNAME)
+        updateDraft { it.copy(username = v) }
+    }
 
-    fun onPasswordChange(v: String) = updateDraft { it.copy(password = v) }
+    fun onPasswordChange(v: String) {
+        markTouched(DraftField.PASSWORD)
+        updateDraft { it.copy(password = v) }
+    }
 
-    fun onPortalChange(v: String) = updateDraft { it.copy(portal = v) }
+    fun onPortalChange(v: String) {
+        markTouched(DraftField.PORTAL)
+        updateDraft { it.copy(portal = v) }
+    }
 
-    fun onMacChange(v: String) = updateDraft { it.copy(mac = v) }
+    fun onMacChange(v: String) {
+        markTouched(DraftField.MAC)
+        updateDraft { it.copy(mac = v) }
+    }
+
+    private fun markTouched(field: DraftField) {
+        if (!_ui.value.draft.formReady) touchedBeforeHydration += field
+    }
 
     fun submit() {
         val snapshot = _ui.value.draft
@@ -132,7 +165,7 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
 
     private suspend fun restoreDraft() {
         val stored = repo.loadStoredDraft()
-        val draft = if (stored != null) {
+        val restored = if (stored != null) {
             DraftState(
                 mode = stored.mode,
                 m3uUrl = stored.m3uUrl,
@@ -142,14 +175,35 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
                 password = stored.password,
                 portal = stored.portal,
                 mac = stored.mac,
-                formReady = true,
             )
         } else {
-            prefillFromSource(repo.state.value.source).copy(formReady = true)
+            prefillFromSource(repo.state.value.source)
         }
+        val hadPreHydrationEdits = touchedBeforeHydration.isNotEmpty()
         _ui.update { state ->
-            state.copy(draft = draft.copy(toast = state.draft.toast))
+            val merged = mergeTouched(restored, state.draft)
+            state.copy(
+                draft = merged.copy(
+                    toast = state.draft.toast,
+                    formReady = true,
+                ),
+            )
         }
+        touchedBeforeHydration.clear()
+        if (hadPreHydrationEdits) scheduleDraftSave()
+    }
+
+    private fun mergeTouched(base: DraftState, edited: DraftState): DraftState {
+        var merged = base
+        if (DraftField.MODE in touchedBeforeHydration) merged = merged.copy(mode = edited.mode)
+        if (DraftField.M3U_URL in touchedBeforeHydration) merged = merged.copy(m3uUrl = edited.m3uUrl)
+        if (DraftField.M3U_MAC in touchedBeforeHydration) merged = merged.copy(m3uMac = edited.m3uMac)
+        if (DraftField.HOST in touchedBeforeHydration) merged = merged.copy(host = edited.host)
+        if (DraftField.USERNAME in touchedBeforeHydration) merged = merged.copy(username = edited.username)
+        if (DraftField.PASSWORD in touchedBeforeHydration) merged = merged.copy(password = edited.password)
+        if (DraftField.PORTAL in touchedBeforeHydration) merged = merged.copy(portal = edited.portal)
+        if (DraftField.MAC in touchedBeforeHydration) merged = merged.copy(mac = edited.mac)
+        return merged
     }
 
     private fun prefillFromSource(source: SourceConfig?): DraftState = when (source) {

@@ -3,9 +3,11 @@ package com.jarvis.iptv.data.remote
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
@@ -60,45 +62,86 @@ class HttpFetcher(private val client: OkHttpClient = defaultClient()) {
         headers: Map<String, String>,
         maxBytes: Int,
     ): Attempt {
-        val builder = Request.Builder().url(url).get()
-        if (headers.isEmpty()) {
-            builder.header("Accept", "*/*")
-        } else {
-            for ((name, value) in headers) builder.header(name, value)
-        }
-        val call = client.newCall(builder.build())
-        return call.execute().use { response ->
-            val responseBody = response.body
-            if (responseBody != null && responseBody.contentLength() > maxBytes) {
-                throw FetchException("Răspunsul depășește limita de $maxBytes bytes.")
+        // Redirects are followed manually so MAG/Stalker credentials (Cookie, X-User-Agent)
+        // are stripped whenever the redirect crosses origin.
+        val callClient = client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+        var currentUrl = url
+        var currentHeaders = headers
+        var redirects = 0
+        while (true) {
+            val builder = Request.Builder().url(currentUrl).get()
+            if (currentHeaders.isEmpty()) {
+                builder.header("Accept", "*/*")
+            } else {
+                for ((name, value) in currentHeaders) builder.header(name, value)
             }
-            val contentType = responseBody?.contentType()
-            val source = responseBody?.source()
-            val out = ByteArrayOutputStream()
-            if (source != null) {
-                val buffer = ByteArray(8 * 1024)
-                var total = 0
-                while (true) {
-                    val read = source.read(buffer, 0, buffer.size)
-                    if (read == -1) break
-                    total += read
-                    if (total > maxBytes) {
-                        throw FetchException("Răspunsul depășește limita de $maxBytes bytes.")
+            val call = callClient.newCall(builder.build())
+            val response = call.execute()
+            var nextUrl: String? = null
+            try {
+                if (response.isRedirect) {
+                    val location = response.header("Location")
+                    val resolved = if (location.isNullOrBlank()) {
+                        null
+                    } else {
+                        response.request.url.resolve(location)
                     }
-                    out.write(buffer, 0, read)
+                    if (resolved == null) throw FetchException("Redirect fără Location valid.")
+                    if (++redirects > MAX_REDIRECTS) throw FetchException("Prea multe redirecturi.")
+                    if (!sameOrigin(response.request.url, resolved)) {
+                        currentHeaders = stripSensitiveHeaders(currentHeaders)
+                    }
+                    nextUrl = resolved.toString()
+                } else {
+                    return readResponse(response, maxBytes)
                 }
+            } finally {
+                response.close()
             }
-            val charset = contentType?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
-            Attempt(
-                response = TextResponse(
-                    status = response.code,
-                    ok = response.isSuccessful,
-                    body = String(out.toByteArray(), charset),
-                ),
-                retryAfter = response.header("Retry-After"),
-            )
+            currentUrl = nextUrl ?: throw FetchException("Redirect fără destinație validă.")
         }
     }
+
+    private fun readResponse(response: Response, maxBytes: Int): Attempt {
+        val responseBody = response.body
+        if (responseBody != null && responseBody.contentLength() > maxBytes) {
+            throw FetchException("Răspunsul depășește limita de $maxBytes bytes.")
+        }
+        val contentType = responseBody?.contentType()
+        val source = responseBody?.source()
+        val out = ByteArrayOutputStream()
+        if (source != null) {
+            val buffer = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val read = source.read(buffer, 0, buffer.size)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) {
+                    throw FetchException("Răspunsul depășește limita de $maxBytes bytes.")
+                }
+                out.write(buffer, 0, read)
+            }
+        }
+        val charset = contentType?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+        return Attempt(
+            response = TextResponse(
+                status = response.code,
+                ok = response.isSuccessful,
+                body = String(out.toByteArray(), charset),
+            ),
+            retryAfter = response.header("Retry-After"),
+        )
+    }
+
+    private fun sameOrigin(a: HttpUrl, b: HttpUrl): Boolean =
+        a.scheme == b.scheme && a.host == b.host && a.port == b.port
+
+    private fun stripSensitiveHeaders(headers: Map<String, String>): Map<String, String> =
+        headers.filterKeys { it.lowercase() !in SENSITIVE_REDIRECT_HEADERS }
 
     private fun retryDelaySeconds(retryAfter: String?, attempt: Int): Long {
         val seconds = retryAfter?.trim()?.toLongOrNull()
@@ -112,12 +155,20 @@ class HttpFetcher(private val client: OkHttpClient = defaultClient()) {
     companion object {
         private val RETRYABLE_STATUSES = setOf(429, 502, 503, 504)
         private const val MAX_RETRY_DELAY_SECONDS = 5L
+        private const val MAX_REDIRECTS = 5
+        private val SENSITIVE_REDIRECT_HEADERS = setOf(
+            "cookie",
+            "authorization",
+            "proxy-authorization",
+            "x-user-agent",
+            "referer",
+        )
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 }

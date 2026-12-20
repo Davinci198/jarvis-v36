@@ -252,6 +252,43 @@ class JarvisViewModelTest {
     }
 
     @Test
+    fun keepsPreHydrationEditsAndMergesStoredDraft() = runTest {
+        val storedDraft = FormDraft(
+            mode = SourceMode.STALKER,
+            portal = "http://portal.example/c/",
+            mac = "00:1A:79:AA:BB:CC",
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = null,
+                channels = emptyList(),
+                favorites = emptySet(),
+                draft = storedDraft,
+            ),
+        ).apply {
+            loadGate = CompletableDeferred()
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+
+        val vm = JarvisViewModel(repo)
+        runCurrent()
+        assertFalse(vm.ui.value.draft.formReady)
+
+        vm.onPortalChange("http://typed.example/c/")
+        storage.loadGate?.complete(Unit)
+        advanceUntilIdle()
+
+        val draft = vm.ui.value.draft
+        assertTrue(draft.formReady)
+        assertEquals(SourceMode.STALKER, draft.mode)
+        assertEquals("http://typed.example/c/", draft.portal)
+        assertEquals("00:1A:79:AA:BB:CC", draft.mac)
+        val saved = storage.savedDrafts.last()
+        assertEquals("http://typed.example/c/", saved.portal)
+        assertEquals("00:1A:79:AA:BB:CC", saved.mac)
+    }
+
+    @Test
     fun debouncesAndPersistsDraftEdits() = runTest {
         val storage = FakeStorage()
         val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)

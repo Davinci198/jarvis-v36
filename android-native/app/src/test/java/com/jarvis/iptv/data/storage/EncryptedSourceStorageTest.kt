@@ -210,4 +210,36 @@ class EncryptedSourceStorageTest {
         assertEquals(favorites, loaded.favorites)
         assertFalse(File(tempFolder.root, "channels.enc").exists())
     }
+
+    @Test
+    fun channelsFromAnotherSourceGenerationAreDiscarded() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val sourceA = SourceConfig.Xtream(
+            host = "http://h",
+            username = "old-user",
+            password = "old-pass",
+            sourceId = "xtream-old",
+        )
+        val sourceB = SourceConfig.Xtream(
+            host = "http://h",
+            username = "new-user",
+            password = "new-pass",
+            sourceId = "xtream-new",
+        )
+        val channel = Channel(
+            id = "live-1",
+            name = "One",
+            url = "http://h/live/old-user/old-pass/1.m3u8",
+            kind = ChannelKind.LIVE,
+        )
+
+        storage.saveChannels(sourceA, listOf(channel))
+        storage.saveSource(sourceB)
+
+        val loaded = newStorage(prefs = prefs).loadAll()
+
+        assertEquals(sourceB, loaded.source)
+        assertTrue(loaded.channels.isEmpty())
+    }
 }

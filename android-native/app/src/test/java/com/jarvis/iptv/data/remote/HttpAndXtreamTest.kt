@@ -208,4 +208,56 @@ class HttpAndXtreamTest {
         assertTrue(masked.contains("token=***"))
         assertTrue(masked.startsWith("http://***@h:8080/"))
     }
+
+    @Test
+    fun maskUrlHidesUsernameQueryAndNeverEchoesUnparseableUrls() {
+        val masked = UrlSafety.maskUrl(
+            "http://h/get.php?username=alice&password=secret&type=m3u_plus"
+        )
+        assertFalse(masked.contains("alice"))
+        assertFalse(masked.contains("secret"))
+        assertFalse(masked.contains("m3u_plus"))
+        assertTrue(masked.contains("username=***"))
+
+        val broken = UrlSafety.maskUrl("http://bad host/secret?password=hunter2")
+        assertFalse(broken.contains("bad host"))
+        assertFalse(broken.contains("hunter2"))
+        assertTrue(broken.startsWith("http://"))
+    }
+
+    @Test
+    fun crossOriginRedirectStripsMagHeaders() = runBlocking {
+        val target = MockWebServer()
+        target.start()
+        try {
+            target.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", target.url("/final").toString())
+            )
+            val fetcher = HttpFetcher()
+            val headers = fetcher.buildMagHeaders(
+                server.url("/c/").toString(),
+                "00:1A:79:AA:BB:CC",
+            )
+
+            val response = fetcher.getText(
+                server.url("/c/portal.php").toString(),
+                headers,
+                retries = 0,
+            )
+
+            assertEquals(200, response.status)
+            assertEquals("ok", response.body)
+            val first = server.takeRequest()
+            val second = target.takeRequest()
+            assertTrue(first.getHeader("Cookie").orEmpty().contains("mac=00:1A:79:AA:BB:CC"))
+            assertNull(second.getHeader("Cookie"))
+            assertNull(second.getHeader("X-User-Agent"))
+            assertNull(second.getHeader("Referer"))
+        } finally {
+            target.shutdown()
+        }
+    }
 }

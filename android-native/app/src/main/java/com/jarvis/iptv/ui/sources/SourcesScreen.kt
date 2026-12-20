@@ -150,7 +150,14 @@ fun SourcesScreen(ui: JarvisUiState, viewModel: JarvisViewModel) {
                         onUrlChange = viewModel::onM3uUrlChange,
                         onMacChange = viewModel::onM3uMacChange,
                         onSubmit = viewModel::submit,
-                        onPickFile = { filePicker.launch(arrayOf("*/*")) },
+                        onPickFile = {
+                            try {
+                                filePicker.launch(arrayOf("*/*"))
+                            } catch (error: Exception) {
+                                fileToast = error.message
+                                    ?: "Nu există un selector de fișiere pe acest dispozitiv."
+                            }
+                        },
                     )
 
                     SourceMode.XTREAM -> XtreamForm(

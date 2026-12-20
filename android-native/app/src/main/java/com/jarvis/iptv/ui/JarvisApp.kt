@@ -101,7 +101,9 @@ fun JarvisApp(viewModel: JarvisViewModel) {
             ) {
                 composable(ROUTE_TABS) {
                     when (selectedTab) {
-                        JarvisTab.SRC -> SourcesScreen(ui = ui, viewModel = viewModel)
+                        JarvisTab.SRC -> stateHolder.SaveableStateProvider(selectedTab.name) {
+                            SourcesScreen(ui = ui, viewModel = viewModel)
+                        }
                         else -> stateHolder.SaveableStateProvider(selectedTab.name) {
                             ChannelListScreen(
                                 kind = selectedTab.kind,

@@ -12,10 +12,17 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+
+@Serializable
+private data class ChannelsEnvelope(
+    val sourceId: String,
+    val channels: List<Channel>,
+)
 
 @OptIn(ExperimentalEncodingApi::class)
 class EncryptedSourceStorage(
@@ -69,7 +76,11 @@ class EncryptedSourceStorage(
         channels: List<Channel>,
     ) = withContext(io) {
         val redacted = XtreamUrls.redact(source, channels)
-        val plain = json.encodeToString(ListSerializer(Channel.serializer()), redacted)
+        val envelope = ChannelsEnvelope(
+            sourceId = source?.sourceId.orEmpty(),
+            channels = redacted,
+        )
+        val plain = json.encodeToString(ChannelsEnvelope.serializer(), envelope)
         val encrypted = crypto.encrypt(plain.toByteArray(Charsets.UTF_8))
         if (!filesDir.exists()) filesDir.mkdirs()
         val target = File(filesDir, CHANNELS_FILE)
@@ -123,8 +134,29 @@ class EncryptedSourceStorage(
         if (!file.exists()) return emptyList()
         return try {
             val plain = crypto.decrypt(file.readBytes()).toString(Charsets.UTF_8)
-            val channels = json.decodeFromString(ListSerializer(Channel.serializer()), plain)
-            XtreamUrls.restore(source, channels)
+            val envelope = try {
+                json.decodeFromString(ChannelsEnvelope.serializer(), plain)
+            } catch (_: Exception) {
+                null
+            }
+            if (envelope != null) {
+                if (source == null || envelope.sourceId != source.sourceId) {
+                    // Channels belong to a different source generation; never restore
+                    // them against another source's credentials.
+                    warn("Discarding $CHANNELS_FILE for mismatched source")
+                    emptyList()
+                } else {
+                    XtreamUrls.restore(source, envelope.channels)
+                }
+            } else {
+                // Legacy plain-list file: only safe to restore when a source exists.
+                if (source == null) {
+                    emptyList()
+                } else {
+                    val channels = json.decodeFromString(ListSerializer(Channel.serializer()), plain)
+                    XtreamUrls.restore(source, channels)
+                }
+            }
         } catch (error: Exception) {
             warn("Failed to read $CHANNELS_FILE (${error.javaClass.simpleName})")
             emptyList()

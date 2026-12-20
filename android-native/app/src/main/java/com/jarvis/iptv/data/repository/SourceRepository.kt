@@ -21,6 +21,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class SourceState(
     val source: SourceConfig? = null,
@@ -43,6 +45,7 @@ class SourceRepository(
 
     private var cachedDraft: FormDraft? = null
     private var draftLoaded = false
+    private val favoritesMutex = Mutex()
 
     suspend fun hydrate() {
         try {
@@ -192,18 +195,20 @@ class SourceRepository(
     }
 
     fun toggleFavorite(id: String) {
-        var updated: Set<String> = emptySet()
         _state.update { current ->
-            updated = if (id in current.favorites) {
+            val favorites = if (id in current.favorites) {
                 current.favorites - id
             } else {
                 current.favorites + id
             }
-            current.copy(favorites = updated)
+            current.copy(favorites = favorites)
         }
-        val toPersist = updated
         scope.launch {
-            runCatching { storage.saveFavorites(toPersist) }
+            // Snapshot inside the lock: whichever write lands last persists the latest set.
+            favoritesMutex.withLock {
+                val latest = _state.value.favorites
+                runCatching { storage.saveFavorites(latest) }
+            }
         }
     }
 
