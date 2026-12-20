@@ -44,7 +44,10 @@ object ExternalPlayer {
     }
 
     private fun viewIntent(url: String): Intent =
-        Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        Intent(Intent.ACTION_VIEW).apply {
+            // VLC/MX Player/Kodi only advertise http(s) filters with a media MIME type;
+            // without it the package lookup fails and the chooser only offers browsers.
+            setDataAndType(Uri.parse(url), "video/*")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
