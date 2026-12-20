@@ -2,6 +2,7 @@ package com.jarvis.iptv.data.storage
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
@@ -21,6 +22,7 @@ data class PersistedData(
     val savedLists: List<SavedList> = emptyList(),
     val hiddenGroups: ProviderGroups = ProviderGroups(),
     val history: List<WatchHistoryEntry> = emptyList(),
+    val playbackPositions: List<PlaybackPositionEntry> = emptyList(),
 )
 
 interface SourceStorage {
@@ -35,6 +37,7 @@ interface SourceStorage {
     suspend fun saveFavorites(ids: Set<String>)
     suspend fun saveHiddenGroups(groups: ProviderGroups)
     suspend fun saveHistory(entries: List<WatchHistoryEntry>)
+    suspend fun savePlaybackPositions(entries: List<PlaybackPositionEntry>)
     suspend fun clearSourceAndChannels()
     suspend fun saveSavedLists(lists: List<SavedList>)
     suspend fun saveListChannels(

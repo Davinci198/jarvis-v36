@@ -1,6 +1,7 @@
 package com.jarvis.iptv.ui
 
 import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.repository.SourceState
 import com.jarvis.iptv.update.UpdateInfo
@@ -36,5 +37,6 @@ data class JarvisUiState(
     val draft: DraftState = DraftState(),
     val activeChannel: Channel? = null,
     val activeSeries: Channel? = null,
+    val activeSeriesEpisodes: List<SeriesEpisode> = emptyList(),
     val update: UpdateState = UpdateState(),
 )

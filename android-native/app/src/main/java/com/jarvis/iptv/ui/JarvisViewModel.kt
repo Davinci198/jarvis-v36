@@ -471,6 +471,16 @@ class JarvisViewModel(
         repo.clearHistory()
     }
 
+    fun playbackPosition(channelId: String): Long = repo.playbackPosition(channelId)
+
+    fun savePlaybackPosition(channelId: String, positionMs: Long) {
+        repo.recordPlaybackPosition(channelId, positionMs)
+    }
+
+    fun clearPlaybackPosition(channelId: String) {
+        repo.clearPlaybackPosition(channelId)
+    }
+
     suspend fun resolveStream(channel: Channel): String {
         JarvisLog.i("UI resolveStream id=${channel.id} kind=${channel.kind}")
         return repo.resolveStream(channel)
@@ -479,7 +489,9 @@ class JarvisViewModel(
     suspend fun loadEpisodes(series: Channel): Result<List<SeriesEpisode>> {
         JarvisLog.i("UI loadEpisodes series=${series.id}")
         return try {
-            Result.success(repo.loadEpisodes(series))
+            val episodes = repo.loadEpisodes(series)
+            _ui.update { it.copy(activeSeriesEpisodes = episodes) }
+            Result.success(episodes)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -491,7 +503,11 @@ class JarvisViewModel(
     suspend fun resolveHistoryEpisode(entry: WatchHistoryEntry): Channel? {
         JarvisLog.i("UI resolveHistoryEpisode id=${entry.channelId}")
         return try {
-            repo.resolveHistoryEpisode(entry)
+            val resolved = repo.resolveHistoryEpisodeWithEpisodes(entry)
+            if (resolved != null && resolved.episodes.isNotEmpty()) {
+                _ui.update { it.copy(activeSeriesEpisodes = resolved.episodes) }
+            }
+            resolved?.channel
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -504,7 +520,7 @@ class JarvisViewModel(
         JarvisLog.i(
             "UI openSeries id=${series.id} name=${series.name.take(80)} seriesId=${series.seriesId}"
         )
-        _ui.update { it.copy(activeSeries = series) }
+        _ui.update { it.copy(activeSeries = series, activeSeriesEpisodes = emptyList()) }
     }
 
     fun streamHeaders(channel: Channel): Map<String, String> = repo.streamHeaders(channel)

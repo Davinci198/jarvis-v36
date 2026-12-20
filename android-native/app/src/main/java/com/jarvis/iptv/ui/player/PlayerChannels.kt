@@ -2,6 +2,7 @@ package com.jarvis.iptv.ui.player
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.ui.channels.ChannelFilters
 
 internal object PlayerChannels {
@@ -12,9 +13,19 @@ internal object PlayerChannels {
         activeTabKind: ChannelKind?,
         isFavoritesTab: Boolean,
         activeGroup: String,
+        seriesEpisodes: List<SeriesEpisode> = emptyList(),
     ): List<Channel> {
         if (activeChannel.kind == ChannelKind.SERIES && activeChannel.episodeNumber != null) {
-            return listOf(activeChannel)
+            val season = activeChannel.seasonNumber
+            val seasonEpisodes = seriesEpisodes
+                .filter { season == null || it.seasonNumber == season }
+                .sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+                .map { it.channel }
+            return if (seasonEpisodes.any { it.id == activeChannel.id }) {
+                seasonEpisodes
+            } else {
+                listOf(activeChannel)
+            }
         }
         val kindBase = ChannelFilters.forTab(allChannels, activeChannel.kind, favorites)
         val scoped = when {

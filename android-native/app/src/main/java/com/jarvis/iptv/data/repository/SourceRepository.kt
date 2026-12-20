@@ -3,6 +3,8 @@ package com.jarvis.iptv.data.repository
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.PlaybackPositionEntry
+import com.jarvis.iptv.data.model.PlaybackPositions
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SeriesEpisode
@@ -38,6 +40,11 @@ import kotlinx.coroutines.sync.withLock
 private const val STALKER_SERIES_PREFIX = "stalker-series-"
 private const val XTREAM_SERIES_PREFIX = "series-"
 
+data class HistoryEpisodeResolution(
+    val channel: Channel,
+    val episodes: List<SeriesEpisode>,
+)
+
 data class SourceState(
     val source: SourceConfig? = null,
     val channels: List<Channel> = emptyList(),
@@ -46,6 +53,7 @@ data class SourceState(
     val savedLists: List<SavedList> = emptyList(),
     val hiddenGroups: ProviderGroups = ProviderGroups(),
     val history: List<WatchHistoryEntry> = emptyList(),
+    val playbackPositions: List<PlaybackPositionEntry> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
     val hydrated: Boolean = false,
@@ -72,6 +80,7 @@ class SourceRepository(
     private val favoritesMutex = Mutex()
     private val hiddenGroupsMutex = Mutex()
     private val historyMutex = Mutex()
+    private val playbackPositionsMutex = Mutex()
 
     suspend fun hydrate() {
         JarvisLog.i("REPO hydrate start")
@@ -93,6 +102,7 @@ class SourceRepository(
                     savedLists = data.savedLists,
                     hiddenGroups = data.hiddenGroups,
                     history = data.history,
+                    playbackPositions = data.playbackPositions,
                     loading = false,
                     error = null,
                     hydrated = true,
@@ -358,14 +368,27 @@ class SourceRepository(
         return episodes
     }
 
-    suspend fun resolveHistoryEpisode(entry: WatchHistoryEntry): Channel? {
+    suspend fun resolveHistoryEpisode(entry: WatchHistoryEntry): Channel? =
+        resolveHistoryEpisodeWithEpisodes(entry)?.channel
+
+    suspend fun resolveHistoryEpisodeWithEpisodes(
+        entry: WatchHistoryEntry,
+    ): HistoryEpisodeResolution? {
         val channels = _state.value.channels
-        channels.firstOrNull { it.id == entry.channelId }?.let { return it }
-        if (entry.kind != ChannelKind.SERIES) return null
+        val cached = channels.firstOrNull { it.id == entry.channelId }
+        val needsEpisodes = entry.kind == ChannelKind.SERIES && entry.episodeNumber != null
+        if (cached != null && !needsEpisodes) {
+            return HistoryEpisodeResolution(cached, emptyList())
+        }
+        if (entry.kind != ChannelKind.SERIES) {
+            return cached?.let { HistoryEpisodeResolution(it, emptyList()) }
+        }
         val seriesId = entry.seriesId?.trim().orEmpty()
-        val season = entry.seasonNumber ?: return null
-        val number = entry.episodeNumber ?: return null
-        if (seriesId.isEmpty()) return null
+        val season = entry.seasonNumber
+        val number = entry.episodeNumber
+        if (seriesId.isEmpty() || season == null || number == null) {
+            return cached?.let { HistoryEpisodeResolution(it, emptyList()) }
+        }
         val parent = channels.firstOrNull { channel ->
             channel.kind == ChannelKind.SERIES &&
                 channel.episodeNumber == null &&
@@ -386,10 +409,22 @@ class SourceRepository(
                 stalker = isStalker,
             )
         }
-        val episodes = loadEpisodes(parent)
-        return episodes.firstOrNull {
+        val episodes = try {
+            loadEpisodes(parent)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (cached != null) return HistoryEpisodeResolution(cached, emptyList())
+            throw error
+        }
+        val channel = episodes.firstOrNull {
             it.seasonNumber == season && it.episodeNumber == number
         }?.channel
+        return when {
+            channel != null -> HistoryEpisodeResolution(channel, episodes)
+            cached != null -> HistoryEpisodeResolution(cached, emptyList())
+            else -> null
+        }
     }
 
     private fun seriesIdOf(series: Channel): String {
@@ -563,6 +598,47 @@ class SourceRepository(
             historyMutex.withLock {
                 runCatching { storage.saveHistory(emptyList()) }
                     .onFailure { JarvisLog.e("REPO saveHistory failed", it) }
+            }
+        }
+    }
+
+    fun playbackPosition(channelId: String): Long =
+        PlaybackPositions.positionFor(_state.value.playbackPositions, channelId)
+
+    fun recordPlaybackPosition(channelId: String, positionMs: Long) {
+        var total = 0
+        _state.update { current ->
+            val updated = PlaybackPositions.record(
+                current.playbackPositions,
+                channelId,
+                positionMs,
+                System.currentTimeMillis(),
+            )
+            total = updated.size
+            current.copy(playbackPositions = updated)
+        }
+        JarvisLog.i("REPO playback position id=$channelId positionMs=$positionMs total=$total")
+        scope.launch {
+            playbackPositionsMutex.withLock {
+                val latest = _state.value.playbackPositions
+                runCatching { storage.savePlaybackPositions(latest) }
+                    .onFailure { JarvisLog.e("REPO savePlaybackPositions failed", it) }
+            }
+        }
+    }
+
+    fun clearPlaybackPosition(channelId: String) {
+        _state.update { current ->
+            current.copy(
+                playbackPositions = PlaybackPositions.clear(current.playbackPositions, channelId),
+            )
+        }
+        JarvisLog.i("REPO playback clear id=$channelId")
+        scope.launch {
+            playbackPositionsMutex.withLock {
+                val latest = _state.value.playbackPositions
+                runCatching { storage.savePlaybackPositions(latest) }
+                    .onFailure { JarvisLog.e("REPO savePlaybackPositions failed", it) }
             }
         }
     }

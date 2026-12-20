@@ -3,6 +3,7 @@ package com.jarvis.iptv.ui
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
@@ -102,6 +103,10 @@ class JarvisViewModelTest {
 
         override suspend fun saveHistory(entries: List<WatchHistoryEntry>) {
             data = data.copy(history = entries)
+        }
+
+        override suspend fun savePlaybackPositions(entries: List<PlaybackPositionEntry>) {
+            data = data.copy(playbackPositions = entries)
         }
 
         override suspend fun clearSourceAndChannels() {
@@ -558,6 +563,22 @@ class JarvisViewModelTest {
     }
 
     @Test
+    fun playbackPositionDelegatesToRepository() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.savePlaybackPosition("vod-1", 60_000L)
+        advanceUntilIdle()
+        assertEquals(60_000L, vm.playbackPosition("vod-1"))
+
+        vm.clearPlaybackPosition("vod-1")
+        advanceUntilIdle()
+        assertEquals(0L, vm.playbackPosition("vod-1"))
+    }
+
+    @Test
     fun loadEpisodesAndResolveHistoryEpisodeDelegateToRepository() = runTest {
         val portal = "http://portal.example/c/"
         val mac = "00:1A:79:AA:BB:CC"
@@ -580,6 +601,7 @@ class JarvisViewModelTest {
 
         val episodes = vm.loadEpisodes(parent).getOrThrow()
         assertEquals(listOf(1, 2), episodes.map { it.episodeNumber })
+        assertEquals(episodes, vm.ui.value.activeSeriesEpisodes)
 
         val entry = WatchHistoryEntry(
             channelId = "stalker-series-6461:6461-s1-e2",
@@ -595,5 +617,9 @@ class JarvisViewModelTest {
         val resolved = vm.resolveHistoryEpisode(entry)
         assertEquals("stalker-series-6461:6461-s1-e2", resolved?.id)
         assertEquals("cmd-season-1", resolved?.cmd)
+        assertEquals(
+            listOf(1, 2),
+            vm.ui.value.activeSeriesEpisodes.map { it.episodeNumber },
+        )
     }
 }

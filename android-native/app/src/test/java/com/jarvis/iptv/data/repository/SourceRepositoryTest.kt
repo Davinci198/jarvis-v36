@@ -3,6 +3,7 @@ package com.jarvis.iptv.data.repository
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
@@ -86,6 +87,10 @@ class SourceRepositoryTest {
         override suspend fun saveHistory(entries: List<WatchHistoryEntry>) {
             savedHistory += entries
             data = data.copy(history = entries)
+        }
+
+        override suspend fun savePlaybackPositions(entries: List<PlaybackPositionEntry>) {
+            data = data.copy(playbackPositions = entries)
         }
 
         override suspend fun clearSourceAndChannels() {
@@ -584,6 +589,44 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun resolveHistoryEpisodeWithEpisodesReturnsWholeSeriesList() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val source = SourceConfig.Stalker(portal = portal, mac = mac, sourceId = "stalker-1")
+        val parent = Channel(
+            id = "stalker-series-6461:6461",
+            name = "A Show",
+            group = "Shows",
+            kind = ChannelKind.SERIES,
+            seriesId = "6461:6461",
+            stalker = true,
+        )
+        val storage = FakeStorage(PersistedData(source, listOf(parent), emptySet(), null))
+        val stalker = FakeStalker().apply {
+            seasons = listOf(StalkerSeason(1, "cmd-season-1", listOf(1, 2)))
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+        val entry = WatchHistoryEntry(
+            channelId = "stalker-series-6461:6461-s1-e2",
+            watchedAt = 2000L,
+            name = "A Show · S01E02",
+            kind = ChannelKind.SERIES,
+            group = "Shows",
+            logo = null,
+            seriesId = "6461:6461",
+            seasonNumber = 1,
+            episodeNumber = 2,
+        )
+
+        val resolved = repo.resolveHistoryEpisodeWithEpisodes(entry)
+
+        assertEquals("stalker-series-6461:6461-s1-e2", resolved?.channel?.id)
+        assertEquals(listOf(1, 2), resolved?.episodes?.map { it.episodeNumber })
+        assertEquals(1, stalker.seasonCalls.size)
+    }
+
+    @Test
     fun resolveHistoryEpisodeReturnsNullWithoutSeriesMetadata() = runTest {
         val repo = SourceRepository(FakeStorage(), FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
         repo.hydrate()
@@ -783,6 +826,34 @@ class SourceRepositoryTest {
         advanceUntilIdle()
         assertTrue(repo.state.value.history.isEmpty())
         assertTrue(storage.data.history.isEmpty())
+    }
+
+    @Test
+    fun playbackPositionsPersistUpdateClearAndHydrate() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        repo.recordPlaybackPosition("vod-1", 45_000L)
+        advanceUntilIdle()
+        assertEquals(45_000L, repo.playbackPosition("vod-1"))
+        assertEquals(45_000L, storage.data.playbackPositions.single().positionMs)
+
+        repo.recordPlaybackPosition("vod-1", 90_000L)
+        advanceUntilIdle()
+        assertEquals(90_000L, repo.playbackPosition("vod-1"))
+        assertEquals(1, storage.data.playbackPositions.size)
+
+        repo.clearPlaybackPosition("vod-1")
+        advanceUntilIdle()
+        assertEquals(0L, repo.playbackPosition("vod-1"))
+        assertTrue(storage.data.playbackPositions.isEmpty())
+
+        repo.recordPlaybackPosition("vod-2", 12_000L)
+        advanceUntilIdle()
+        val hydrated = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        hydrated.hydrate()
+        assertEquals(12_000L, hydrated.playbackPosition("vod-2"))
     }
 
     @Test

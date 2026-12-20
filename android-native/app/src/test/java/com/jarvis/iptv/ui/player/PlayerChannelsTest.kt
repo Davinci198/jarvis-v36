@@ -3,6 +3,7 @@ package com.jarvis.iptv.ui.player
 import android.view.KeyEvent
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.SeriesEpisode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -135,6 +136,71 @@ class PlayerChannelsTest {
                 activeTabKind = ChannelKind.SERIES,
                 isFavoritesTab = false,
                 activeGroup = "ALL",
+            ),
+        )
+    }
+
+    @Test
+    fun forPlayerSeriesEpisodeReturnsWholeSeasonEpisodes() {
+        fun episode(season: Int, number: Int) = SeriesEpisode(
+            seasonNumber = season,
+            episodeNumber = number,
+            channel = Channel(
+                id = "series-301-s$season-e$number",
+                name = "Show · S0${season}E0$number",
+                kind = ChannelKind.SERIES,
+                seriesId = "301",
+                seasonNumber = season,
+                episodeNumber = number,
+            ),
+        )
+        val episodes = listOf(episode(2, 1), episode(1, 3), episode(1, 1), episode(1, 2))
+        val active = episodes.first { it.seasonNumber == 1 && it.episodeNumber == 2 }.channel
+
+        assertEquals(
+            listOf("series-301-s1-e1", "series-301-s1-e2", "series-301-s1-e3"),
+            PlayerChannels.forPlayer(
+                allChannels = emptyList(),
+                favorites = emptySet(),
+                activeChannel = active,
+                activeTabKind = ChannelKind.SERIES,
+                isFavoritesTab = false,
+                activeGroup = "ALL",
+                seriesEpisodes = episodes,
+            ).map { it.id },
+        )
+    }
+
+    @Test
+    fun forPlayerSeriesEpisodeFallsBackWhenSeasonEpisodesMissing() {
+        val active = Channel(
+            id = "series-301-s1-e2",
+            name = "Show · S01E02",
+            kind = ChannelKind.SERIES,
+            seriesId = "301",
+            seasonNumber = 1,
+            episodeNumber = 2,
+        )
+        val otherSeason = SeriesEpisode(
+            seasonNumber = 2,
+            episodeNumber = 1,
+            channel = active.copy(
+                id = "series-301-s2-e1",
+                seasonNumber = 2,
+                episodeNumber = 1,
+            ),
+        )
+
+        assertEquals(
+            listOf(active),
+            PlayerChannels.forPlayer(
+                allChannels = emptyList(),
+                favorites = emptySet(),
+                activeChannel = active,
+                activeTabKind = ChannelKind.SERIES,
+                isFavoritesTab = false,
+                activeGroup = "ALL",
+                seriesEpisodes = listOf(otherSeason),
             ),
         )
     }
