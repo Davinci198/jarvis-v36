@@ -203,6 +203,7 @@ class StalkerClientTest {
         assertEquals(ChannelKind.SERIES, series.kind)
         assertEquals("Shows", series.group)
         assertEquals("$base/covers/301.jpg", series.logo)
+        assertEquals("301", series.seriesId)
         assertNull(series.cmd)
         assertEquals("", series.url)
 
@@ -341,5 +342,82 @@ class StalkerClientTest {
         assertEquals("http://cdn.test/vod/201.mp4", first)
         assertEquals("http://cdn.test/vod/201.mp4", second)
         assertEquals(1, handshakes.get())
+    }
+
+    @Test
+    fun loadSeasonsMapsSeasonCmdAndEpisodes() = runBlocking {
+        val base = server.url("/").toString().trimEnd('/')
+        val seriesRequests = mutableListOf<RecordedRequest>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl ?: return MockResponse().setResponseCode(400)
+                if (url.encodedPath != "/server/load.php") return MockResponse().setResponseCode(404)
+                val stype = url.queryParameter("type")
+                val action = url.queryParameter("action")
+                return when {
+                    stype == "stb" && action == "handshake" ->
+                        json("""{"js":{"token":"TOKEN123"}}""")
+                    stype == "series" && action == "get_ordered_list" -> {
+                        seriesRequests += request
+                        json(
+                            """{"js":{"total_items":2,"max_page_items":10,"data":[""" +
+                                """{"id":"6461:1","name":"Season 1","cmd":"c2Vhc29uMQ==","series":[1,2,3]},""" +
+                                """{"id":"6461:2","name":"Season 2","cmd":"c2Vhc29uMg==","series":[1,2]}]}}"""
+                        )
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val client = StalkerClient(HttpFetcher())
+        val seasons = client.loadSeasons("$base/c/", "00-1a-79-aa-bb-cc", "6461:6461")
+
+        assertEquals(
+            listOf(
+                StalkerSeason(number = 1, cmd = "c2Vhc29uMQ==", episodes = listOf(1, 2, 3)),
+                StalkerSeason(number = 2, cmd = "c2Vhc29uMg==", episodes = listOf(1, 2)),
+            ),
+            seasons,
+        )
+        val request = seriesRequests.single()
+        assertEquals("6461:6461", request.requestUrl?.queryParameter("movie_id"))
+        assertEquals("0", request.requestUrl?.queryParameter("season_id"))
+        assertEquals("0", request.requestUrl?.queryParameter("episode_id"))
+        assertEquals("1", request.requestUrl?.queryParameter("p"))
+    }
+
+    @Test
+    fun resolveSeriesEpisodeLinkUsesVodCreateLinkWithEpisodeNumber() = runBlocking {
+        val base = server.url("/").toString().trimEnd('/')
+        val createLinks = mutableListOf<RecordedRequest>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl ?: return MockResponse().setResponseCode(400)
+                return when (url.queryParameter("action")) {
+                    "handshake" -> json("""{"js":{"token":"TOKEN123"}}""")
+                    "create_link" -> {
+                        createLinks += request
+                        json("""{"js":{"cmd":"ffmpeg http://cdn.test/series/6461-s1e2.mp4"}}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val client = StalkerClient(HttpFetcher())
+        val link = client.resolveLink(
+            "$base",
+            "00:1A:79:AA:BB:CC",
+            ChannelKind.SERIES,
+            "c2Vhc29uMQ==",
+            episode = 2,
+        )
+
+        assertEquals("http://cdn.test/series/6461-s1e2.mp4", link)
+        val request = createLinks.single()
+        assertEquals("vod", request.requestUrl?.queryParameter("type"))
+        assertEquals("c2Vhc29uMQ==", request.requestUrl?.queryParameter("cmd"))
+        assertEquals("2", request.requestUrl?.queryParameter("series"))
     }
 }

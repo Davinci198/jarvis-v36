@@ -31,6 +31,12 @@ data class StalkerLoadResult(
     val groups: ProviderGroups = ProviderGroups(),
 )
 
+data class StalkerSeason(
+    val number: Int,
+    val cmd: String,
+    val episodes: List<Int>,
+)
+
 class StalkerException(message: String) : Exception(message)
 
 interface StalkerRemote {
@@ -45,7 +51,14 @@ interface StalkerRemote {
         macRaw: String,
         kind: ChannelKind,
         cmd: String,
+        episode: Int? = null,
     ): String
+
+    suspend fun loadSeasons(
+        portalRaw: String,
+        macRaw: String,
+        seriesId: String,
+    ): List<StalkerSeason>
 }
 
 object StalkerUtils {
@@ -206,6 +219,7 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         macRaw: String,
         kind: ChannelKind,
         cmd: String,
+        episode: Int?,
     ): String = resolveLinkForKind(portalRaw, macRaw, kindKey(kind), cmd)
 
     suspend fun resolveLink(
@@ -213,7 +227,14 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         macRaw: String,
         kind: String,
         cmd: String,
+        episode: Int? = null,
     ): String = resolveLinkForKind(portalRaw, macRaw, kind, cmd)
+
+    override suspend fun loadSeasons(
+        portalRaw: String,
+        macRaw: String,
+        seriesId: String,
+    ): List<StalkerSeason> = emptyList()
 
     private suspend fun resolveLinkForKind(
         portalRaw: String,

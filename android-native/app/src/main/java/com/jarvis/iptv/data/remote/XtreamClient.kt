@@ -21,6 +21,13 @@ data class XtreamLoadResult(
     val groups: ProviderGroups = ProviderGroups(),
 )
 
+data class XtreamEpisode(
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val title: String?,
+    val url: String,
+)
+
 interface XtreamRemote {
     suspend fun load(
         host: String,
@@ -28,6 +35,13 @@ interface XtreamRemote {
         password: String,
         onProgress: (String, String?) -> Unit = { _, _ -> },
     ): XtreamLoadResult
+
+    suspend fun loadEpisodes(
+        host: String,
+        username: String,
+        password: String,
+        seriesId: String,
+    ): List<XtreamEpisode>
 }
 
 class XtreamClient(private val http: HttpFetcher) : XtreamRemote {
@@ -109,6 +123,13 @@ class XtreamClient(private val http: HttpFetcher) : XtreamRemote {
         onProgress("XTREAM_DONE", "channels=${channels.size}")
         return XtreamLoadResult(channels = channels, warnings = emptyList(), groups = groups)
     }
+
+    override suspend fun loadEpisodes(
+        host: String,
+        username: String,
+        password: String,
+        seriesId: String,
+    ): List<XtreamEpisode> = emptyList()
 
     private suspend fun authenticate(host: String, username: String, password: String) {
         val info = xtreamGet(host, mapOf("username" to username, "password" to password))

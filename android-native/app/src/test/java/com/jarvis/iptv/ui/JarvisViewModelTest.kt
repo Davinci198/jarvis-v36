@@ -11,6 +11,8 @@ import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.remote.M3uRemote
 import com.jarvis.iptv.data.remote.StalkerLoadResult
 import com.jarvis.iptv.data.remote.StalkerRemote
+import com.jarvis.iptv.data.remote.StalkerSeason
+import com.jarvis.iptv.data.remote.XtreamEpisode
 import com.jarvis.iptv.data.remote.XtreamLoadResult
 import com.jarvis.iptv.data.remote.XtreamRemote
 import com.jarvis.iptv.data.repository.SourceRepository
@@ -153,6 +155,13 @@ class JarvisViewModelTest {
             error?.let { throw it }
             return result
         }
+
+        override suspend fun loadEpisodes(
+            host: String,
+            username: String,
+            password: String,
+            seriesId: String,
+        ): List<XtreamEpisode> = emptyList()
     }
 
     private class FakeStalker(
@@ -178,7 +187,14 @@ class JarvisViewModelTest {
             macRaw: String,
             kind: ChannelKind,
             cmd: String,
+            episode: Int?,
         ): String = ""
+
+        override suspend fun loadSeasons(
+            portalRaw: String,
+            macRaw: String,
+            seriesId: String,
+        ): List<StalkerSeason> = emptyList()
     }
 
     @Test

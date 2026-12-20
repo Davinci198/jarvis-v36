@@ -11,6 +11,8 @@ import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.remote.M3uRemote
 import com.jarvis.iptv.data.remote.StalkerLoadResult
 import com.jarvis.iptv.data.remote.StalkerRemote
+import com.jarvis.iptv.data.remote.StalkerSeason
+import com.jarvis.iptv.data.remote.XtreamEpisode
 import com.jarvis.iptv.data.remote.XtreamLoadResult
 import com.jarvis.iptv.data.remote.XtreamRemote
 import com.jarvis.iptv.data.storage.PersistedData
@@ -140,6 +142,13 @@ class SourceRepositoryTest {
             error?.let { throw it }
             return result
         }
+
+        override suspend fun loadEpisodes(
+            host: String,
+            username: String,
+            password: String,
+            seriesId: String,
+        ): List<XtreamEpisode> = emptyList()
     }
 
     data class ResolveCall(
@@ -147,6 +156,7 @@ class SourceRepositoryTest {
         val mac: String,
         val kind: ChannelKind,
         val cmd: String,
+        val episode: Int? = null,
     )
 
     private class FakeStalker : StalkerRemote {
@@ -171,10 +181,17 @@ class SourceRepositoryTest {
             macRaw: String,
             kind: ChannelKind,
             cmd: String,
+            episode: Int?,
         ): String {
-            resolveCalls += ResolveCall(portalRaw, macRaw, kind, cmd)
+            resolveCalls += ResolveCall(portalRaw, macRaw, kind, cmd, episode)
             return resolvedLink
         }
+
+        override suspend fun loadSeasons(
+            portalRaw: String,
+            macRaw: String,
+            seriesId: String,
+        ): List<StalkerSeason> = emptyList()
     }
 
     private fun channel(
