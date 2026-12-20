@@ -38,6 +38,11 @@ import kotlinx.coroutines.sync.withLock
 private const val STALKER_SERIES_PREFIX = "stalker-series-"
 private const val XTREAM_SERIES_PREFIX = "series-"
 
+data class HistoryEpisodeResolution(
+    val channel: Channel,
+    val episodes: List<SeriesEpisode>,
+)
+
 data class SourceState(
     val source: SourceConfig? = null,
     val channels: List<Channel> = emptyList(),
@@ -358,14 +363,27 @@ class SourceRepository(
         return episodes
     }
 
-    suspend fun resolveHistoryEpisode(entry: WatchHistoryEntry): Channel? {
+    suspend fun resolveHistoryEpisode(entry: WatchHistoryEntry): Channel? =
+        resolveHistoryEpisodeWithEpisodes(entry)?.channel
+
+    suspend fun resolveHistoryEpisodeWithEpisodes(
+        entry: WatchHistoryEntry,
+    ): HistoryEpisodeResolution? {
         val channels = _state.value.channels
-        channels.firstOrNull { it.id == entry.channelId }?.let { return it }
-        if (entry.kind != ChannelKind.SERIES) return null
+        val cached = channels.firstOrNull { it.id == entry.channelId }
+        val needsEpisodes = entry.kind == ChannelKind.SERIES && entry.episodeNumber != null
+        if (cached != null && !needsEpisodes) {
+            return HistoryEpisodeResolution(cached, emptyList())
+        }
+        if (entry.kind != ChannelKind.SERIES) {
+            return cached?.let { HistoryEpisodeResolution(it, emptyList()) }
+        }
         val seriesId = entry.seriesId?.trim().orEmpty()
-        val season = entry.seasonNumber ?: return null
-        val number = entry.episodeNumber ?: return null
-        if (seriesId.isEmpty()) return null
+        val season = entry.seasonNumber
+        val number = entry.episodeNumber
+        if (seriesId.isEmpty() || season == null || number == null) {
+            return cached?.let { HistoryEpisodeResolution(it, emptyList()) }
+        }
         val parent = channels.firstOrNull { channel ->
             channel.kind == ChannelKind.SERIES &&
                 channel.episodeNumber == null &&
@@ -386,10 +404,22 @@ class SourceRepository(
                 stalker = isStalker,
             )
         }
-        val episodes = loadEpisodes(parent)
-        return episodes.firstOrNull {
+        val episodes = try {
+            loadEpisodes(parent)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (cached != null) return HistoryEpisodeResolution(cached, emptyList())
+            throw error
+        }
+        val channel = episodes.firstOrNull {
             it.seasonNumber == season && it.episodeNumber == number
         }?.channel
+        return when {
+            channel != null -> HistoryEpisodeResolution(channel, episodes)
+            cached != null -> HistoryEpisodeResolution(cached, emptyList())
+            else -> null
+        }
     }
 
     private fun seriesIdOf(series: Channel): String {

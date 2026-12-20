@@ -172,6 +172,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
         ui.source.channels,
         ui.source.favorites,
         ui.activeChannel,
+        ui.activeSeriesEpisodes,
         selectedTab,
         activeGroup,
     ) {
@@ -183,6 +184,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
             activeTabKind = selectedTab.kind,
             isFavoritesTab = selectedTab == JarvisTab.FAVS,
             activeGroup = activeGroup,
+            seriesEpisodes = ui.activeSeriesEpisodes,
         )
     }
 

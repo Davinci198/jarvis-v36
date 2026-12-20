@@ -41,6 +41,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,6 +77,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
@@ -86,6 +88,14 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 private const val STREAM_USER_AGENT = "VLC/3.0.21 LibVLC/3.0.21"
+
+private fun Modifier.playerBackKey(onBack: () -> Unit): Modifier = onPreviewKeyEvent { event ->
+    val native = event.nativeKeyEvent
+    val isBack = native.keyCode == KeyEvent.KEYCODE_BACK || native.keyCode == KeyEvent.KEYCODE_ESCAPE
+    if (!isBack) return@onPreviewKeyEvent false
+    if (native.action == KeyEvent.ACTION_UP && native.repeatCount == 0) onBack()
+    true
+}
 
 private sealed interface StreamState {
     data object Resolving : StreamState
@@ -155,6 +165,7 @@ private fun ResolvingScreen(onBack: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .background(JarvisColors.bg)
+            .playerBackKey(onBack)
             .padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -193,6 +204,7 @@ private fun ResolveErrorScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(JarvisColors.bg)
+            .playerBackKey(onBack)
             .padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -243,7 +255,11 @@ private fun PlayerContent(
     val isFavorite = channel.id in uiState.source.favorites
 
     var isPlaying by remember { mutableStateOf(false) }
+    var playWhenReady by remember { mutableStateOf(true) }
+    var positionMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
     var isBuffering by remember { mutableStateOf(true) }
+    val isSeriesEpisode = channel.kind == ChannelKind.SERIES && channel.episodeNumber != null
     var playbackError by remember { mutableStateOf<String?>(null) }
     var engineStatus by remember { mutableStateOf("INIT") }
     var externalNotice by remember { mutableStateOf<String?>(null) }
@@ -303,6 +319,14 @@ private fun PlayerContent(
                 isPlaying = playing
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReadyValue: Boolean, reason: Int) {
+                playWhenReady = playWhenReadyValue
+                if (!playWhenReadyValue && !isInPip) {
+                    controlsVisible = true
+                    interactionTick += 1
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 engineStatus = when (playbackState) {
                     Player.STATE_IDLE -> "IDLE"
@@ -313,7 +337,11 @@ private fun PlayerContent(
                 }
                 JarvisLog.i("PLAYER state=$engineStatus")
                 isBuffering = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_READY) playbackError = null
+                if (playbackState == Player.STATE_READY) {
+                    playbackError = null
+                    durationMs = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+                    JarvisLog.i("PLAYER ready durationMs=$durationMs")
+                }
                 isPlaying = exoPlayer.isPlaying
             }
 
@@ -346,6 +374,8 @@ private fun PlayerContent(
         isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING ||
             exoPlayer.playbackState == Player.STATE_IDLE
         isPlaying = exoPlayer.isPlaying
+        playWhenReady = exoPlayer.playWhenReady
+        durationMs = exoPlayer.duration.takeIf { it > 0L } ?: 0L
         onDispose {
             JarvisLog.i("PLAYER release id=${channel.id}")
             exoPlayer.removeListener(listener)
@@ -416,10 +446,20 @@ private fun PlayerContent(
         }
     }
 
-    LaunchedEffect(isFullscreen, controlsVisible, playbackError, interactionTick) {
-        if (isFullscreen && controlsVisible && playbackError == null) {
+    LaunchedEffect(isFullscreen, controlsVisible, playbackError, interactionTick, playWhenReady) {
+        if (isFullscreen && controlsVisible && playbackError == null && playWhenReady) {
             delay(6000)
             controlsVisible = false
+        }
+    }
+
+    LaunchedEffect(exoPlayer, controlsVisible) {
+        if (!controlsVisible) return@LaunchedEffect
+        while (true) {
+            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val duration = exoPlayer.duration
+            if (duration > 0L) durationMs = duration
+            delay(500)
         }
     }
 
@@ -447,6 +487,19 @@ private fun PlayerContent(
     fun togglePlayPause() {
         JarvisLog.i("PLAYER toggle playPause (playWhenReady=${exoPlayer.playWhenReady})")
         if (exoPlayer.playWhenReady) exoPlayer.pause() else exoPlayer.play()
+    }
+
+    fun seekBy(deltaMs: Long) {
+        val current = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val duration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+        val target = PlayerSeek.seekTarget(current, deltaMs, duration)
+        exoPlayer.seekTo(target)
+        positionMs = target
+        controlsVisible = true
+        interactionTick += 1
+        JarvisLog.i(
+            "PLAYER seek deltaMs=$deltaMs fromMs=$current toMs=$target durationMs=$duration"
+        )
     }
 
     fun openChannelList() {
@@ -584,11 +637,22 @@ private fun PlayerContent(
                                 }
                             }
 
-                            isLeft || isRight || isBackKey -> {
+                            isLeft || isRight -> {
                                 JarvisLog.i("PLAYER channel list close")
                                 channelListOpen = false
                             }
                         }
+                    } else if (action == KeyEvent.ACTION_UP && isBackKey) {
+                        JarvisLog.i("PLAYER channel list close")
+                        channelListOpen = false
+                    }
+                    return@onPreviewKeyEvent true
+                }
+
+                if (isBackKey) {
+                    if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
+                        JarvisLog.i("UI player back id=${channel.id}")
+                        onBack()
                     }
                     return@onPreviewKeyEvent true
                 }
@@ -617,6 +681,23 @@ private fun PlayerContent(
 
                         isDown -> {
                             if (native.repeatCount == 0) zapBy(1)
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
+                val isRewindKey = keyCode == KeyEvent.KEYCODE_MEDIA_REWIND ||
+                    keyCode == KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD
+                val isForwardKey = keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ||
+                    keyCode == KeyEvent.KEYCODE_MEDIA_STEP_FORWARD
+                if (!isInPip && action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                    when {
+                        isRewindKey -> {
+                            seekBy(-PlayerSeek.STEP_MS)
+                            return@onPreviewKeyEvent true
+                        }
+
+                        isForwardKey -> {
+                            seekBy(PlayerSeek.STEP_MS)
                             return@onPreviewKeyEvent true
                         }
                     }
@@ -690,7 +771,11 @@ private fun PlayerContent(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "← CANALE · ↑↓ SCHIMBĂ CANALUL · OK CONTROALE",
+                        text = if (isSeriesEpisode) {
+                            "← EPISOADE · ↑↓ SCHIMBĂ EPISODUL · OK CONTROALE"
+                        } else {
+                            "← CANALE · ↑↓ SCHIMBĂ CANALUL · OK CONTROALE"
+                        },
                         color = JarvisColors.textDim,
                         fontFamily = JarvisFontFamily,
                         fontSize = 9.sp,
@@ -767,17 +852,30 @@ private fun PlayerContent(
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                         )
                     }
+                    PlayerSeekRow(positionMs = positionMs, durationMs = durationMs)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         HudButton(
-                            label = "PLAY / PAUSE",
+                            label = "-10s",
+                            onClick = { seekBy(-PlayerSeek.STEP_MS) },
+                            compact = true,
+                        )
+                        HudButton(
+                            label = if (playWhenReady) "PAUZĂ" else "REDĂ",
                             onClick = { togglePlayPause() },
                             modifier = Modifier.focusRequester(playFocus),
                             primary = true,
                         )
                         HudButton(
+                            label = "+10s",
+                            onClick = { seekBy(PlayerSeek.STEP_MS) },
+                            compact = true,
+                        )
+                        HudButton(
                             label = "RELOAD",
                             onClick = { reloadStream() },
                         )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         HudButton(
                             label = "NORMAL",
                             onClick = {
@@ -785,8 +883,6 @@ private fun PlayerContent(
                                 controlsVisible = true
                             },
                         )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         HudButton(
                             label = "VLC",
                             onClick = { launchExternal(useVlc = true) },
@@ -796,7 +892,7 @@ private fun PlayerContent(
                             onClick = { launchExternal(useVlc = false) },
                         )
                         HudButton(
-                            label = "CANALE",
+                            label = if (isSeriesEpisode) "EPISOADE" else "CANALE",
                             onClick = { openChannelList() },
                             compact = true,
                         )
@@ -814,6 +910,7 @@ private fun PlayerContent(
                     selectedIndex = pickerIndex,
                     currentChannelId = channel.id,
                     listState = pickerListState,
+                    seasonNumber = channel.seasonNumber.takeIf { isSeriesEpisode },
                     onSelect = { selectChannel(it) },
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
@@ -915,12 +1012,23 @@ private fun PlayerContent(
                         .padding(bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    PlayerSeekRow(positionMs = positionMs, durationMs = durationMs)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         HudButton(
-                            label = "PLAY / PAUSE",
+                            label = "-10s",
+                            onClick = { seekBy(-PlayerSeek.STEP_MS) },
+                            compact = true,
+                        )
+                        HudButton(
+                            label = if (playWhenReady) "PAUZĂ" else "REDĂ",
                             onClick = { togglePlayPause() },
                             modifier = Modifier.focusRequester(playFocus),
                             primary = true,
+                        )
+                        HudButton(
+                            label = "+10s",
+                            onClick = { seekBy(PlayerSeek.STEP_MS) },
+                            compact = true,
                         )
                         HudButton(
                             label = "RELOAD",
@@ -953,11 +1061,56 @@ private fun PlayerContent(
 }
 
 @Composable
+private fun PlayerSeekRow(
+    positionMs: Long,
+    durationMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val fraction = PlayerSeek.progress(positionMs, durationMs)
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = PlayerSeek.formatTime(positionMs),
+            color = JarvisColors.accent,
+            fontFamily = JarvisFontFamily,
+            fontSize = 11.sp,
+            letterSpacing = 0.5.sp,
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(4.dp)
+                .background(JarvisColors.border),
+        ) {
+            if (fraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .height(4.dp)
+                        .background(JarvisColors.accent),
+                )
+            }
+        }
+        Text(
+            text = if (durationMs > 0L) PlayerSeek.formatTime(durationMs) else "--:--",
+            color = JarvisColors.textDim,
+            fontFamily = JarvisFontFamily,
+            fontSize = 11.sp,
+            letterSpacing = 0.5.sp,
+        )
+    }
+}
+
+@Composable
 private fun ChannelPickerPanel(
     channels: List<Channel>,
     selectedIndex: Int,
     currentChannelId: String?,
     listState: LazyListState,
+    seasonNumber: Int? = null,
     onSelect: (Channel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -972,7 +1125,7 @@ private fun ChannelPickerPanel(
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp)) {
             Text(
-                text = "CANALE",
+                text = if (seasonNumber != null) "SEZONUL $seasonNumber" else "CANALE",
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
                 fontSize = 16.sp,
@@ -980,7 +1133,11 @@ private fun ChannelPickerPanel(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "${channels.size} canale · ↑↓ selectează · OK redă · ← închide",
+                text = if (seasonNumber != null) {
+                    "${channels.size} episoade · ↑↓ selectează · OK redă · ← închide"
+                } else {
+                    "${channels.size} canale · ↑↓ selectează · OK redă · ← închide"
+                },
                 color = JarvisColors.textDim,
                 fontFamily = JarvisFontFamily,
                 fontSize = 10.sp,
@@ -1041,7 +1198,11 @@ private fun ChannelPickerPanel(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = item.group?.trim()?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED",
+                            text = if (item.episodeNumber != null) {
+                                "SEZONUL ${item.seasonNumber ?: seasonNumber ?: 1} · EPISODUL ${item.episodeNumber}"
+                            } else {
+                                item.group?.trim()?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED"
+                            },
                             color = JarvisColors.textDim,
                             fontFamily = JarvisFontFamily,
                             fontSize = 10.sp,

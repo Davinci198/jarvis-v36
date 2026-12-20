@@ -1,0 +1,10 @@
+# Player controls — plan (2026-12-20)
+
+1. Teste roșu (CI): `PlayerSeekTest`, teste `PlayerChannelsTest` pentru sezonul curent, `JarvisViewModelTest` pentru `activeSeriesEpisodes`, `SourceRepositoryTest` pentru `resolveHistoryEpisodeWithEpisodes`.
+2. Implementare:
+   - `PlayerSeek` (seek limitat, progres, format timp).
+   - `PlayerChannels.forPlayer(..., seriesEpisodes)` → episoadele sezonului curent.
+   - `SourceRepository.resolveHistoryEpisodeWithEpisodes` + cache `activeSeriesEpisodes` în `JarvisViewModel`/`JarvisUiState`, transmis din `JarvisApp`.
+   - `PlayerScreen`: Back explicit în `onPreviewKeyEvent` (+ `playerBackKey` pe resolving/eroare), butoane `-10s`/`+10s`, `PAUZĂ`/`REDĂ`, bară de progres, taste media, controale vizibile în pauză, picker `SEZONUL N` cu episoade.
+3. Docs/versiune: spec + plan, `README.md` la `48.0.0`, `versionCode 48`, notă în `shuricode-findings.md` (inclusiv scanarea Suricode pe `main` `95b8920`).
+4. Verificare: CI verde, APK 48 instalat pe telefon și TV box; pe TV box se verifică seek/pauză, Back la prima apăsare și D-pad stânga cu episoadele sezonului.
