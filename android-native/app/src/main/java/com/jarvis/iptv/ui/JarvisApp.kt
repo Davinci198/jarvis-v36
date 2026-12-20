@@ -59,6 +59,7 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.ui.channels.ChannelFilters
 import com.jarvis.iptv.ui.channels.ChannelListScreen
 import com.jarvis.iptv.ui.components.FocusableButton
+import com.jarvis.iptv.ui.player.PlayerChannels
 import com.jarvis.iptv.ui.player.PlayerScreen
 import com.jarvis.iptv.ui.sources.SourcesScreen
 import com.jarvis.iptv.ui.theme.JarvisColors
@@ -162,6 +163,23 @@ fun JarvisApp(viewModel: JarvisViewModel) {
             val base = ChannelFilters.forTab(ui.source.channels, panelTabKind, ui.source.favorites)
             ChannelFilters.groupNames(base, ui.source.providerGroups.forKind(panelTabKind))
         }
+    }
+    val playerZapChannels = remember(
+        ui.source.channels,
+        ui.source.favorites,
+        ui.activeChannel,
+        selectedTab,
+        activeGroup,
+    ) {
+        val active = ui.activeChannel ?: return@remember emptyList<Channel>()
+        PlayerChannels.forPlayer(
+            allChannels = ui.source.channels,
+            favorites = ui.source.favorites,
+            activeChannel = active,
+            activeTabKind = selectedTab.kind,
+            isFavoritesTab = selectedTab == JarvisTab.FAVS,
+            activeGroup = activeGroup,
+        )
     }
 
     fun openPanel() {
@@ -728,6 +746,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                     viewModel = viewModel,
                                     channel = channel,
                                     onBack = { navController.popBackStack() },
+                                    zapChannels = playerZapChannels,
                                 )
                             } else {
                                 PlayerPlaceholder(

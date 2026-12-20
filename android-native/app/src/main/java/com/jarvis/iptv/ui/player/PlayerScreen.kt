@@ -7,6 +7,7 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -15,11 +16,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -79,7 +88,12 @@ private sealed interface StreamState {
 }
 
 @Composable
-fun PlayerScreen(viewModel: JarvisViewModel, channel: Channel, onBack: () -> Unit) {
+fun PlayerScreen(
+    viewModel: JarvisViewModel,
+    channel: Channel,
+    onBack: () -> Unit,
+    zapChannels: List<Channel> = listOf(channel),
+) {
     var attempt by remember(channel) { mutableStateOf(0) }
     var streamState by remember(channel) { mutableStateOf<StreamState>(StreamState.Resolving) }
 
@@ -117,6 +131,7 @@ fun PlayerScreen(viewModel: JarvisViewModel, channel: Channel, onBack: () -> Uni
         is StreamState.Ready -> PlayerContent(
             viewModel = viewModel,
             channel = channel,
+            zapChannels = zapChannels,
             streamUrl = state.url,
             streamHeaders = state.headers,
             onBack = onBack,
@@ -210,6 +225,7 @@ private fun ResolveErrorScreen(
 private fun PlayerContent(
     viewModel: JarvisViewModel,
     channel: Channel,
+    zapChannels: List<Channel>,
     streamUrl: String,
     streamHeaders: Map<String, String>,
     onBack: () -> Unit,
@@ -225,8 +241,12 @@ private fun PlayerContent(
     var engineStatus by remember { mutableStateOf("INIT") }
     var externalNotice by remember { mutableStateOf<String?>(null) }
     var isFullscreen by remember { mutableStateOf(true) }
-    var controlsVisible by remember { mutableStateOf(true) }
+    var controlsVisible by remember { mutableStateOf(false) }
+    var channelListOpen by remember { mutableStateOf(false) }
+    var pickerIndex by remember { mutableStateOf(0) }
+    var showChannelBanner by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableStateOf(0) }
+    val pickerListState = rememberLazyListState()
     val playFocus = remember { FocusRequester() }
     val rootFocus = remember { FocusRequester() }
     val activity = remember(context) { context.findActivity() }
@@ -358,9 +378,57 @@ private fun PlayerContent(
         if (playbackError != null) controlsVisible = true
     }
 
+    LaunchedEffect(Unit) {
+        delay(4000)
+        showChannelBanner = false
+    }
+
+    LaunchedEffect(channelListOpen, pickerIndex) {
+        if (channelListOpen && zapChannels.isNotEmpty()) {
+            val target = (pickerIndex.coerceIn(0, zapChannels.lastIndex) - 2).coerceAtLeast(0)
+            pickerListState.scrollToItem(target)
+        }
+    }
+
+    BackHandler(enabled = channelListOpen) {
+        JarvisLog.i("PLAYER channel list close")
+        channelListOpen = false
+    }
+
     fun togglePlayPause() {
         JarvisLog.i("PLAYER toggle playPause (playWhenReady=${exoPlayer.playWhenReady})")
         if (exoPlayer.playWhenReady) exoPlayer.pause() else exoPlayer.play()
+    }
+
+    fun openChannelList() {
+        if (zapChannels.isEmpty()) return
+        val currentIndex = zapChannels.indexOfFirst { it.id == channel.id }
+        pickerIndex = if (currentIndex >= 0) currentIndex else 0
+        controlsVisible = false
+        channelListOpen = true
+        interactionTick += 1
+        JarvisLog.i("PLAYER channel list open channels=${zapChannels.size} index=$pickerIndex")
+    }
+
+    fun selectChannel(target: Channel) {
+        JarvisLog.i("PLAYER channel select id=${target.id} name=${target.name.take(80)}")
+        channelListOpen = false
+        controlsVisible = false
+        if (target.id != channel.id) {
+            viewModel.playChannel(target)
+        }
+    }
+
+    fun zapBy(delta: Int) {
+        if (zapChannels.size <= 1) return
+        val currentIndex = zapChannels.indexOfFirst { it.id == channel.id }
+        val base = if (currentIndex >= 0) currentIndex else 0
+        val next = PlayerChannels.stepIndex(base, delta, zapChannels.size)
+        val target = zapChannels.getOrNull(next) ?: return
+        if (target.id != channel.id) {
+            JarvisLog.i("PLAYER zap delta=$delta from=${channel.id} to=${target.id}")
+            selectChannel(target)
+        }
     }
 
     fun reloadStream() {
@@ -399,24 +467,89 @@ private fun PlayerContent(
             .onPreviewKeyEvent { event ->
                 val native = event.nativeKeyEvent
                 val keyCode = native.keyCode
-                if (native.action == KeyEvent.ACTION_DOWN && isFullscreen && controlsVisible) {
-                    interactionTick += 1
-                }
+                val action = native.action
                 val isCenterKey = keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
                     keyCode == KeyEvent.KEYCODE_ENTER ||
                     keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                val isLeft = keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                val isRight = keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                val isUp = keyCode == KeyEvent.KEYCODE_DPAD_UP
+                val isDown = keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                val isBackKey = keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE
+
+                if (isFullscreen && channelListOpen) {
+                    if (action == KeyEvent.ACTION_DOWN) {
+                        when {
+                            isUp -> {
+                                if (zapChannels.isNotEmpty()) {
+                                    pickerIndex = PlayerChannels.stepIndex(
+                                        pickerIndex,
+                                        -1,
+                                        zapChannels.size,
+                                    )
+                                    interactionTick += 1
+                                }
+                            }
+
+                            isDown -> {
+                                if (zapChannels.isNotEmpty()) {
+                                    pickerIndex = PlayerChannels.stepIndex(
+                                        pickerIndex,
+                                        1,
+                                        zapChannels.size,
+                                    )
+                                    interactionTick += 1
+                                }
+                            }
+
+                            isCenterKey -> {
+                                if (native.repeatCount == 0) {
+                                    zapChannels.getOrNull(pickerIndex)?.let { selectChannel(it) }
+                                }
+                            }
+
+                            isLeft || isRight || isBackKey -> {
+                                JarvisLog.i("PLAYER channel list close")
+                                channelListOpen = false
+                            }
+                        }
+                    }
+                    return@onPreviewKeyEvent true
+                }
+
+                if (action == KeyEvent.ACTION_DOWN && isFullscreen && controlsVisible) {
+                    interactionTick += 1
+                }
                 if (isFullscreen && !controlsVisible && isCenterKey) {
-                    if (native.action == KeyEvent.ACTION_UP) {
+                    if (action == KeyEvent.ACTION_UP) {
                         interactionTick += 1
                         controlsVisible = true
                     }
                     return@onPreviewKeyEvent true
                 }
+                if (isFullscreen && !controlsVisible && action == KeyEvent.ACTION_DOWN) {
+                    when {
+                        isLeft -> {
+                            openChannelList()
+                            return@onPreviewKeyEvent true
+                        }
+
+                        isUp -> {
+                            if (native.repeatCount == 0) zapBy(-1)
+                            return@onPreviewKeyEvent true
+                        }
+
+                        isDown -> {
+                            if (native.repeatCount == 0) zapBy(1)
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
                 val isMediaKey = keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
                     keyCode == KeyEvent.KEYCODE_MEDIA_PLAY ||
                     keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE
                 if (!isMediaKey) return@onPreviewKeyEvent false
-                if (native.action == KeyEvent.ACTION_DOWN) {
+                if (action == KeyEvent.ACTION_DOWN) {
                     when (keyCode) {
                         KeyEvent.KEYCODE_MEDIA_PLAY -> exoPlayer.play()
                         KeyEvent.KEYCODE_MEDIA_PAUSE -> exoPlayer.pause()
@@ -433,8 +566,12 @@ private fun PlayerContent(
                     .matchParentSize()
                     .pointerInput(Unit) {
                         detectTapGestures(onTap = {
-                            interactionTick += 1
-                            controlsVisible = !controlsVisible
+                            if (channelListOpen) {
+                                channelListOpen = false
+                            } else {
+                                interactionTick += 1
+                                controlsVisible = !controlsVisible
+                            }
                         })
                     },
             )
@@ -443,6 +580,47 @@ private fun PlayerContent(
                 isBuffering = isBuffering,
                 modifier = Modifier.fillMaxSize(),
             )
+            if (showChannelBanner && !controlsVisible && !channelListOpen) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(16.dp)
+                        .background(JarvisColors.bg.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+                        .border(
+                            1.dp,
+                            JarvisColors.accent.copy(alpha = 0.6f),
+                            RoundedCornerShape(6.dp),
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = channel.name,
+                        color = JarvisColors.accent,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 14.sp,
+                        letterSpacing = 1.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${(channel.group?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED").uppercase()} · ${channel.kind.name.uppercase()}",
+                        color = JarvisColors.textDim,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "← CANALE · ↑↓ SCHIMBĂ CANALUL · OK CONTROALE",
+                        color = JarvisColors.textDim,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 9.sp,
+                        letterSpacing = 0.8.sp,
+                    )
+                }
+            }
             if (controlsVisible) {
                 Row(
                     modifier = Modifier
@@ -534,8 +712,28 @@ private fun PlayerContent(
                             label = "ALTE PLAYERE",
                             onClick = { launchExternal(useVlc = false) },
                         )
+                        HudButton(
+                            label = "CANALE",
+                            onClick = { openChannelList() },
+                            compact = true,
+                        )
                     }
                 }
+            }
+            if (channelListOpen) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                )
+                ChannelPickerPanel(
+                    channels = zapChannels,
+                    selectedIndex = pickerIndex,
+                    currentChannelId = channel.id,
+                    listState = pickerListState,
+                    onSelect = { selectChannel(it) },
+                    modifier = Modifier.align(Alignment.CenterStart),
+                )
             }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -656,6 +854,119 @@ private fun PlayerContent(
                                 interactionTick += 1
                             },
                             compact = true,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelPickerPanel(
+    channels: List<Channel>,
+    selectedIndex: Int,
+    currentChannelId: String?,
+    listState: LazyListState,
+    onSelect: (Channel) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .widthIn(max = 460.dp)
+            .fillMaxWidth(0.9f)
+            .background(JarvisColors.bgPanel)
+            .border(1.dp, JarvisColors.accent.copy(alpha = 0.7f))
+            .padding(vertical = 12.dp),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+            Text(
+                text = "CANALE",
+                color = JarvisColors.accent,
+                fontFamily = JarvisFontFamily,
+                fontSize = 16.sp,
+                letterSpacing = 2.sp,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "${channels.size} canale · ↑↓ selectează · OK redă · ← închide",
+                color = JarvisColors.textDim,
+                fontFamily = JarvisFontFamily,
+                fontSize = 10.sp,
+                letterSpacing = 0.5.sp,
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(JarvisColors.border),
+        )
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(vertical = 6.dp),
+        ) {
+            itemsIndexed(channels, key = { _, item -> item.id }) { index, item ->
+                val selected = index == selectedIndex
+                val current = item.id == currentChannelId
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            if (selected) {
+                                JarvisColors.accent.copy(alpha = 0.20f)
+                            } else {
+                                Color.Transparent
+                            },
+                        )
+                        .border(
+                            1.dp,
+                            if (selected) JarvisColors.accent else Color.Transparent,
+                            RoundedCornerShape(6.dp),
+                        )
+                        .clickable { onSelect(item) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = (index + 1).toString().padStart(3, '0'),
+                        color = if (selected) JarvisColors.accent else JarvisColors.accentDim,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 10.sp,
+                        modifier = Modifier.width(38.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.name,
+                            color = if (selected) JarvisColors.accent else JarvisColors.text,
+                            fontFamily = JarvisFontFamily,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = item.group?.trim()?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED",
+                            color = JarvisColors.textDim,
+                            fontFamily = JarvisFontFamily,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (current) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "ACUM",
+                            color = JarvisColors.amber,
+                            fontFamily = JarvisFontFamily,
+                            fontSize = 9.sp,
+                            letterSpacing = 1.sp,
                         )
                     }
                 }

@@ -13,11 +13,11 @@ IPTV HUD player pentru Android TV / Xiaomi TV Box și telefon: playlist-uri **M3
 
 ## Android nativ (Kotlin) — build curent
 
-Aplicația Android este acum nativă în **Kotlin + Jetpack Compose** (telefon + Android TV), în `android-native/`, cu același pachet `com.jarvis.iptv`, nume „JARVIS IPTV”, `versionName 40.0.0` / `versionCode 40`. Înlocuiește frontend-ul Expo/React Native (păstrat deocamdată în `frontend/` și `backend/` ca istoric, până la decizia de ștergere).
+Aplicația Android este acum nativă în **Kotlin + Jetpack Compose** (telefon + Android TV), în `android-native/`, cu același pachet `com.jarvis.iptv`, nume „JARVIS IPTV”, `versionName 41.0.0` / `versionCode 41`. Înlocuiește frontend-ul Expo/React Native (păstrat deocamdată în `frontend/` și `backend/` ca istoric, până la decizia de ștergere).
 
 - Sursele M3U / Xtream / Stalker rulează direct pe dispozitiv (OkHttp); fără server.
 - Persistență criptată AES-GCM cu cheie Android Keystore: sursa activă, cache-ul de canale (`channels.enc` atomic), favoritele, grupurile ascunse și draftul formularului SRC (inclusiv MAC/portal tastat chiar dacă încărcarea eșuează).
-- Player intern Media3 ExoPlayer (HLS incl.) + VLC / chooser; navigare D-pad pentru Android TV. Redarea pornește implicit pe ecran complet, cu controale suprapuse care se ascund automat (OK/atingere le afișează; NORMAL revine la interfața cu detalii). La lansarea VLC / altui player extern, playerul intern este pus pe pauză ca să nu se audă două canale simultan.
+- Player intern Media3 ExoPlayer (HLS incl.) + VLC / chooser; navigare D-pad pentru Android TV. Redarea pornește implicit pe ecran complet, cu controale suprapuse care se ascund automat (OK/atingere le afișează; NORMAL revine la interfața cu detalii). În fullscreen, cu controalele ascunse: **←** deschide lista de canale, **↑ / ↓** schimbă canalul anterior/următor (cu wrap-around), **OK** afișează controalele; în lista de canale **↑ / ↓** selectează, **OK** pornește canalul, **←** închide lista. La lansarea VLC / altui player extern, playerul intern este pus pe pauză ca să nu se audă două canale simultan.
 - Panou lateral cu grupe în ordinea providerului, ascundere grupe pe LIVE/VOD/SERIES și selecție multiplă (OK = meniu grup, ține apăsat OK = selecție multiplă).
 - Actualizare direct din aplicație (SRC → ACTUALIZARE APLICAȚIE): verifică ultimul GitHub Release, descarcă APK-ul semnat și deschide instalatorul Android.
 
