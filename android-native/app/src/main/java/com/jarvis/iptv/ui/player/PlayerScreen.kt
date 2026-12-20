@@ -1,0 +1,558 @@
+package com.jarvis.iptv.ui.player
+
+import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.ui.JarvisViewModel
+import com.jarvis.iptv.ui.theme.JarvisColors
+import com.jarvis.iptv.ui.theme.JarvisFontFamily
+import kotlinx.coroutines.CancellationException
+
+private sealed interface StreamState {
+    data object Resolving : StreamState
+    data class Ready(val url: String) : StreamState
+    data class Error(val message: String) : StreamState
+}
+
+@Composable
+fun PlayerScreen(viewModel: JarvisViewModel, channel: Channel, onBack: () -> Unit) {
+    var attempt by remember(channel) { mutableStateOf(0) }
+    var streamState by remember(channel) { mutableStateOf<StreamState>(StreamState.Resolving) }
+
+    BackHandler { onBack() }
+
+    LaunchedEffect(channel, attempt) {
+        streamState = StreamState.Resolving
+        streamState = try {
+            StreamState.Ready(viewModel.resolveStream(channel))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            StreamState.Error(error.message ?: "Stream indisponibil.")
+        }
+    }
+
+    when (val state = streamState) {
+        StreamState.Resolving -> ResolvingScreen(onBack = onBack)
+        is StreamState.Error -> ResolveErrorScreen(
+            message = state.message,
+            onRetry = { attempt += 1 },
+            onBack = onBack,
+        )
+        is StreamState.Ready -> PlayerContent(
+            viewModel = viewModel,
+            channel = channel,
+            streamUrl = state.url,
+            onBack = onBack,
+        )
+    }
+}
+
+@Composable
+private fun ResolvingScreen(onBack: () -> Unit) {
+    val backFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { backFocus.requestFocus() }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(JarvisColors.bg)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            CircularProgressIndicator(color = JarvisColors.accent)
+            Text(
+                text = "RESOLVING STREAM...",
+                color = JarvisColors.accent,
+                fontFamily = JarvisFontFamily,
+                fontSize = 14.sp,
+                letterSpacing = 2.sp,
+            )
+            HudButton(
+                label = "ÎNAPOI",
+                onClick = onBack,
+                modifier = Modifier.focusRequester(backFocus),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ResolveErrorScreen(
+    message: String,
+    onRetry: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val retryFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { retryFocus.requestFocus() }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(JarvisColors.bg)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "STREAM INDISPONIBIL",
+                color = JarvisColors.red,
+                fontFamily = JarvisFontFamily,
+                fontSize = 16.sp,
+                letterSpacing = 2.sp,
+            )
+            Text(
+                text = message,
+                color = JarvisColors.textDim,
+                fontFamily = JarvisFontFamily,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                HudButton(
+                    label = "REÎNCEARCĂ",
+                    onClick = onRetry,
+                    modifier = Modifier.focusRequester(retryFocus),
+                    primary = true,
+                )
+                HudButton(label = "ÎNAPOI", onClick = onBack)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerContent(
+    viewModel: JarvisViewModel,
+    channel: Channel,
+    streamUrl: String,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val uiState by viewModel.ui.collectAsState()
+    val isFavorite = channel.id in uiState.source.favorites
+
+    var isPlaying by remember { mutableStateOf(false) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var playbackError by remember { mutableStateOf<String?>(null) }
+    var engineStatus by remember { mutableStateOf("INIT") }
+    var externalNotice by remember { mutableStateOf<String?>(null) }
+    val playFocus = remember { FocusRequester() }
+
+    val exoPlayer = remember(streamUrl) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(streamUrl))
+            playWhenReady = true
+            prepare()
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                engineStatus = when (playbackState) {
+                    Player.STATE_IDLE -> "IDLE"
+                    Player.STATE_BUFFERING -> "BUFFERING"
+                    Player.STATE_READY -> "READY"
+                    Player.STATE_ENDED -> "ENDED"
+                    else -> "UNKNOWN"
+                }
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) playbackError = null
+                isPlaying = exoPlayer.isPlaying
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                engineStatus = "ERROR"
+                playbackError = "Stream playback failed (${error.errorCodeName})."
+            }
+        }
+        exoPlayer.addListener(listener)
+        engineStatus = when (exoPlayer.playbackState) {
+            Player.STATE_BUFFERING -> "BUFFERING"
+            Player.STATE_READY -> "READY"
+            Player.STATE_ENDED -> "ENDED"
+            else -> "INIT"
+        }
+        isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING ||
+            exoPlayer.playbackState == Player.STATE_IDLE
+        isPlaying = exoPlayer.isPlaying
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { playFocus.requestFocus() }
+    }
+
+    fun togglePlayPause() {
+        if (exoPlayer.playWhenReady) exoPlayer.pause() else exoPlayer.play()
+    }
+
+    fun launchExternal(useVlc: Boolean) {
+        externalNotice = null
+        val launched = if (useVlc) {
+            ExternalPlayer.openInVlc(context, streamUrl)
+        } else {
+            ExternalPlayer.openChooser(context, streamUrl)
+        }
+        if (!launched) {
+            externalNotice = "Nu am găsit un player extern instalat."
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(JarvisColors.bg)
+            .onPreviewKeyEvent { event ->
+                val native = event.nativeKeyEvent
+                val keyCode = native.keyCode
+                val isMediaKey = keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+                    keyCode == KeyEvent.KEYCODE_MEDIA_PLAY ||
+                    keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE
+                if (!isMediaKey) return@onPreviewKeyEvent false
+                if (native.action == KeyEvent.ACTION_DOWN) {
+                    when (keyCode) {
+                        KeyEvent.KEYCODE_MEDIA_PLAY -> exoPlayer.play()
+                        KeyEvent.KEYCODE_MEDIA_PAUSE -> exoPlayer.pause()
+                        else -> if (native.repeatCount == 0) togglePlayPause()
+                    }
+                }
+                true
+            },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(JarvisColors.bgPanel)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HudButton(
+                label = "←",
+                onClick = onBack,
+                compact = true,
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = channel.name,
+                    color = JarvisColors.accent,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 15.sp,
+                    letterSpacing = 1.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${(channel.group?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED").uppercase()} · ${channel.kind.name.uppercase()}",
+                    color = JarvisColors.textDim,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            HudButton(
+                label = if (isFavorite) "★ FAV" else "☆ FAV",
+                onClick = { viewModel.toggleFavorite(channel.id) },
+                accentColor = if (isFavorite) JarvisColors.amber else JarvisColors.accent,
+                compact = true,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(Color.Black),
+        ) {
+            AndroidView(
+                factory = { viewContext ->
+                    PlayerView(viewContext).apply {
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                        player = exoPlayer
+                    }
+                },
+                update = { view ->
+                    view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    view.player = exoPlayer
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            if (playbackError != null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "STREAM FAILED",
+                        color = JarvisColors.red,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 14.sp,
+                        letterSpacing = 2.sp,
+                    )
+                    Text(
+                        text = playbackError.orEmpty(),
+                        color = JarvisColors.textDim,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = "Încearcă „VLC” — unele stream-uri merg doar în player extern.",
+                        color = JarvisColors.textDim,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            } else if (isBuffering) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(16.dp)
+                        .background(JarvisColors.bg.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                        .border(1.dp, JarvisColors.accent, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(
+                        color = JarvisColors.accent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "BUFFERING STREAM...",
+                        color = JarvisColors.accent,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.5.sp,
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            HudRow(label = "ENGINE", value = engineStatus)
+            HudRow(label = "KIND", value = channel.kind.name.uppercase())
+            HudRow(label = "URL", value = PlayerUrls.maskStreamUrl(streamUrl))
+        }
+
+        externalNotice?.let { notice ->
+            Text(
+                text = notice,
+                color = JarvisColors.amber,
+                fontFamily = JarvisFontFamily,
+                fontSize = 10.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .border(1.dp, JarvisColors.amber, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HudButton(
+                    label = "PLAY / PAUSE",
+                    onClick = { togglePlayPause() },
+                    modifier = Modifier.focusRequester(playFocus),
+                    primary = true,
+                )
+                HudButton(
+                    label = "RELOAD",
+                    onClick = {
+                        playbackError = null
+                        exoPlayer.seekTo(0)
+                        exoPlayer.prepare()
+                        exoPlayer.play()
+                    },
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HudButton(
+                    label = "VLC",
+                    onClick = { launchExternal(useVlc = true) },
+                )
+                HudButton(
+                    label = "ALTE PLAYERE",
+                    onClick = { launchExternal(useVlc = false) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HudRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = JarvisColors.accentDim,
+            fontFamily = JarvisFontFamily,
+            fontSize = 10.sp,
+            letterSpacing = 1.5.sp,
+            modifier = Modifier.width(70.dp),
+        )
+        Text(
+            text = value,
+            color = JarvisColors.text,
+            fontFamily = JarvisFontFamily,
+            fontSize = 11.sp,
+            letterSpacing = 0.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun HudButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    accentColor: Color = JarvisColors.accent,
+    compact: Boolean = false,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val containerColor = when {
+        primary && focused -> JarvisColors.borderActive
+        primary -> JarvisColors.accent
+        focused -> JarvisColors.bgElevated
+        else -> JarvisColors.bgPanel
+    }
+    val contentColor = when {
+        primary -> JarvisColors.bg
+        focused -> JarvisColors.borderActive
+        else -> accentColor
+    }
+    Button(
+        onClick = onClick,
+        modifier = modifier
+            .onFocusChanged { focused = it.isFocused }
+            .onPreviewKeyEvent { event ->
+                val native = event.nativeKeyEvent
+                val isCenterKey = native.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    native.keyCode == KeyEvent.KEYCODE_ENTER ||
+                    native.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                if (!isCenterKey) return@onPreviewKeyEvent false
+                when (native.action) {
+                    KeyEvent.ACTION_UP -> {
+                        onClick()
+                        true
+                    }
+                    KeyEvent.ACTION_DOWN -> true
+                    else -> false
+                }
+            }
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) JarvisColors.borderActive else JarvisColors.border,
+                shape = RoundedCornerShape(6.dp),
+            ),
+        shape = RoundedCornerShape(6.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+        ),
+        contentPadding = if (compact) {
+            PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+        } else {
+            PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+        },
+    ) {
+        Text(
+            text = label,
+            fontFamily = JarvisFontFamily,
+            fontSize = 11.sp,
+            letterSpacing = 1.sp,
+            maxLines = 1,
+        )
+    }
+}
