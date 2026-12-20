@@ -16,6 +16,8 @@ data class Channel(
     val kind: ChannelKind,
     val streamId: String? = null,
     val seriesId: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
     val cmd: String? = null,
     val stalker: Boolean = false,
 )
@@ -90,4 +92,7 @@ data class WatchHistoryEntry(
     val kind: ChannelKind,
     val group: String? = null,
     val logo: String? = null,
+    val seriesId: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
 )

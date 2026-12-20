@@ -170,6 +170,7 @@ class JarvisViewModelTest {
         var result: StalkerLoadResult = StalkerLoadResult("", "", emptyList(), emptyList())
         var error: Throwable? = null
         val loadCalls = mutableListOf<Pair<String, String>>()
+        var seasons: List<StalkerSeason> = emptyList()
 
         override suspend fun load(
             portalRaw: String,
@@ -194,7 +195,7 @@ class JarvisViewModelTest {
             portalRaw: String,
             macRaw: String,
             seriesId: String,
-        ): List<StalkerSeason> = emptyList()
+        ): List<StalkerSeason> = seasons
     }
 
     @Test
@@ -554,5 +555,45 @@ class JarvisViewModelTest {
 
         assertTrue(vm.ui.value.source.history.isEmpty())
         assertTrue(storage.data.history.isEmpty())
+    }
+
+    @Test
+    fun loadEpisodesAndResolveHistoryEpisodeDelegateToRepository() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val source = SourceConfig.Stalker(portal = portal, mac = mac, sourceId = "stalker-1")
+        val parent = Channel(
+            id = "stalker-series-6461:6461",
+            name = "A Show",
+            group = "Shows",
+            kind = ChannelKind.SERIES,
+            seriesId = "6461:6461",
+            stalker = true,
+        )
+        val storage = FakeStorage(PersistedData(source, listOf(parent), emptySet(), null))
+        val stalker = FakeStalker().apply {
+            seasons = listOf(StalkerSeason(1, "cmd-season-1", listOf(1, 2)))
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        val episodes = vm.loadEpisodes(parent).getOrThrow()
+        assertEquals(listOf(1, 2), episodes.map { it.episodeNumber })
+
+        val entry = WatchHistoryEntry(
+            channelId = "stalker-series-6461:6461-s1-e2",
+            watchedAt = 2000L,
+            name = "A Show · S01E02",
+            kind = ChannelKind.SERIES,
+            group = "Shows",
+            logo = null,
+            seriesId = "6461:6461",
+            seasonNumber = 1,
+            episodeNumber = 2,
+        )
+        val resolved = vm.resolveHistoryEpisode(entry)
+        assertEquals("stalker-series-6461:6461-s1-e2", resolved?.id)
+        assertEquals("cmd-season-1", resolved?.cmd)
     }
 }

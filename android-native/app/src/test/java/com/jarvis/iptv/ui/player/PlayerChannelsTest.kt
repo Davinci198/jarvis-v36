@@ -112,4 +112,30 @@ class PlayerChannelsTest {
             ),
         )
     }
+
+    @Test
+    fun forPlayerSeriesEpisodeReturnsOnlyActiveEpisode() {
+        val show = channel("series-301", "Show", kind = ChannelKind.SERIES)
+        val other = channel("series-302", "Other", kind = ChannelKind.SERIES)
+        val episode = Channel(
+            id = "series-301-s1-e1",
+            name = "Show · S01E01",
+            kind = ChannelKind.SERIES,
+            seriesId = "301",
+            seasonNumber = 1,
+            episodeNumber = 1,
+        )
+
+        assertEquals(
+            listOf(episode),
+            PlayerChannels.forPlayer(
+                allChannels = listOf(show, other),
+                favorites = emptySet(),
+                activeChannel = episode,
+                activeTabKind = ChannelKind.SERIES,
+                isFavoritesTab = false,
+                activeGroup = "ALL",
+            ),
+        )
+    }
 }

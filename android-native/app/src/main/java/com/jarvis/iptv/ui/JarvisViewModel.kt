@@ -5,8 +5,10 @@ import androidx.lifecycle.viewModelScope
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
+import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.data.repository.SourceRepository
 import com.jarvis.iptv.update.AppUpdater
@@ -473,6 +475,11 @@ class JarvisViewModel(
         JarvisLog.i("UI resolveStream id=${channel.id} kind=${channel.kind}")
         return repo.resolveStream(channel)
     }
+
+    suspend fun loadEpisodes(series: Channel): Result<List<SeriesEpisode>> =
+        Result.failure(IllegalStateException("not implemented"))
+
+    suspend fun resolveHistoryEpisode(entry: WatchHistoryEntry): Channel? = null
 
     fun streamHeaders(channel: Channel): Map<String, String> = repo.streamHeaders(channel)
 

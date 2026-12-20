@@ -51,4 +51,29 @@ class WatchHistoryTest {
         assertEquals("ch-${WatchHistory.MAX_ENTRIES + 4}", history.first().channelId)
         assertEquals("ch-5", history.last().channelId)
     }
+
+    @Test
+    fun recordKeepsSeriesEpisodeMetadata() {
+        val episode = Channel(
+            id = "stalker-series-6461:6461-s1-e2",
+            name = "A Show · S01E02",
+            kind = ChannelKind.SERIES,
+            seriesId = "6461:6461",
+            seasonNumber = 1,
+            episodeNumber = 2,
+            cmd = "c2Vhc29uMQ==",
+            stalker = true,
+        )
+
+        val history = WatchHistory.record(emptyList(), episode, watchedAt = 5000L)
+
+        assertEquals(1, history.size)
+        val entry = history.single()
+        assertEquals(episode.id, entry.channelId)
+        assertEquals("A Show · S01E02", entry.name)
+        assertEquals(ChannelKind.SERIES, entry.kind)
+        assertEquals("6461:6461", entry.seriesId)
+        assertEquals(1, entry.seasonNumber)
+        assertEquals(2, entry.episodeNumber)
+    }
 }

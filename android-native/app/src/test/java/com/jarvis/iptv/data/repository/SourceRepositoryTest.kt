@@ -131,6 +131,9 @@ class SourceRepositoryTest {
         var result: XtreamLoadResult = XtreamLoadResult(emptyList(), emptyList())
         var error: Throwable? = null
         val calls = mutableListOf<Triple<String, String, String>>()
+        var episodes: List<XtreamEpisode> = emptyList()
+        var episodesError: Throwable? = null
+        val episodeCalls = mutableListOf<String>()
 
         override suspend fun load(
             host: String,
@@ -148,7 +151,11 @@ class SourceRepositoryTest {
             username: String,
             password: String,
             seriesId: String,
-        ): List<XtreamEpisode> = emptyList()
+        ): List<XtreamEpisode> {
+            episodeCalls += seriesId
+            episodesError?.let { throw it }
+            return episodes
+        }
     }
 
     data class ResolveCall(
@@ -165,6 +172,9 @@ class SourceRepositoryTest {
         var resolvedLink: String = ""
         val loadCalls = mutableListOf<Pair<String, String>>()
         val resolveCalls = mutableListOf<ResolveCall>()
+        var seasons: List<StalkerSeason> = emptyList()
+        var seasonsError: Throwable? = null
+        val seasonCalls = mutableListOf<Triple<String, String, String>>()
 
         override suspend fun load(
             portalRaw: String,
@@ -191,7 +201,11 @@ class SourceRepositoryTest {
             portalRaw: String,
             macRaw: String,
             seriesId: String,
-        ): List<StalkerSeason> = emptyList()
+        ): List<StalkerSeason> {
+            seasonCalls += Triple(portalRaw, macRaw, seriesId)
+            seasonsError?.let { throw it }
+            return seasons
+        }
     }
 
     private fun channel(
@@ -382,11 +396,200 @@ class SourceRepositoryTest {
 
         val series = channel("series", "Series", kind = ChannelKind.SERIES, stalker = true)
         val seriesError = runCatching { repo.resolveStream(series) }.exceptionOrNull()
-        assertEquals("Seriile nu au episoade încă — alege un canal Live sau VOD.", seriesError?.message)
+        assertEquals("Serialul nu are episoade disponibile.", seriesError?.message)
 
         stalker.resolvedLink = ""
         val blankLinkError = runCatching { repo.resolveStream(stalkerChannel) }.exceptionOrNull()
         assertEquals("Portalul nu a returnat un link de redare.", blankLinkError?.message)
+    }
+
+    @Test
+    fun resolveStreamPassesEpisodeNumberForSeriesEpisodes() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val source = SourceConfig.Stalker(portal = portal, mac = mac, sourceId = "stalker-1")
+        val storage = FakeStorage(PersistedData(source, emptyList(), emptySet(), null))
+        val stalker = FakeStalker().apply { resolvedLink = "http://cdn.example/series/e2.mp4" }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+        val episode = Channel(
+            id = "stalker-series-6461:6461-s1-e2",
+            name = "Show · S01E02",
+            kind = ChannelKind.SERIES,
+            cmd = "c2Vhc29uMQ==",
+            stalker = true,
+            seriesId = "6461:6461",
+            seasonNumber = 1,
+            episodeNumber = 2,
+        )
+
+        assertEquals("http://cdn.example/series/e2.mp4", repo.resolveStream(episode))
+        assertEquals(
+            listOf(ResolveCall(portal, mac, ChannelKind.SERIES, "c2Vhc29uMQ==", 2)),
+            stalker.resolveCalls,
+        )
+    }
+
+    @Test
+    fun loadEpisodesBuildsStalkerEpisodeChannels() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val source = SourceConfig.Stalker(portal = portal, mac = mac, sourceId = "stalker-1")
+        val storage = FakeStorage(PersistedData(source, emptyList(), emptySet(), null))
+        val stalker = FakeStalker().apply {
+            seasons = listOf(
+                StalkerSeason(1, "cmd-season-1", listOf(1, 2)),
+                StalkerSeason(2, "cmd-season-2", listOf(1)),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+        val series = Channel(
+            id = "stalker-series-6461:6461",
+            name = "A Show",
+            logo = "http://img/show.jpg",
+            group = "Shows",
+            kind = ChannelKind.SERIES,
+            seriesId = "6461:6461",
+            stalker = true,
+        )
+
+        val episodes = repo.loadEpisodes(series)
+
+        assertEquals(
+            listOf(1 to 1, 1 to 2, 2 to 1),
+            episodes.map { it.seasonNumber to it.episodeNumber },
+        )
+        assertEquals(
+            listOf("A Show · S01E01", "A Show · S01E02", "A Show · S02E01"),
+            episodes.map { it.channel.name },
+        )
+        val first = episodes.first()
+        assertEquals("stalker-series-6461:6461-s1-e1", first.channel.id)
+        assertEquals("cmd-season-1", first.channel.cmd)
+        assertEquals(ChannelKind.SERIES, first.channel.kind)
+        assertEquals("6461:6461", first.channel.seriesId)
+        assertEquals(1, first.channel.seasonNumber)
+        assertEquals(1, first.channel.episodeNumber)
+        assertTrue(first.channel.stalker)
+        assertEquals("http://img/show.jpg", first.channel.logo)
+        assertEquals("Shows", first.channel.group)
+        assertEquals("", first.channel.url)
+        assertEquals("cmd-season-2", episodes.last().channel.cmd)
+        assertEquals(listOf(Triple(portal, mac, "6461:6461")), stalker.seasonCalls)
+    }
+
+    @Test
+    fun loadEpisodesBuildsXtreamEpisodeChannels() = runTest {
+        val storage = FakeStorage(PersistedData(xtreamSource, emptyList(), emptySet(), null))
+        val xtream = FakeXtream().apply {
+            episodes = listOf(
+                XtreamEpisode(1, 1, "Pilot", "http://xtream.example:8080/series/user/pass/9001.mkv"),
+                XtreamEpisode(1, 2, null, "http://xtream.example:8080/series/user/pass/9002.mp4"),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), xtream, FakeStalker(), scope = this)
+        repo.hydrate()
+        val series = Channel(
+            id = "series-301",
+            name = "Show One",
+            logo = "http://i/3.jpg",
+            group = "Shows",
+            kind = ChannelKind.SERIES,
+            seriesId = "301",
+        )
+
+        val episodes = repo.loadEpisodes(series)
+
+        assertEquals(2, episodes.size)
+        val first = episodes.first()
+        assertEquals("series-301-s1-e1", first.channel.id)
+        assertEquals("Show One · S01E01 · Pilot", first.channel.name)
+        assertEquals("Pilot", first.title)
+        assertEquals("http://xtream.example:8080/series/user/pass/9001.mkv", first.channel.url)
+        assertEquals(ChannelKind.SERIES, first.channel.kind)
+        assertEquals("301", first.channel.seriesId)
+        assertEquals(1, first.channel.seasonNumber)
+        assertEquals(1, first.channel.episodeNumber)
+        assertFalse(first.channel.stalker)
+        assertEquals("Show One · S01E02", episodes.last().channel.name)
+        assertNull(episodes.last().title)
+        assertEquals(listOf("301"), xtream.episodeCalls)
+    }
+
+    @Test
+    fun loadEpisodesRejectsSeriesWithoutId() = runTest {
+        val repo = SourceRepository(FakeStorage(), FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+        val series = channel("series", "Series", kind = ChannelKind.SERIES, stalker = true)
+
+        val error = runCatching { repo.loadEpisodes(series) }.exceptionOrNull()
+
+        assertEquals("Serialul nu are un ID valid.", error?.message)
+    }
+
+    @Test
+    fun resolveHistoryEpisodeReturnsCachedChannelWithoutNetwork() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val source = SourceConfig.Stalker(portal = portal, mac = mac, sourceId = "stalker-1")
+        val live = channel("live-1", "One", "http://example.com/one")
+        val storage = FakeStorage(PersistedData(source, listOf(live), emptySet(), null))
+        val stalker = FakeStalker()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+        val entry = WatchHistoryEntry("live-1", 1000L, "One", ChannelKind.LIVE)
+
+        assertEquals(live, repo.resolveHistoryEpisode(entry))
+        assertTrue(stalker.seasonCalls.isEmpty())
+    }
+
+    @Test
+    fun resolveHistoryEpisodeRefetchesSeriesEpisodesForStoredEpisodeEntry() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val source = SourceConfig.Stalker(portal = portal, mac = mac, sourceId = "stalker-1")
+        val parent = Channel(
+            id = "stalker-series-6461:6461",
+            name = "A Show",
+            group = "Shows",
+            kind = ChannelKind.SERIES,
+            seriesId = "6461:6461",
+            stalker = true,
+        )
+        val storage = FakeStorage(PersistedData(source, listOf(parent), emptySet(), null))
+        val stalker = FakeStalker().apply {
+            seasons = listOf(StalkerSeason(1, "cmd-season-1", listOf(1, 2)))
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+        val entry = WatchHistoryEntry(
+            channelId = "stalker-series-6461:6461-s1-e2",
+            watchedAt = 2000L,
+            name = "A Show · S01E02",
+            kind = ChannelKind.SERIES,
+            group = "Shows",
+            logo = null,
+            seriesId = "6461:6461",
+            seasonNumber = 1,
+            episodeNumber = 2,
+        )
+
+        val resolved = repo.resolveHistoryEpisode(entry)
+
+        assertEquals("stalker-series-6461:6461-s1-e2", resolved?.id)
+        assertEquals("cmd-season-1", resolved?.cmd)
+        assertEquals(2, resolved?.episodeNumber)
+        assertEquals(listOf(Triple(portal, mac, "6461:6461")), stalker.seasonCalls)
+    }
+
+    @Test
+    fun resolveHistoryEpisodeReturnsNullWithoutSeriesMetadata() = runTest {
+        val repo = SourceRepository(FakeStorage(), FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+        val entry = WatchHistoryEntry("missing", 1000L, "Gone", ChannelKind.SERIES)
+
+        assertNull(repo.resolveHistoryEpisode(entry))
     }
 
     @Test

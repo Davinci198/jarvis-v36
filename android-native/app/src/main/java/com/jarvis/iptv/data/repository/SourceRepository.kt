@@ -5,6 +5,7 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
+import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.WatchHistory
 import com.jarvis.iptv.data.model.WatchHistoryEntry
@@ -268,6 +269,10 @@ class SourceRepository(
         JarvisLog.w("REPO resolveStream failed: no URL/cmd")
         throw IllegalStateException("Canalul nu are un stream valid.")
     }
+
+    suspend fun loadEpisodes(series: Channel): List<SeriesEpisode> = emptyList()
+
+    suspend fun resolveHistoryEpisode(entry: WatchHistoryEntry): Channel? = null
 
     suspend fun clearSource() {
         JarvisLog.i("REPO clearSource")
