@@ -44,7 +44,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -55,6 +56,10 @@ import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
 import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.CancellationException
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+private const val STREAM_USER_AGENT = "VLC/3.0.21 LibVLC/3.0.21"
 
 private sealed interface StreamState {
     data object Resolving : StreamState
@@ -214,13 +219,30 @@ private fun PlayerContent(
             "PLAYER setup id=${channel.id} url=${PlayerUrls.maskStreamUrl(streamUrl)} " +
                 "headers=${streamHeaders.keys.sorted()}"
         )
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(30_000)
-            .setAllowCrossProtocolRedirects(true)
-        if (streamHeaders.isNotEmpty()) {
-            dataSourceFactory.setDefaultRequestProperties(streamHeaders)
+        val requestHeaders = buildMap {
+            putAll(streamHeaders)
+            if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                put("User-Agent", STREAM_USER_AGENT)
+            }
+            if (keys.none { it.equals("Accept-Encoding", ignoreCase = true) }) {
+                put("Accept-Encoding", "identity")
+            }
         }
+        val httpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addNetworkInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                JarvisLog.i(
+                    "PLAYER HTTP ${response.code} ${PlayerUrls.maskStreamUrl(response.request.url.toString())}"
+                )
+                response
+            }
+            .build()
+        val dataSourceFactory = OkHttpDataSource.Factory(httpClient)
+            .setDefaultRequestProperties(requestHeaders)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
         ExoPlayer.Builder(context, mediaSourceFactory).build().apply {
             setMediaItem(MediaItem.fromUri(streamUrl))
@@ -252,8 +274,13 @@ private fun PlayerContent(
 
             override fun onPlayerError(error: PlaybackException) {
                 engineStatus = "ERROR"
+                val cause = error.cause
+                val httpDetail = (cause as? HttpDataSource.InvalidResponseCodeException)?.let {
+                    "http=${it.responseCode} headers=${it.headerFields.keys.sorted()}"
+                }
                 JarvisLog.e(
-                    "PLAYER playback error code=${error.errorCodeName} cause=${error.cause?.message}",
+                    "PLAYER playback error code=${error.errorCodeName} " +
+                        "cause=${cause?.message}${if (httpDetail != null) " $httpDetail" else ""}",
                     error,
                 )
                 playbackError = "Stream playback failed (${error.errorCodeName})."
