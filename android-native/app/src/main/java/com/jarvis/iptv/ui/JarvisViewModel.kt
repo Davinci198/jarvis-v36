@@ -471,6 +471,16 @@ class JarvisViewModel(
         repo.clearHistory()
     }
 
+    fun playbackPosition(channelId: String): Long = repo.playbackPosition(channelId)
+
+    fun savePlaybackPosition(channelId: String, positionMs: Long) {
+        repo.recordPlaybackPosition(channelId, positionMs)
+    }
+
+    fun clearPlaybackPosition(channelId: String) {
+        repo.clearPlaybackPosition(channelId)
+    }
+
     suspend fun resolveStream(channel: Channel): String {
         JarvisLog.i("UI resolveStream id=${channel.id} kind=${channel.kind}")
         return repo.resolveStream(channel)

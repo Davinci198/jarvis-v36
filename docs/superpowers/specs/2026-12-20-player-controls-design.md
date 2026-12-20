@@ -29,4 +29,10 @@ Pe TV box (MiTV, Android 14), în fullscreen, primul `KEYCODE_BACK` apăsat cât
 ## Constraints
 - Doar Android nativ Kotlin/Compose; fără modificări în `frontend/` / `backend/`.
 - Build/test doar în GitHub Actions; verificare pe dispozitive prin ADB.
-- Versiune: `49.0.0` / `versionCode 49` (build 48 a avut regresia de autoplay din umbrirea lui `playWhenReady`; build 49 o repară).
+- Versiune: `50.0.0` / `versionCode 50` (build 49 a reparat autoplay-ul după zapping; build 50 adaugă seek pe bară, ținere apăsată pe `±10s` și reluare de unde a rămas filmul/episodul).
+
+## Build 50 — seek pe bară, hold pe ±10s, reluare
+
+- **Bară de progres interactivă**: `PlayerSeekRow` e focusabilă; Left/Right derulează ±10 s, OK face pauză/redare; pe touch, tap pe bară sare la poziția atinsă (`detectTapGestures`), iar drag orizontal derulează și aplică poziția la eliberare (`detectHorizontalDragGestures`).
+- **Ținere apăsată pe `-10s` / `+10s`**: `HoldSeekButton` declanșează imediat un pas de 10 s, apoi după 450 ms repetă la fiecare 300 ms cât timp butonul e ținut apăsat (OK pe telecomandă sau atingere pe telefon), oprindu-se la eliberare / pierderea focusului.
+- **Reluare de unde a rămas**: pozițiile pentru VOD și seriale (nu LIVE) se salvează periodic (5 s), la pauză, seek, bară și la închiderea playerului, criptat în `EncryptedSourceStorage` (`jarvis.playback.v1`, max 100 intrări). La redeschidere, playerul pornește de la poziția salvată dacă nu e în primele secunde sau în ultimele 15 s de final; afișează `RELUIAT DE LA mm:ss` și loghează `PLAYER resume`. La finalul redării poziția se șterge.

@@ -3,6 +3,7 @@ package com.jarvis.iptv.ui
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
@@ -102,6 +103,10 @@ class JarvisViewModelTest {
 
         override suspend fun saveHistory(entries: List<WatchHistoryEntry>) {
             data = data.copy(history = entries)
+        }
+
+        override suspend fun savePlaybackPositions(entries: List<PlaybackPositionEntry>) {
+            data = data.copy(playbackPositions = entries)
         }
 
         override suspend fun clearSourceAndChannels() {

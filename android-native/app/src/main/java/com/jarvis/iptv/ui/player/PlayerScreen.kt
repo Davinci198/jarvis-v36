@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,7 +86,10 @@ import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
 import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -260,6 +266,12 @@ private fun PlayerContent(
     var durationMs by remember { mutableLongStateOf(0L) }
     var isBuffering by remember { mutableStateOf(true) }
     val isSeriesEpisode = channel.kind == ChannelKind.SERIES && channel.episodeNumber != null
+    val isResumable = channel.kind != ChannelKind.LIVE
+    val savedPositionMs = remember(channel.id) {
+        if (isResumable) viewModel.playbackPosition(channel.id) else 0L
+    }
+    var resumeChecked by remember(channel.id) { mutableStateOf(false) }
+    var resumeNotice by remember(channel.id) { mutableStateOf<String?>(null) }
     var playbackError by remember { mutableStateOf<String?>(null) }
     var engineStatus by remember { mutableStateOf("INIT") }
     var externalNotice by remember { mutableStateOf<String?>(null) }
@@ -307,6 +319,10 @@ private fun PlayerContent(
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
         ExoPlayer.Builder(context, mediaSourceFactory).build().apply {
             setMediaItem(MediaItem.fromUri(streamUrl))
+            if (isResumable && savedPositionMs > 0L) {
+                seekTo(savedPositionMs)
+                JarvisLog.i("PLAYER resume seek id=${channel.id} savedMs=$savedPositionMs")
+            }
             setPlayWhenReady(true)
             prepare()
         }
@@ -339,8 +355,34 @@ private fun PlayerContent(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     playbackError = null
-                    durationMs = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+                    val duration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+                    durationMs = duration
                     JarvisLog.i("PLAYER ready durationMs=$durationMs")
+                    if (isResumable && !resumeChecked) {
+                        resumeChecked = true
+                        if (savedPositionMs > 0L) {
+                            val target = PlayerSeek.resumePosition(savedPositionMs, duration)
+                            if (target != savedPositionMs) {
+                                exoPlayer.seekTo(target)
+                                positionMs = target
+                                JarvisLog.i(
+                                    "PLAYER resume reset id=${channel.id} savedMs=$savedPositionMs " +
+                                        "targetMs=$target durationMs=$duration"
+                                )
+                            } else {
+                                positionMs = target
+                                resumeNotice = "RELUIAT DE LA ${PlayerSeek.formatTime(target)}"
+                                JarvisLog.i(
+                                    "PLAYER resume id=${channel.id} savedMs=$savedPositionMs " +
+                                        "targetMs=$target durationMs=$duration"
+                                )
+                            }
+                        }
+                    }
+                }
+                if (playbackState == Player.STATE_ENDED && isResumable) {
+                    viewModel.clearPlaybackPosition(channel.id)
+                    JarvisLog.i("PLAYER ended clear position id=${channel.id}")
                 }
                 isPlaying = exoPlayer.isPlaying
             }
@@ -377,6 +419,21 @@ private fun PlayerContent(
         isPlayWhenReady = exoPlayer.playWhenReady
         durationMs = exoPlayer.duration.takeIf { it > 0L } ?: 0L
         onDispose {
+            if (isResumable) {
+                val duration = exoPlayer.duration.takeIf { it > 0L } ?: durationMs
+                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                if (duration > 0L && pos >= duration - PlayerSeek.END_MARGIN_MS) {
+                    viewModel.clearPlaybackPosition(channel.id)
+                    JarvisLog.i("PLAYER position clear reason=dispose id=${channel.id} positionMs=$pos")
+                } else {
+                    PlayerSeek.saveablePosition(pos, duration)?.let { saveable ->
+                        viewModel.savePlaybackPosition(channel.id, saveable)
+                        JarvisLog.i(
+                            "PLAYER position save reason=dispose id=${channel.id} positionMs=$saveable"
+                        )
+                    }
+                }
+            }
             JarvisLog.i("PLAYER release id=${channel.id}")
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -484,22 +541,77 @@ private fun PlayerContent(
         channelListOpen = false
     }
 
+    fun saveCurrentPosition(reason: String) {
+        if (!isResumable) return
+        val duration = exoPlayer.duration.takeIf { it > 0L } ?: durationMs
+        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        if (duration > 0L && pos >= duration - PlayerSeek.END_MARGIN_MS) {
+            viewModel.clearPlaybackPosition(channel.id)
+            JarvisLog.i("PLAYER position clear reason=$reason id=${channel.id} positionMs=$pos")
+            return
+        }
+        val saveable = PlayerSeek.saveablePosition(pos, duration) ?: return
+        viewModel.savePlaybackPosition(channel.id, saveable)
+        JarvisLog.i(
+            "PLAYER position save reason=$reason id=${channel.id} " +
+                "positionMs=$saveable durationMs=$duration"
+        )
+    }
+
     fun togglePlayPause() {
         JarvisLog.i("PLAYER toggle playPause (playWhenReady=${exoPlayer.playWhenReady})")
-        if (exoPlayer.playWhenReady) exoPlayer.pause() else exoPlayer.play()
+        if (exoPlayer.playWhenReady) {
+            exoPlayer.pause()
+            saveCurrentPosition("pause")
+        } else {
+            exoPlayer.play()
+        }
     }
 
     fun seekBy(deltaMs: Long) {
         val current = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val base = if (controlsVisible && positionMs > 0L) positionMs else current
         val duration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
-        val target = PlayerSeek.seekTarget(current, deltaMs, duration)
+        val target = PlayerSeek.seekTarget(base, deltaMs, duration)
         exoPlayer.seekTo(target)
         positionMs = target
         controlsVisible = true
         interactionTick += 1
         JarvisLog.i(
-            "PLAYER seek deltaMs=$deltaMs fromMs=$current toMs=$target durationMs=$duration"
+            "PLAYER seek deltaMs=$deltaMs fromMs=$base toMs=$target durationMs=$duration"
         )
+        saveCurrentPosition("seek")
+    }
+
+    fun seekToFraction(fraction: Float) {
+        val duration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+        if (duration <= 0L) return
+        val current = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val target = PlayerSeek.positionAt(fraction, duration)
+        exoPlayer.seekTo(target)
+        positionMs = target
+        controlsVisible = true
+        interactionTick += 1
+        JarvisLog.i(
+            "PLAYER seek bar fromMs=$current toMs=$target durationMs=$duration " +
+                "permille=${(fraction.coerceIn(0f, 1f) * 1000).toInt()}"
+        )
+        saveCurrentPosition("bar")
+    }
+
+    LaunchedEffect(exoPlayer, isPlaying, isResumable) {
+        if (!isResumable) return@LaunchedEffect
+        while (true) {
+            delay(5000)
+            if (exoPlayer.isPlaying) saveCurrentPosition("tick")
+        }
+    }
+
+    LaunchedEffect(resumeNotice) {
+        if (resumeNotice != null) {
+            delay(4000)
+            resumeNotice = null
+        }
     }
 
     fun openChannelList() {
@@ -738,6 +850,20 @@ private fun PlayerContent(
                 isBuffering = isBuffering,
                 modifier = Modifier.fillMaxSize(),
             )
+            resumeNotice?.let { notice ->
+                Text(
+                    text = notice,
+                    color = JarvisColors.bg,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.sp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 16.dp)
+                        .background(JarvisColors.accent, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
             if (showChannelBanner && !controlsVisible && !channelListOpen) {
                 Column(
                     modifier = Modifier
@@ -852,11 +978,17 @@ private fun PlayerContent(
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                         )
                     }
-                    PlayerSeekRow(positionMs = positionMs, durationMs = durationMs)
+                    PlayerSeekRow(
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        onSeekBy = { delta -> seekBy(delta) },
+                        onSeekToFraction = { fraction -> seekToFraction(fraction) },
+                        onTogglePlayPause = { togglePlayPause() },
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HudButton(
+                        HoldSeekButton(
                             label = "-10s",
-                            onClick = { seekBy(-PlayerSeek.STEP_MS) },
+                            onStep = { seekBy(-PlayerSeek.STEP_MS) },
                             compact = true,
                         )
                         HudButton(
@@ -865,9 +997,9 @@ private fun PlayerContent(
                             modifier = Modifier.focusRequester(playFocus),
                             primary = true,
                         )
-                        HudButton(
+                        HoldSeekButton(
                             label = "+10s",
-                            onClick = { seekBy(PlayerSeek.STEP_MS) },
+                            onStep = { seekBy(PlayerSeek.STEP_MS) },
                             compact = true,
                         )
                         HudButton(
@@ -1012,11 +1144,17 @@ private fun PlayerContent(
                         .padding(bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    PlayerSeekRow(positionMs = positionMs, durationMs = durationMs)
+                    PlayerSeekRow(
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        onSeekBy = { delta -> seekBy(delta) },
+                        onSeekToFraction = { fraction -> seekToFraction(fraction) },
+                        onTogglePlayPause = { togglePlayPause() },
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HudButton(
+                        HoldSeekButton(
                             label = "-10s",
-                            onClick = { seekBy(-PlayerSeek.STEP_MS) },
+                            onStep = { seekBy(-PlayerSeek.STEP_MS) },
                             compact = true,
                         )
                         HudButton(
@@ -1025,9 +1163,9 @@ private fun PlayerContent(
                             modifier = Modifier.focusRequester(playFocus),
                             primary = true,
                         )
-                        HudButton(
+                        HoldSeekButton(
                             label = "+10s",
-                            onClick = { seekBy(PlayerSeek.STEP_MS) },
+                            onStep = { seekBy(PlayerSeek.STEP_MS) },
                             compact = true,
                         )
                         HudButton(
@@ -1064,17 +1202,96 @@ private fun PlayerContent(
 private fun PlayerSeekRow(
     positionMs: Long,
     durationMs: Long,
+    onSeekBy: (Long) -> Unit,
+    onSeekToFraction: (Float) -> Unit,
+    onTogglePlayPause: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var focused by remember { mutableStateOf(false) }
+    val centerGate = remember { CenterKeyGate() }
     val fraction = PlayerSeek.progress(positionMs, durationMs)
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused) centerGate.reset()
+            }
+            .onPreviewKeyEvent { event ->
+                val native = event.nativeKeyEvent
+                when (native.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (native.action == KeyEvent.ACTION_DOWN) onSeekBy(-PlayerSeek.STEP_MS)
+                        true
+                    }
+
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (native.action == KeyEvent.ACTION_DOWN) onSeekBy(PlayerSeek.STEP_MS)
+                        true
+                    }
+
+                    KeyEvent.KEYCODE_DPAD_CENTER,
+                    KeyEvent.KEYCODE_ENTER,
+                    KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                        when (native.action) {
+                            KeyEvent.ACTION_DOWN -> {
+                                centerGate.onKeyEvent(KeyEvent.ACTION_DOWN, native.repeatCount)
+                                true
+                            }
+
+                            KeyEvent.ACTION_UP -> {
+                                if (centerGate.onKeyEvent(KeyEvent.ACTION_UP)) onTogglePlayPause()
+                                true
+                            }
+
+                            else -> false
+                        }
+                    }
+
+                    else -> false
+                }
+            }
+            .focusable()
+            .pointerInput(durationMs) {
+                detectTapGestures { offset ->
+                    if (durationMs > 0L && size.width > 0) {
+                        onSeekToFraction(offset.x / size.width.toFloat())
+                    }
+                }
+            }
+            .pointerInput(durationMs) {
+                var lastFraction: Float? = null
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        if (durationMs > 0L && size.width > 0) {
+                            lastFraction = offset.x / size.width.toFloat()
+                        }
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        if (durationMs > 0L && size.width > 0) {
+                            lastFraction = change.position.x / size.width.toFloat()
+                        }
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        lastFraction?.let(onSeekToFraction)
+                        lastFraction = null
+                    },
+                    onDragCancel = { lastFraction = null },
+                )
+            }
+            .border(
+                width = if (focused) 1.dp else 0.dp,
+                color = if (focused) JarvisColors.accent else Color.Transparent,
+                shape = RoundedCornerShape(6.dp),
+            )
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
             text = PlayerSeek.formatTime(positionMs),
-            color = JarvisColors.accent,
+            color = if (focused) JarvisColors.accent else JarvisColors.accentDim,
             fontFamily = JarvisFontFamily,
             fontSize = 11.sp,
             letterSpacing = 0.5.sp,
@@ -1082,21 +1299,21 @@ private fun PlayerSeekRow(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .height(4.dp)
+                .height(if (focused) 8.dp else 4.dp)
                 .background(JarvisColors.border),
         ) {
             if (fraction > 0f) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(fraction)
-                        .height(4.dp)
+                        .height(if (focused) 8.dp else 4.dp)
                         .background(JarvisColors.accent),
                 )
             }
         }
         Text(
             text = if (durationMs > 0L) PlayerSeek.formatTime(durationMs) else "--:--",
-            color = JarvisColors.textDim,
+            color = if (focused) JarvisColors.accent else JarvisColors.textDim,
             fontFamily = JarvisFontFamily,
             fontSize = 11.sp,
             letterSpacing = 0.5.sp,
@@ -1342,6 +1559,111 @@ private fun HudRow(label: String, value: String) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun HoldSeekButton(
+    label: String,
+    onStep: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    var focused by remember { mutableStateOf(false) }
+    var pressed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var holdJob by remember { mutableStateOf<Job?>(null) }
+    val currentOnStep by rememberUpdatedState(onStep)
+
+    fun stopHold() {
+        holdJob?.cancel()
+        holdJob = null
+        pressed = false
+    }
+
+    fun startHold() {
+        stopHold()
+        pressed = true
+        currentOnStep()
+        holdJob = scope.launch {
+            delay(PlayerSeek.HOLD_START_DELAY_MS)
+            while (isActive) {
+                currentOnStep()
+                delay(PlayerSeek.HOLD_REPEAT_MS)
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { holdJob?.cancel() }
+    }
+
+    val containerColor = when {
+        pressed -> JarvisColors.borderActive
+        focused -> JarvisColors.bgElevated
+        else -> JarvisColors.bgPanel
+    }
+    val contentColor = if (focused || pressed) JarvisColors.borderActive else JarvisColors.accent
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(containerColor)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) JarvisColors.borderActive else JarvisColors.border,
+                shape = RoundedCornerShape(6.dp),
+            )
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused) stopHold()
+            }
+            .onPreviewKeyEvent { event ->
+                val native = event.nativeKeyEvent
+                val isCenterKey = native.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    native.keyCode == KeyEvent.KEYCODE_ENTER ||
+                    native.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                if (!isCenterKey) return@onPreviewKeyEvent false
+                when (native.action) {
+                    KeyEvent.ACTION_DOWN -> {
+                        if (native.repeatCount == 0) startHold()
+                        true
+                    }
+
+                    KeyEvent.ACTION_UP -> {
+                        stopHold()
+                        true
+                    }
+
+                    else -> false
+                }
+            }
+            .focusable()
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        startHold()
+                        tryAwaitRelease()
+                        stopHold()
+                    },
+                )
+            }
+            .padding(
+                if (compact) {
+                    PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                } else {
+                    PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = contentColor,
+            fontFamily = JarvisFontFamily,
+            fontSize = 11.sp,
+            letterSpacing = 1.sp,
+            maxLines = 1,
         )
     }
 }

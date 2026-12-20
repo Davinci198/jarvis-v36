@@ -3,6 +3,8 @@ package com.jarvis.iptv.data.repository
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.PlaybackPositionEntry
+import com.jarvis.iptv.data.model.PlaybackPositions
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SeriesEpisode
@@ -51,6 +53,7 @@ data class SourceState(
     val savedLists: List<SavedList> = emptyList(),
     val hiddenGroups: ProviderGroups = ProviderGroups(),
     val history: List<WatchHistoryEntry> = emptyList(),
+    val playbackPositions: List<PlaybackPositionEntry> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
     val hydrated: Boolean = false,
@@ -77,6 +80,7 @@ class SourceRepository(
     private val favoritesMutex = Mutex()
     private val hiddenGroupsMutex = Mutex()
     private val historyMutex = Mutex()
+    private val playbackPositionsMutex = Mutex()
 
     suspend fun hydrate() {
         JarvisLog.i("REPO hydrate start")
@@ -98,6 +102,7 @@ class SourceRepository(
                     savedLists = data.savedLists,
                     hiddenGroups = data.hiddenGroups,
                     history = data.history,
+                    playbackPositions = data.playbackPositions,
                     loading = false,
                     error = null,
                     hydrated = true,
@@ -593,6 +598,47 @@ class SourceRepository(
             historyMutex.withLock {
                 runCatching { storage.saveHistory(emptyList()) }
                     .onFailure { JarvisLog.e("REPO saveHistory failed", it) }
+            }
+        }
+    }
+
+    fun playbackPosition(channelId: String): Long =
+        PlaybackPositions.positionFor(_state.value.playbackPositions, channelId)
+
+    fun recordPlaybackPosition(channelId: String, positionMs: Long) {
+        var total = 0
+        _state.update { current ->
+            val updated = PlaybackPositions.record(
+                current.playbackPositions,
+                channelId,
+                positionMs,
+                System.currentTimeMillis(),
+            )
+            total = updated.size
+            current.copy(playbackPositions = updated)
+        }
+        JarvisLog.i("REPO playback position id=$channelId positionMs=$positionMs total=$total")
+        scope.launch {
+            playbackPositionsMutex.withLock {
+                val latest = _state.value.playbackPositions
+                runCatching { storage.savePlaybackPositions(latest) }
+                    .onFailure { JarvisLog.e("REPO savePlaybackPositions failed", it) }
+            }
+        }
+    }
+
+    fun clearPlaybackPosition(channelId: String) {
+        _state.update { current ->
+            current.copy(
+                playbackPositions = PlaybackPositions.clear(current.playbackPositions, channelId),
+            )
+        }
+        JarvisLog.i("REPO playback clear id=$channelId")
+        scope.launch {
+            playbackPositionsMutex.withLock {
+                val latest = _state.value.playbackPositions
+                runCatching { storage.savePlaybackPositions(latest) }
+                    .onFailure { JarvisLog.e("REPO savePlaybackPositions failed", it) }
             }
         }
     }

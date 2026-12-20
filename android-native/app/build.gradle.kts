@@ -15,8 +15,8 @@ android {
         applicationId = "com.jarvis.iptv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 49
-        versionName = "49.0.0"
+        versionCode = 50
+        versionName = "50.0.0"
     }
 
     signingConfigs {
