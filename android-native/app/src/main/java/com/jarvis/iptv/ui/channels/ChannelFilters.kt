@@ -2,8 +2,12 @@ package com.jarvis.iptv.ui.channels
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.orderedGroupNames
 
 object ChannelFilters {
+    const val ALL = "ALL"
+    const val UNCATEGORIZED = "UNCATEGORIZED"
+
     /**
      * Returns the channels shown by a tab. A non-null [kind] selects that kind
      * (LIVE / VOD / SERIES); a null [kind] is the FAVS tab, which keeps only
@@ -19,12 +23,35 @@ object ChannelFilters {
         channels.filter { it.kind == kind }
     }
 
-    fun groups(channels: List<Channel>): List<String> {
-        val groups = channels
-            .mapNotNull { it.group?.trim()?.takeIf { group -> group.isNotEmpty() } }
-            .distinct()
-            .sorted()
-        return listOf("ALL") + groups
+    fun groupNames(
+        channels: List<Channel>,
+        providerOrder: List<String> = emptyList(),
+    ): List<String> {
+        val names = orderedGroupNames(channels, providerOrder).toMutableList()
+        if (channels.any { normalizeGroup(it).isEmpty() }) {
+            names += UNCATEGORIZED
+        }
+        return names
+    }
+
+    fun groups(
+        channels: List<Channel>,
+        providerOrder: List<String> = emptyList(),
+    ): List<String> = listOf(ALL) + groupNames(channels, providerOrder)
+
+    fun groupCounts(channels: List<Channel>): Map<String, Int> {
+        val counts = LinkedHashMap<String, Int>()
+        for (channel in channels) {
+            val key = normalizeGroup(channel).ifEmpty { UNCATEGORIZED }
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+        return counts
+    }
+
+    fun matchesGroup(channel: Channel, group: String): Boolean = when {
+        group.isBlank() || group == ALL -> true
+        group == UNCATEGORIZED -> normalizeGroup(channel).isEmpty()
+        else -> normalizeGroup(channel) == group.trim()
     }
 
     fun filter(channels: List<Channel>, search: String, group: String): List<Channel> {
@@ -32,10 +59,9 @@ object ChannelFilters {
         return channels.filter { channel ->
             val matchesSearch = query.isEmpty() ||
                 channel.name.contains(query, ignoreCase = true)
-            val matchesGroup = group.isBlank() ||
-                group == "ALL" ||
-                channel.group == group
-            matchesSearch && matchesGroup
+            matchesSearch && matchesGroup(channel, group)
         }
     }
+
+    private fun normalizeGroup(channel: Channel): String = channel.group?.trim().orEmpty()
 }

@@ -79,20 +79,61 @@ class ChannelFiltersTest {
     }
 
     @Test
-    fun groupsReturnsAllFirstThenSortedUnique() {
+    fun groupsKeepsProviderOrderAndMarksUncategorized() {
         val channels = listOf(
-            channel("1", "One", ChannelKind.LIVE, "News"),
+            channel("1", "One", ChannelKind.LIVE, "Romania "),
             channel("2", "Two", ChannelKind.LIVE, "News"),
             channel("3", "Three", ChannelKind.LIVE, "Movies"),
             channel("4", "Four", ChannelKind.LIVE, null),
-            channel("5", "Five", ChannelKind.LIVE, "Drama"),
+            channel("5", "Five", ChannelKind.LIVE, "Romania"),
             channel("6", "Six", ChannelKind.LIVE, "  "),
         )
 
         assertEquals(
-            listOf("ALL", "Drama", "Movies", "News"),
-            ChannelFilters.groups(channels),
+            listOf("ALL", "Movies", "Romania", "News", "UNCATEGORIZED"),
+            ChannelFilters.groups(channels, providerOrder = listOf("Movies", "Romania", "News")),
         )
         assertEquals(listOf("ALL"), ChannelFilters.groups(emptyList()))
+    }
+
+    @Test
+    fun filterMatchesTrimmedGroupsAndUncategorized() {
+        val roman = channel("1", "One", ChannelKind.LIVE, "Romania ")
+        val news = channel("2", "Two", ChannelKind.LIVE, "News")
+        val uncategorized = channel("3", "Three", ChannelKind.LIVE, null)
+        val channels = listOf(roman, news, uncategorized)
+
+        assertEquals(listOf(roman), ChannelFilters.filter(channels, "", "Romania"))
+        assertEquals(listOf(uncategorized), ChannelFilters.filter(channels, "", "UNCATEGORIZED"))
+        assertEquals(listOf(roman, news, uncategorized), ChannelFilters.filter(channels, "", "ALL"))
+    }
+
+    @Test
+    fun groupCountsNormalizesWhitespaceAndBlankGroups() {
+        val channels = listOf(
+            channel("1", "One", ChannelKind.LIVE, "Romania "),
+            channel("2", "Two", ChannelKind.LIVE, "Romania"),
+            channel("3", "Three", ChannelKind.LIVE, null),
+        )
+
+        assertEquals(
+            mapOf("Romania" to 2, "UNCATEGORIZED" to 1),
+            ChannelFilters.groupCounts(channels),
+        )
+    }
+
+    @Test
+    fun orderedGroupNamesUsesProviderOrderThenAppendsMissingGroups() {
+        val channels = listOf(
+            channel("1", "One", ChannelKind.LIVE, "B "),
+            channel("2", "Two", ChannelKind.LIVE, "A"),
+            channel("3", "Three", ChannelKind.LIVE, "C"),
+            channel("4", "Four", ChannelKind.LIVE, "A"),
+        )
+
+        assertEquals(
+            listOf("C", "A", "B"),
+            ChannelFilters.groupNames(channels, providerOrder = listOf("C", "Missing", "A")),
+        )
     }
 }

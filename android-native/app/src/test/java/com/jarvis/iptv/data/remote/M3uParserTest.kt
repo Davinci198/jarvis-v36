@@ -33,6 +33,19 @@ class M3uParserTest {
         assertEquals(ChannelKind.VOD, M3uParser.detectKind("", "http://e/movie.mp4?x=1"))
     }
 
+    @Test fun detectsRomanianProviderGroupsAndEpisodeNames() {
+        assertEquals(ChannelKind.VOD, M3uParser.detectKind("Filme 4K", "http://e/u/p/1.mp4"))
+        assertEquals(ChannelKind.VOD, M3uParser.detectKind("Filme 2024", "http://e/u/p/2"))
+        assertEquals(ChannelKind.SERIES, M3uParser.detectKind("Serialul Pro ", "http://e/u/p/3.mp4"))
+        assertEquals(ChannelKind.SERIES, M3uParser.detectKind("Serial La casa de Papel", "http://e/u/p/4.mp4"))
+        assertEquals(ChannelKind.SERIES, M3uParser.detectKind("Black Doves", "http://e/u/p/5.mkv", "Black Doves S01 E01"))
+    }
+
+    @Test fun trimsGroupTitleWhitespace() {
+        val c = M3uParser.parse("#EXTINF:-1 group-title=\"Romania \",One\nhttp://e/1")
+        assertEquals("Romania", c.single().group)
+    }
+
     @Test fun idsAreStableAndDuplicatesGetSuffix() {
         val p = "#EXTINF:-1,Dup\nhttp://e/1\n#EXTINF:-1,Dup\nhttp://e/1"
         val a = M3uParser.parse(p)

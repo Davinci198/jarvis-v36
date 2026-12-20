@@ -7,8 +7,15 @@ object M3uParser {
     private const val EXTINF_PREFIX = "#EXTINF:"
     private const val EXTGRP_PREFIX = "#EXTGRP:"
     private val ATTR_RE = Regex("([A-Za-z0-9_-]+)\\s*=\\s*\"([^\"]*)\"")
-    private val SERIES_RE = Regex("\\b(?:series|serial|tv[ -]?shows?|shows?)\\b", RegexOption.IGNORE_CASE)
-    private val VOD_RE = Regex("\\b(?:vod|movies?|films?|cinema)\\b", RegexOption.IGNORE_CASE)
+    private val SERIES_RE = Regex(
+        "\\b(?:series|serial(?:ul|e)?|sezon(?:ul)?|seasons?|tv[ -]?shows?|shows?)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+    private val EPISODE_RE = Regex("\\bS\\d{1,2}\\s*E\\d{1,3}\\b", RegexOption.IGNORE_CASE)
+    private val VOD_RE = Regex(
+        "\\b(?:vod|movies?|films?|filme?|cinema|desene|adult|xxx)\\b",
+        RegexOption.IGNORE_CASE,
+    )
     private val VOD_EXT_RE = Regex("\\.(?:mp4|mkv|avi|mov|webm|m4v)$", RegexOption.IGNORE_CASE)
     private val DURATION_RE = Regex("^\\s*-?\\d+(?:\\.\\d+)?\\b")
     private val SEPARATORS_RE = Regex("[?#]")
@@ -32,7 +39,7 @@ object M3uParser {
                 current = Draft(
                     name = name.ifEmpty { attrs["tvg-name"] ?: "" }.ifEmpty { "Unknown" },
                     logo = attrs["tvg-logo"]?.ifEmpty { null } ?: attrs["logo"]?.ifEmpty { null },
-                    group = attrs["group-title"]?.ifEmpty { null } ?: pendingGroup,
+                    group = attrs["group-title"]?.trim()?.ifEmpty { null } ?: pendingGroup,
                     tvgId = attrs["tvg-id"]?.ifEmpty { null },
                 )
                 pendingGroup = null
@@ -57,7 +64,7 @@ object M3uParser {
                     logo = draft.logo,
                     group = group,
                     tvgId = draft.tvgId,
-                    kind = detectKind(group.orEmpty(), url),
+                    kind = detectKind(group.orEmpty(), url, draft.name),
                 )
                 current = null
                 pendingGroup = null
@@ -66,8 +73,9 @@ object M3uParser {
         return channels
     }
 
-    fun detectKind(group: String, url: String): ChannelKind {
+    fun detectKind(group: String, url: String, name: String = ""): ChannelKind {
         if (SERIES_RE.containsMatchIn(group)) return ChannelKind.SERIES
+        if (EPISODE_RE.containsMatchIn(name)) return ChannelKind.SERIES
         if (VOD_RE.containsMatchIn(group)) return ChannelKind.VOD
         val path = url.split(SEPARATORS_RE).first().lowercase()
         if (VOD_EXT_RE.containsMatchIn(path)) return ChannelKind.VOD
