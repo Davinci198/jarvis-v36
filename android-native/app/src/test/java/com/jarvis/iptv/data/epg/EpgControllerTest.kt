@@ -1,0 +1,197 @@
+package com.jarvis.iptv.data.epg
+
+import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.SourceConfig
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class EpgControllerTest {
+    private class FakeRemote : EpgRemote {
+        var playlistUrls: List<String> = emptyList()
+        var xmltvByTvg: Map<String, List<EpgProgram>> = emptyMap()
+        var stalkerByChannel: Map<String, List<EpgProgram>> = emptyMap()
+
+        var playlistCalls = 0
+        var xmltvCalls = 0
+        var stalkerCalls = 0
+        var lastPlaylistUrl: String? = null
+        var lastXmltvUrl: String? = null
+        val lastWanted = mutableSetOf<String>()
+
+        override suspend fun fetchPlaylistEpgUrls(playlistUrl: String, mac: String?): List<String> {
+            playlistCalls += 1
+            lastPlaylistUrl = playlistUrl
+            return playlistUrls
+        }
+
+        override suspend fun fetchXmltv(
+            url: String,
+            headers: Map<String, String>,
+            wantedTvgIds: Set<String>,
+            nowMs: Long,
+            windowMs: Long,
+            maxPerChannel: Int,
+        ): Map<String, List<EpgProgram>> {
+            xmltvCalls += 1
+            lastXmltvUrl = url
+            lastWanted += wantedTvgIds
+            return wantedTvgIds.mapNotNull { id ->
+                xmltvByTvg[id]?.let { id to it }
+            }.toMap()
+        }
+
+        override suspend fun fetchStalkerShortEpg(
+            portal: String,
+            mac: String,
+            channelId: String,
+            nowMs: Long,
+        ): List<EpgProgram> {
+            stalkerCalls += 1
+            return stalkerByChannel[channelId].orEmpty()
+        }
+    }
+
+    private fun channel(
+        id: String,
+        kind: ChannelKind = ChannelKind.LIVE,
+        tvgId: String? = null,
+        stalker: Boolean = false,
+    ) = Channel(
+        id = id,
+        name = "Channel $id",
+        url = if (stalker) "" else "https://example.test/$id.m3u8",
+        tvgId = tvgId,
+        kind = kind,
+        stalker = stalker,
+        cmd = if (stalker) "ffmpeg http://example.test/$id" else null,
+    )
+
+    private fun program(title: String, start: Long = 1000L, end: Long = 4600L) =
+        EpgProgram(startMs = start, endMs = end, title = title, description = "desc")
+
+    @Test
+    fun m3uBulkLoadsXmltvAndMapsProgramsToChannelIds() = runTest {
+        val remote = FakeRemote().apply {
+            playlistUrls = listOf("http://epg.test/guide.xml")
+            xmltvByTvg = mapOf("pro.ro" to listOf(program("Știri")))
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val live = channel("live-1", tvgId = "Pro.RO")
+        val noEpg = channel("live-2")
+        val source = SourceConfig.M3uUrl("http://list.test/list.m3u", null, "src-1")
+
+        controller.prepare(source, listOf(live, noEpg))
+        controller.request(null)
+        advanceUntilIdle()
+
+        assertEquals(EpgStatus.READY, controller.state.value.status)
+        assertEquals("src-1", controller.state.value.sourceId)
+        assertEquals(listOf("Știri"), controller.state.value.programsFor(live).map { it.title })
+        assertTrue(controller.state.value.programsFor(noEpg).isEmpty())
+        assertEquals(setOf("pro.ro"), remote.lastWanted)
+        assertEquals("http://list.test/list.m3u", remote.lastPlaylistUrl)
+
+        controller.request(null)
+        advanceUntilIdle()
+        assertEquals(1, remote.playlistCalls)
+        assertEquals(1, remote.xmltvCalls)
+    }
+
+    @Test
+    fun xtreamBulkUsesXmltvEndpoint() = runTest {
+        val remote = FakeRemote().apply {
+            xmltvByTvg = mapOf("pro.ro" to listOf(program("Film")))
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val live = channel("live-1", tvgId = "pro.ro")
+        val source = SourceConfig.Xtream("example.test", "u", "p", "src-x")
+
+        controller.prepare(source, listOf(live))
+        controller.request(null)
+        advanceUntilIdle()
+
+        assertEquals(0, remote.playlistCalls)
+        assertEquals("http://example.test/xmltv.php?username=u&password=p", remote.lastXmltvUrl)
+        assertEquals("Film", controller.state.value.programsFor(live).single().title)
+    }
+
+    @Test
+    fun stalkerLoadsPerChannelOnDemandAndCaches() = runTest {
+        val remote = FakeRemote().apply {
+            stalkerByChannel = mapOf("stalker-live-42" to listOf(program("Știri")))
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val first = channel("stalker-live-42", stalker = true)
+        val second = channel("stalker-live-43", stalker = true)
+        val source = SourceConfig.Stalker("http://portal.test/c/", "AA:BB:CC:DD:EE:FF", "src-s")
+
+        controller.prepare(source, listOf(first, second))
+        controller.request(first)
+        advanceUntilIdle()
+
+        assertEquals(EpgStatus.IDLE, controller.state.value.status)
+        assertEquals("Știri", controller.state.value.programsFor(first).single().title)
+        assertFalse(controller.state.value.isLoadingFor(first))
+        assertEquals(1, remote.stalkerCalls)
+
+        controller.request(first)
+        advanceUntilIdle()
+        assertEquals(1, remote.stalkerCalls)
+        assertTrue(controller.state.value.programsFor(second).isEmpty())
+    }
+
+    @Test
+    fun stalkerCacheEvictsOldestChannels() = runTest {
+        val remote = FakeRemote().apply {
+            stalkerByChannel = (1..3).associate { id ->
+                "stalker-live-$id" to listOf(program("P$id"))
+            }
+        }
+        val controller = EpgController(
+            remote = remote,
+            scope = this,
+            clock = { 10_000L },
+            maxStalkerChannels = 1,
+        )
+        val c1 = channel("stalker-live-1", stalker = true)
+        val c2 = channel("stalker-live-2", stalker = true)
+        val source = SourceConfig.Stalker("http://portal.test/c/", "AA:BB:CC:DD:EE:FF", "src-s")
+
+        controller.prepare(source, listOf(c1, c2))
+        controller.request(c1)
+        advanceUntilIdle()
+        controller.request(c2)
+        advanceUntilIdle()
+
+        assertEquals(listOf("P2"), controller.state.value.programsFor(c2).map { it.title })
+        assertTrue(controller.state.value.programsFor(c1).isEmpty())
+    }
+
+    @Test
+    fun prepareNewSourceClearsPreviousState() = runTest {
+        val remote = FakeRemote().apply {
+            playlistUrls = listOf("http://epg.test/guide.xml")
+            xmltvByTvg = mapOf("pro.ro" to listOf(program("Știri")))
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val live = channel("live-1", tvgId = "pro.ro")
+        controller.prepare(SourceConfig.M3uUrl("http://list.test/list.m3u", null, "src-1"), listOf(live))
+        controller.request(null)
+        advanceUntilIdle()
+        assertEquals(EpgStatus.READY, controller.state.value.status)
+
+        val newChannel = channel("live-9", tvgId = "other.ro")
+        controller.prepare(SourceConfig.Xtream("example.test", "u", "p", "src-2"), listOf(newChannel))
+
+        assertEquals("src-2", controller.state.value.sourceId)
+        assertEquals(EpgStatus.IDLE, controller.state.value.status)
+        assertTrue(controller.state.value.channelPrograms.isEmpty())
+    }
+}
