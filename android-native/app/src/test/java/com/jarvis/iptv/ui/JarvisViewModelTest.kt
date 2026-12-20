@@ -3,6 +3,7 @@ package com.jarvis.iptv.ui
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.remote.M3uRemote
@@ -76,8 +77,12 @@ class JarvisViewModelTest {
             data = data.copy(source = source)
         }
 
-        override suspend fun saveChannels(source: SourceConfig?, channels: List<Channel>) {
-            data = data.copy(channels = channels)
+        override suspend fun saveChannels(
+            source: SourceConfig?,
+            channels: List<Channel>,
+            groups: ProviderGroups,
+        ) {
+            data = data.copy(channels = channels, providerGroups = groups)
         }
 
         override suspend fun saveFavorites(ids: Set<String>) {

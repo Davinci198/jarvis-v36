@@ -2,7 +2,9 @@ package com.jarvis.iptv.data.storage
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.data.model.deriveProviderGroups
 import com.jarvis.iptv.data.remote.XtreamUrls
 import com.jarvis.iptv.util.JarvisLog
 import java.io.File
@@ -22,6 +24,7 @@ import kotlinx.serialization.json.Json
 private data class ChannelsEnvelope(
     val sourceId: String,
     val channels: List<Channel>,
+    val groups: ProviderGroups = ProviderGroups(),
 )
 
 @OptIn(ExperimentalEncodingApi::class)
@@ -45,7 +48,13 @@ class EncryptedSourceStorage(
             json.decodeFromString(FormDraft.serializer(), it)
         }
         val favorites = readFavorites()
-        val channels = readChannels(source)
+        val stored = readChannels(source)
+        val channels = stored.channels
+        val providerGroups = if (stored.groups.isEmpty()) {
+            deriveProviderGroups(channels)
+        } else {
+            stored.groups
+        }
         JarvisLog.i(
             "STORAGE loadAll done source=${source?.javaClass?.simpleName ?: "none"} " +
                 "channels=${channels.size} favorites=${favorites.size} draft=${draft != null}"
@@ -55,6 +64,7 @@ class EncryptedSourceStorage(
             channels = channels,
             favorites = favorites,
             draft = draft,
+            providerGroups = providerGroups,
         )
     }
 
@@ -82,11 +92,13 @@ class EncryptedSourceStorage(
     override suspend fun saveChannels(
         source: SourceConfig?,
         channels: List<Channel>,
+        groups: ProviderGroups,
     ) = withContext(io) {
         val redacted = XtreamUrls.redact(source, channels)
         val envelope = ChannelsEnvelope(
             sourceId = source?.sourceId.orEmpty(),
             channels = redacted,
+            groups = groups,
         )
         val plain = json.encodeToString(ChannelsEnvelope.serializer(), envelope)
         val encrypted = crypto.encrypt(plain.toByteArray(Charsets.UTF_8))
@@ -141,9 +153,14 @@ class EncryptedSourceStorage(
         }
     }
 
-    private fun readChannels(source: SourceConfig?): List<Channel> {
+    private data class StoredChannels(
+        val channels: List<Channel>,
+        val groups: ProviderGroups,
+    )
+
+    private fun readChannels(source: SourceConfig?): StoredChannels {
         val file = File(filesDir, CHANNELS_FILE)
-        if (!file.exists()) return emptyList()
+        if (!file.exists()) return StoredChannels(emptyList(), ProviderGroups())
         return try {
             val plain = crypto.decrypt(file.readBytes()).toString(Charsets.UTF_8)
             val envelope = try {
@@ -156,22 +173,26 @@ class EncryptedSourceStorage(
                     // Channels belong to a different source generation; never restore
                     // them against another source's credentials.
                     warn("Discarding $CHANNELS_FILE for mismatched source")
-                    emptyList()
+                    StoredChannels(emptyList(), ProviderGroups())
                 } else {
-                    XtreamUrls.restore(source, envelope.channels)
+                    StoredChannels(
+                        channels = XtreamUrls.restore(source, envelope.channels),
+                        groups = envelope.groups,
+                    )
                 }
             } else {
                 // Legacy plain-list file: only safe to restore when a source exists.
                 if (source == null) {
-                    emptyList()
+                    StoredChannels(emptyList(), ProviderGroups())
                 } else {
                     val channels = json.decodeFromString(ListSerializer(Channel.serializer()), plain)
-                    XtreamUrls.restore(source, channels)
+                    val restored = XtreamUrls.restore(source, channels)
+                    StoredChannels(restored, deriveProviderGroups(restored))
                 }
             }
         } catch (error: Exception) {
             warn("Failed to read $CHANNELS_FILE (${error.javaClass.simpleName})")
-            emptyList()
+            StoredChannels(emptyList(), ProviderGroups())
         }
     }
 

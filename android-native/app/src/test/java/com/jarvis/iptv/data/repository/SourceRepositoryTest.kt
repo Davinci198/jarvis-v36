@@ -3,6 +3,7 @@ package com.jarvis.iptv.data.repository
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.remote.M3uRemote
@@ -30,7 +31,7 @@ class SourceRepositoryTest {
         var loadAllCalls = 0
         val savedDrafts = mutableListOf<FormDraft>()
         val savedSources = mutableListOf<SourceConfig?>()
-        val savedChannels = mutableListOf<Pair<SourceConfig?, List<Channel>>>()
+        val savedChannels = mutableListOf<Triple<SourceConfig?, List<Channel>, ProviderGroups>>()
         val savedFavorites = mutableListOf<Set<String>>()
         val order = mutableListOf<String>()
         var clearCount = 0
@@ -51,10 +52,14 @@ class SourceRepositoryTest {
             data = data.copy(source = source)
         }
 
-        override suspend fun saveChannels(source: SourceConfig?, channels: List<Channel>) {
+        override suspend fun saveChannels(
+            source: SourceConfig?,
+            channels: List<Channel>,
+            groups: ProviderGroups,
+        ) {
             order += "channels"
-            savedChannels += source to channels
-            data = data.copy(channels = channels)
+            savedChannels += Triple(source, channels, groups)
+            data = data.copy(channels = channels, providerGroups = groups)
         }
 
         override suspend fun saveFavorites(ids: Set<String>) {
@@ -209,10 +214,13 @@ class SourceRepositoryTest {
         assertEquals(listOf("One", "Two"), state.channels.map { it.name })
         assertFalse(state.loading)
         assertNull(state.error)
-        assertEquals(listOf(url to "00:1A:79:AA:BB:CC"), m3u.calls)
+        assertEquals(listOf(source to "00:1A:79:AA:BB:CC"), m3u.calls)
         assertEquals(listOf("channels", "source"), storage.order)
         assertEquals(listOf(source), storage.savedSources)
-        assertEquals(listOf(source to state.channels), storage.savedChannels)
+        assertEquals(
+            listOf(Triple(source, state.channels, state.providerGroups)),
+            storage.savedChannels,
+        )
     }
 
     @Test
@@ -457,5 +465,41 @@ class SourceRepositoryTest {
         assertNull(state.error)
         assertEquals(listOf("portal.example/c/" to "00-1a-79-aa-bb-cc"), stalker.loadCalls)
         assertEquals(listOf("channels", "source"), storage.order)
+    }
+
+    @Test
+    fun loadXtreamPreservesProviderGroupOrder() = runTest {
+        val storage = FakeStorage()
+        val channels = listOf(
+            channel("live-1", "One", "http://xtream.example/live/1.m3u8").copy(group = "News"),
+        )
+        val groups = ProviderGroups(live = listOf("News"), vod = emptyList(), series = emptyList())
+        val xtream = FakeXtream().apply { result = XtreamLoadResult(channels, emptyList(), groups) }
+        val repo = SourceRepository(storage, FakeM3u(), xtream, FakeStalker(), scope = this)
+
+        val result = repo.loadXtream("http://xtream.example:8080", "user", "pass")
+
+        assertTrue(result.isSuccess)
+        assertEquals(groups, repo.state.value.providerGroups)
+        assertEquals(groups, storage.data.providerGroups)
+        assertEquals(groups, storage.savedChannels.single().third)
+    }
+
+    @Test
+    fun hydrateDerivesProviderGroupsWhenMissing() = runTest {
+        val channels = listOf(
+            channel("live-1", "One", "http://x/1").copy(group = "Romania"),
+            channel("live-2", "Two", "http://x/2").copy(group = "News"),
+            channel("vod-1", "Three", "http://x/3.mp4", ChannelKind.VOD).copy(group = "Filme 4K"),
+        )
+        val storage = FakeStorage(
+            PersistedData(xtreamSource, channels, emptySet(), null),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+
+        repo.hydrate()
+
+        assertEquals(listOf("Romania", "News"), repo.state.value.providerGroups.live)
+        assertEquals(listOf("Filme 4K"), repo.state.value.providerGroups.vod)
     }
 }

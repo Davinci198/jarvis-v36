@@ -3,7 +3,9 @@ package com.jarvis.iptv.data.repository
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.data.model.deriveProviderGroups
 import com.jarvis.iptv.data.remote.M3uParser
 import com.jarvis.iptv.data.remote.M3uRemote
 import com.jarvis.iptv.data.remote.MacUtils
@@ -31,9 +33,16 @@ data class SourceState(
     val source: SourceConfig? = null,
     val channels: List<Channel> = emptyList(),
     val favorites: Set<String> = emptySet(),
+    val providerGroups: ProviderGroups = ProviderGroups(),
     val loading: Boolean = false,
     val error: String? = null,
     val hydrated: Boolean = false,
+)
+
+private data class LoadedSource(
+    val source: SourceConfig,
+    val channels: List<Channel>,
+    val groups: ProviderGroups,
 )
 
 class SourceRepository(
@@ -61,6 +70,7 @@ class SourceRepository(
                     source = data.source,
                     channels = data.channels,
                     favorites = data.favorites,
+                    providerGroups = data.providerGroups,
                     loading = false,
                     error = null,
                     hydrated = true,
@@ -123,7 +133,7 @@ class SourceRepository(
             mac = effectiveMac,
             sourceId = newSourceId("local-m3u"),
         )
-        source to channels
+        LoadedSource(source, channels, deriveProviderGroups(channels))
     }
 
     suspend fun loadM3uRaw(content: String): Result<Unit> = persistLoad("m3u_file") {
@@ -137,7 +147,7 @@ class SourceRepository(
             url = "local-file",
             sourceId = newSourceId("local-file"),
         )
-        source to channels
+        LoadedSource(source, channels, deriveProviderGroups(channels))
     }
 
     suspend fun loadXtream(host: String, username: String, password: String): Result<Unit> = persistLoad("xtream") {
@@ -150,7 +160,8 @@ class SourceRepository(
             password = password,
             sourceId = newSourceId("xtream"),
         )
-        source to loaded.channels
+        val groups = if (loaded.groups.isEmpty()) deriveProviderGroups(loaded.channels) else loaded.groups
+        LoadedSource(source, loaded.channels, groups)
     }
 
     suspend fun loadStalker(portal: String, mac: String): Result<Unit> = persistLoad("stalker") {
@@ -174,7 +185,8 @@ class SourceRepository(
             mac = loaded.mac.ifBlank { StalkerUtils.normalizeMac(mac) },
             sourceId = newSourceId("stalker"),
         )
-        source to loaded.channels
+        val groups = if (loaded.groups.isEmpty()) deriveProviderGroups(loaded.channels) else loaded.groups
+        LoadedSource(source, loaded.channels, groups)
     }
 
     fun streamHeaders(channel: Channel): Map<String, String> {
@@ -240,6 +252,7 @@ class SourceRepository(
             it.copy(
                 source = null,
                 channels = emptyList(),
+                providerGroups = ProviderGroups(),
                 loading = false,
                 error = null,
             )
@@ -276,19 +289,20 @@ class SourceRepository(
 
     private suspend fun persistLoad(
         label: String,
-        block: suspend () -> Pair<SourceConfig, List<Channel>>,
+        block: suspend () -> LoadedSource,
     ): Result<Unit> {
         val previous = _state.value
         JarvisLog.i("REPO load $label begin (previous=${previous.source?.javaClass?.simpleName ?: "none"})")
         _state.update { it.copy(loading = true, error = null) }
         return try {
-            val (source, channels) = block()
-            storage.saveChannels(source, channels)
+            val (source, channels, groups) = block()
+            storage.saveChannels(source, channels, groups)
             storage.saveSource(source)
             _state.update {
                 it.copy(
                     source = source,
                     channels = channels,
+                    providerGroups = groups,
                     loading = false,
                     error = null,
                 )
@@ -301,6 +315,7 @@ class SourceRepository(
                 it.copy(
                     source = previous.source,
                     channels = previous.channels,
+                    providerGroups = previous.providerGroups,
                     loading = false,
                 )
             }
@@ -312,6 +327,7 @@ class SourceRepository(
                 it.copy(
                     source = previous.source,
                     channels = previous.channels,
+                    providerGroups = previous.providerGroups,
                     loading = false,
                     error = message,
                 )

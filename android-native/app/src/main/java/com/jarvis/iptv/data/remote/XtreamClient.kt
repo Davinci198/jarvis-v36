@@ -2,6 +2,8 @@ package com.jarvis.iptv.data.remote
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ProviderGroups
+import com.jarvis.iptv.data.model.orderedGroupNames
 import com.jarvis.iptv.util.JarvisLog
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -13,7 +15,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import java.io.InterruptedIOException
 
-data class XtreamLoadResult(val channels: List<Channel>, val warnings: List<String>)
+data class XtreamLoadResult(
+    val channels: List<Channel>,
+    val warnings: List<String>,
+    val groups: ProviderGroups = ProviderGroups(),
+)
 
 interface XtreamRemote {
     suspend fun load(
@@ -53,50 +59,55 @@ class XtreamClient(private val http: HttpFetcher) : XtreamRemote {
         val seriesMap = categoryMap(seriesCats)
         val userQ = encodeUriComponent(username)
         val passQ = encodeUriComponent(password)
-        val channels = mutableListOf<Channel>()
 
-        for (stream in liveStreams.objects()) {
-            val sid = stream.str("stream_id") ?: continue
-            channels += Channel(
+        val liveChannels = liveStreams.objects().mapNotNull { stream ->
+            val sid = stream.str("stream_id") ?: return@mapNotNull null
+            Channel(
                 id = "live-$sid",
                 name = stream.str("name")?.ifEmpty { null } ?: "Unknown",
                 url = "$normalizedHost/live/$userQ/$passQ/$sid.m3u8",
                 logo = stream.str("stream_icon")?.ifEmpty { null },
-                group = liveMap[stream.str("category_id")]?.ifEmpty { null },
+                group = liveMap[stream.str("category_id")]?.trim()?.ifEmpty { null },
                 tvgId = stream.str("epg_channel_id")?.ifEmpty { null },
                 kind = ChannelKind.LIVE,
                 streamId = sid,
             )
         }
-        for (stream in vodStreams.objects()) {
-            val sid = stream.str("stream_id") ?: continue
+        val vodChannels = vodStreams.objects().mapNotNull { stream ->
+            val sid = stream.str("stream_id") ?: return@mapNotNull null
             val ext = encodeUriComponent(stream.str("container_extension")?.ifEmpty { null } ?: "mp4")
-            channels += Channel(
+            Channel(
                 id = "vod-$sid",
                 name = stream.str("name")?.ifEmpty { null } ?: "Unknown",
                 url = "$normalizedHost/movie/$userQ/$passQ/$sid.$ext",
                 logo = stream.str("stream_icon")?.ifEmpty { null },
-                group = vodMap[stream.str("category_id")]?.ifEmpty { null },
+                group = vodMap[stream.str("category_id")]?.trim()?.ifEmpty { null },
                 kind = ChannelKind.VOD,
                 streamId = sid,
             )
         }
-        for (stream in seriesStreams.objects()) {
-            val sid = stream.str("series_id") ?: continue
-            channels += Channel(
+        val seriesChannels = seriesStreams.objects().mapNotNull { stream ->
+            val sid = stream.str("series_id") ?: return@mapNotNull null
+            Channel(
                 id = "series-$sid",
                 name = stream.str("name")?.ifEmpty { null } ?: "Unknown",
                 url = "",
                 logo = stream.str("cover")?.ifEmpty { null },
-                group = seriesMap[stream.str("category_id")]?.ifEmpty { null },
+                group = seriesMap[stream.str("category_id")]?.trim()?.ifEmpty { null },
                 kind = ChannelKind.SERIES,
                 seriesId = sid,
             )
         }
+        val channels = liveChannels + vodChannels + seriesChannels
+        val groups = ProviderGroups(
+            live = orderedGroupNames(liveChannels, categoryNames(liveCats)),
+            vod = orderedGroupNames(vodChannels, categoryNames(vodCats)),
+            series = orderedGroupNames(seriesChannels, categoryNames(seriesCats)),
+        )
 
         JarvisLog.i("XTREAM load done channels=${channels.size}")
         onProgress("XTREAM_DONE", "channels=${channels.size}")
-        return XtreamLoadResult(channels = channels, warnings = emptyList())
+        return XtreamLoadResult(channels = channels, warnings = emptyList(), groups = groups)
     }
 
     private suspend fun authenticate(host: String, username: String, password: String) {
@@ -176,6 +187,9 @@ class XtreamClient(private val http: HttpFetcher) : XtreamRemote {
         }
         return result
     }
+
+    private fun categoryNames(cats: JsonElement?): List<String> =
+        cats.objects().mapNotNull { it.str("category_name")?.trim()?.takeIf(String::isNotEmpty) }
 
     private fun JsonElement?.objects(): List<JsonObject> =
         (this as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()

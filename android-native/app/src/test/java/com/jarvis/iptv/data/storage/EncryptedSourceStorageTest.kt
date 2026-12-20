@@ -3,6 +3,7 @@ package com.jarvis.iptv.data.storage
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.remote.XtreamUrls
@@ -241,5 +242,46 @@ class EncryptedSourceStorageTest {
 
         assertEquals(sourceB, loaded.source)
         assertTrue(loaded.channels.isEmpty())
+    }
+
+    @Test
+    fun providerGroupsRoundTripAndLegacyEnvelopeDerivesThem() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val source = SourceConfig.M3uUrl(
+            url = "http://m3u.example/list.m3u",
+            sourceId = "local-m3u-1",
+        )
+        val channels = listOf(
+            Channel(id = "1", name = "One", url = "http://e/1", group = "Romania", kind = ChannelKind.LIVE),
+            Channel(id = "2", name = "Two", url = "http://e/2", group = "News", kind = ChannelKind.LIVE),
+            Channel(id = "3", name = "Three", url = "http://e/3.mp4", group = "Filme 4K", kind = ChannelKind.VOD),
+        )
+        val groups = ProviderGroups(
+            live = listOf("News", "Romania"),
+            vod = listOf("Filme 4K"),
+            series = emptyList(),
+        )
+
+        storage.saveSource(source)
+        storage.saveChannels(source, channels, groups)
+
+        val loaded = newStorage(prefs = prefs).loadAll()
+        assertEquals(groups, loaded.providerGroups)
+
+        // Legacy envelope written before groups existed: derive from channel order.
+        val legacyPlain =
+            """{"sourceId":"local-m3u-1","channels":[""" +
+                """{"id":"1","name":"One","url":"http://e/1","group":"Romania","kind":"LIVE"},""" +
+                """{"id":"2","name":"Two","url":"http://e/2","group":"News","kind":"LIVE"},""" +
+                """{"id":"3","name":"Three","url":"http://e/3.mp4","group":"Filme 4K","kind":"VOD"}]}"""
+        File(tempFolder.root, "channels.enc").writeBytes(
+            FakeCrypto().encrypt(legacyPlain.toByteArray(Charsets.UTF_8))
+        )
+
+        val legacy = newStorage(prefs = prefs).loadAll()
+        assertEquals(listOf("Romania", "News"), legacy.providerGroups.live)
+        assertEquals(listOf("Filme 4K"), legacy.providerGroups.vod)
+        assertEquals(3, legacy.channels.size)
     }
 }

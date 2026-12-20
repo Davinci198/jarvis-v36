@@ -2,6 +2,7 @@ package com.jarvis.iptv.data.storage
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SourceConfig
 
 data class PersistedData(
@@ -9,13 +10,18 @@ data class PersistedData(
     val channels: List<Channel>,
     val favorites: Set<String>,
     val draft: FormDraft?,
+    val providerGroups: ProviderGroups = ProviderGroups(),
 )
 
 interface SourceStorage {
     suspend fun loadAll(): PersistedData
     suspend fun saveDraft(draft: FormDraft)
     suspend fun saveSource(source: SourceConfig?)
-    suspend fun saveChannels(source: SourceConfig?, channels: List<Channel>)
+    suspend fun saveChannels(
+        source: SourceConfig?,
+        channels: List<Channel>,
+        groups: ProviderGroups = ProviderGroups(),
+    )
     suspend fun saveFavorites(ids: Set<String>)
     suspend fun clearSourceAndChannels()
 }
