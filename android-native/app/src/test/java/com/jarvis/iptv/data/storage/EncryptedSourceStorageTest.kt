@@ -3,6 +3,7 @@ package com.jarvis.iptv.data.storage
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
@@ -146,6 +147,26 @@ class EncryptedSourceStorageTest {
         val stored = prefs.values.values.joinToString("\n")
         assertFalse(stored.contains("Canal Privat One"))
         assertFalse(stored.contains("stalker-live-1"))
+    }
+
+    @Test
+    fun playbackPositionsArePersistedEncryptedAndRestored() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val entries = listOf(
+            PlaybackPositionEntry(
+                channelId = "stalker-series-80:80-s1-e1",
+                positionMs = 123_000L,
+                updatedAt = 1_700_000_000_000L,
+            ),
+        )
+
+        storage.savePlaybackPositions(entries)
+        val loaded = newStorage(prefs = prefs).loadAll()
+
+        assertEquals(entries, loaded.playbackPositions)
+        val stored = prefs.values.values.joinToString("\n")
+        assertFalse(stored.contains("stalker-series-80:80-s1-e1"))
     }
 
     @Test

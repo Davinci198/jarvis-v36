@@ -558,6 +558,22 @@ class JarvisViewModelTest {
     }
 
     @Test
+    fun playbackPositionDelegatesToRepository() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.savePlaybackPosition("vod-1", 60_000L)
+        advanceUntilIdle()
+        assertEquals(60_000L, vm.playbackPosition("vod-1"))
+
+        vm.clearPlaybackPosition("vod-1")
+        advanceUntilIdle()
+        assertEquals(0L, vm.playbackPosition("vod-1"))
+    }
+
+    @Test
     fun loadEpisodesAndResolveHistoryEpisodeDelegateToRepository() = runTest {
         val portal = "http://portal.example/c/"
         val mac = "00:1A:79:AA:BB:CC"

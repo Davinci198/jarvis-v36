@@ -824,6 +824,34 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun playbackPositionsPersistUpdateClearAndHydrate() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        repo.recordPlaybackPosition("vod-1", 45_000L)
+        advanceUntilIdle()
+        assertEquals(45_000L, repo.playbackPosition("vod-1"))
+        assertEquals(45_000L, storage.data.playbackPositions.single().positionMs)
+
+        repo.recordPlaybackPosition("vod-1", 90_000L)
+        advanceUntilIdle()
+        assertEquals(90_000L, repo.playbackPosition("vod-1"))
+        assertEquals(1, storage.data.playbackPositions.size)
+
+        repo.clearPlaybackPosition("vod-1")
+        advanceUntilIdle()
+        assertEquals(0L, repo.playbackPosition("vod-1"))
+        assertTrue(storage.data.playbackPositions.isEmpty())
+
+        repo.recordPlaybackPosition("vod-2", 12_000L)
+        advanceUntilIdle()
+        val hydrated = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        hydrated.hydrate()
+        assertEquals(12_000L, hydrated.playbackPosition("vod-2"))
+    }
+
+    @Test
     fun hydrateLoadsStoredHistory() = runTest {
         val entries = listOf(
             WatchHistoryEntry(
