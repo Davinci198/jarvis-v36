@@ -20,6 +20,7 @@ import com.jarvis.iptv.data.storage.PersistedData
 import com.jarvis.iptv.data.storage.SourceStorage
 import com.jarvis.iptv.data.storage.StoredChannels
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -1172,8 +1173,8 @@ class SourceRepositoryTest {
         val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
         assertTrue(repo.loadM3uUrl("http://example.com/list.m3u", null).isSuccess)
 
-        val j1 = kotlinx.coroutines.launch { repo.saveCurrentList("A") }
-        val j2 = kotlinx.coroutines.launch { repo.saveCurrentList("B") }
+        val j1 = launch { repo.saveCurrentList("A") }
+        val j2 = launch { repo.saveCurrentList("B") }
         j1.join()
         j2.join()
         advanceUntilIdle()
