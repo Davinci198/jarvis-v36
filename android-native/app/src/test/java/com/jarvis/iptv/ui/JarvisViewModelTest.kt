@@ -7,6 +7,7 @@ import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
+import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.remote.M3uRemote
 import com.jarvis.iptv.data.remote.StalkerLoadResult
 import com.jarvis.iptv.data.remote.StalkerRemote
@@ -95,6 +96,10 @@ class JarvisViewModelTest {
 
         override suspend fun saveHiddenGroups(groups: ProviderGroups) {
             data = data.copy(hiddenGroups = groups)
+        }
+
+        override suspend fun saveHistory(entries: List<WatchHistoryEntry>) {
+            data = data.copy(history = entries)
         }
 
         override suspend fun clearSourceAndChannels() {
@@ -504,5 +509,34 @@ class JarvisViewModelTest {
         advanceUntilIdle()
         assertEquals("Listă ștearsă", vm.ui.value.draft.toast)
         assertTrue(vm.ui.value.source.savedLists.none { it.id == listA.id })
+    }
+
+    @Test
+    fun playChannelRecordsHistoryAndClearHistoryEmptiesIt() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+        val channel = Channel(
+            id = "hist-1",
+            name = "History One",
+            url = "https://example.test/hist-1.m3u8",
+            group = "News",
+            kind = ChannelKind.LIVE,
+        )
+
+        vm.playChannel(channel)
+        advanceUntilIdle()
+
+        assertEquals(channel, vm.ui.value.activeChannel)
+        assertEquals(listOf("hist-1"), vm.ui.value.source.history.map { it.channelId })
+        assertEquals("History One", vm.ui.value.source.history.first().name)
+        assertEquals(listOf("hist-1"), storage.data.history.map { it.channelId })
+
+        vm.clearHistory()
+        advanceUntilIdle()
+
+        assertTrue(vm.ui.value.source.history.isEmpty())
+        assertTrue(storage.data.history.isEmpty())
     }
 }

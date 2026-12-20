@@ -5,6 +5,7 @@ import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.model.deriveProviderGroups
 import com.jarvis.iptv.data.remote.XtreamUrls
 import com.jarvis.iptv.util.JarvisLog
@@ -53,6 +54,7 @@ class EncryptedSourceStorage(
         val hiddenGroups = readPref(KEY_HIDDEN_GROUPS) {
             json.decodeFromString(ProviderGroups.serializer(), it)
         } ?: ProviderGroups()
+        val history = readHistory()
         val stored = readChannels(source)
         val channels = stored.channels
         val providerGroups = if (stored.groups.isEmpty()) {
@@ -63,7 +65,7 @@ class EncryptedSourceStorage(
         JarvisLog.i(
             "STORAGE loadAll done source=${source?.javaClass?.simpleName ?: "none"} " +
                 "channels=${channels.size} favorites=${favorites.size} draft=${draft != null} " +
-                "savedLists=${savedLists.size}"
+                "savedLists=${savedLists.size} history=${history.size}"
         )
         PersistedData(
             source = source,
@@ -73,6 +75,7 @@ class EncryptedSourceStorage(
             providerGroups = providerGroups,
             savedLists = savedLists,
             hiddenGroups = hiddenGroups,
+            history = history,
         )
     }
 
@@ -128,6 +131,14 @@ class EncryptedSourceStorage(
         prefs.put(
             KEY_HIDDEN_GROUPS,
             encryptToBase64(json.encodeToString(ProviderGroups.serializer(), groups)),
+        )
+    }
+
+    override suspend fun saveHistory(entries: List<WatchHistoryEntry>) = withContext(io) {
+        JarvisLog.i("STORAGE saveHistory count=${entries.size}")
+        prefs.put(
+            KEY_HISTORY,
+            encryptToBase64(json.encodeToString(ListSerializer(WatchHistoryEntry.serializer()), entries)),
         )
     }
 
@@ -235,6 +246,11 @@ class EncryptedSourceStorage(
             json.decodeFromString(ListSerializer(SavedList.serializer()), it)
         }.orEmpty()
 
+    private fun readHistory(): List<WatchHistoryEntry> =
+        readPref(KEY_HISTORY) {
+            json.decodeFromString(ListSerializer(WatchHistoryEntry.serializer()), it)
+        }.orEmpty()
+
     private fun writeEnvelope(
         dir: File,
         fileName: String,
@@ -309,6 +325,7 @@ class EncryptedSourceStorage(
         const val KEY_FAVORITES = "jarvis.favorites.v1"
         const val KEY_SAVED_LISTS = "jarvis.lists.v1"
         const val KEY_HIDDEN_GROUPS = "jarvis.hidden.groups.v1"
+        const val KEY_HISTORY = "jarvis.history.v1"
         const val CHANNELS_FILE = "channels.enc"
         const val LISTS_DIR = "lists"
         val LIST_ID_RE = Regex("^[A-Za-z0-9_-]{1,80}$")

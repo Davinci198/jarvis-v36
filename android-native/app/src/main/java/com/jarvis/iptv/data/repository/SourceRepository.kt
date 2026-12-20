@@ -6,6 +6,8 @@ import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.data.model.WatchHistory
+import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.model.deriveProviderGroups
 import com.jarvis.iptv.data.model.withKind
 import com.jarvis.iptv.data.remote.M3uParser
@@ -38,6 +40,7 @@ data class SourceState(
     val providerGroups: ProviderGroups = ProviderGroups(),
     val savedLists: List<SavedList> = emptyList(),
     val hiddenGroups: ProviderGroups = ProviderGroups(),
+    val history: List<WatchHistoryEntry> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
     val hydrated: Boolean = false,
@@ -63,6 +66,7 @@ class SourceRepository(
     private var draftLoaded = false
     private val favoritesMutex = Mutex()
     private val hiddenGroupsMutex = Mutex()
+    private val historyMutex = Mutex()
 
     suspend fun hydrate() {
         JarvisLog.i("REPO hydrate start")
@@ -83,6 +87,7 @@ class SourceRepository(
                     providerGroups = providerGroups,
                     savedLists = data.savedLists,
                     hiddenGroups = data.hiddenGroups,
+                    history = data.history,
                     loading = false,
                     error = null,
                     hydrated = true,
@@ -90,7 +95,8 @@ class SourceRepository(
             }
             JarvisLog.i(
                 "REPO hydrate ok source=${data.source?.javaClass?.simpleName ?: "none"} " +
-                    "channels=${data.channels.size} favorites=${data.favorites.size}"
+                    "channels=${data.channels.size} favorites=${data.favorites.size} " +
+                    "history=${data.history.size}"
             )
         } catch (error: CancellationException) {
             throw error
@@ -397,6 +403,34 @@ class SourceRepository(
     }
 
     fun isFavorite(id: String): Boolean = id in _state.value.favorites
+
+    fun recordWatch(channel: Channel) {
+        var total = 0
+        _state.update { current ->
+            val updated = WatchHistory.record(current.history, channel, System.currentTimeMillis())
+            total = updated.size
+            current.copy(history = updated)
+        }
+        JarvisLog.i("REPO history add id=${channel.id} kind=${channel.kind} total=$total")
+        scope.launch {
+            historyMutex.withLock {
+                val latest = _state.value.history
+                runCatching { storage.saveHistory(latest) }
+                    .onFailure { JarvisLog.e("REPO saveHistory failed", it) }
+            }
+        }
+    }
+
+    fun clearHistory() {
+        _state.update { it.copy(history = emptyList()) }
+        JarvisLog.i("REPO history clear")
+        scope.launch {
+            historyMutex.withLock {
+                runCatching { storage.saveHistory(emptyList()) }
+                    .onFailure { JarvisLog.e("REPO saveHistory failed", it) }
+            }
+        }
+    }
 
     fun toggleGroupHidden(kind: ChannelKind, group: String) {
         val name = group.trim()

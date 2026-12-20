@@ -5,6 +5,7 @@ import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.data.model.WatchHistoryEntry
 
 data class StoredChannels(
     val channels: List<Channel>,
@@ -19,6 +20,7 @@ data class PersistedData(
     val providerGroups: ProviderGroups = ProviderGroups(),
     val savedLists: List<SavedList> = emptyList(),
     val hiddenGroups: ProviderGroups = ProviderGroups(),
+    val history: List<WatchHistoryEntry> = emptyList(),
 )
 
 interface SourceStorage {
@@ -32,6 +34,7 @@ interface SourceStorage {
     )
     suspend fun saveFavorites(ids: Set<String>)
     suspend fun saveHiddenGroups(groups: ProviderGroups)
+    suspend fun saveHistory(entries: List<WatchHistoryEntry>)
     suspend fun clearSourceAndChannels()
     suspend fun saveSavedLists(lists: List<SavedList>)
     suspend fun saveListChannels(

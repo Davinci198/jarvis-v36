@@ -74,6 +74,7 @@ internal fun CategoryPanel(
     activeGroup: String,
     channels: List<Channel>,
     favorites: Set<String>,
+    historyCount: Int,
     providerGroups: ProviderGroups,
     hiddenGroups: ProviderGroups,
     menuGroup: String,
@@ -353,6 +354,13 @@ internal fun CategoryPanel(
                 }
             }
 
+            panelTab == JarvisTab.HISTORY -> PanelInfo(
+                title = "ISTORIC VIZUALIZARE",
+                detail = "$historyCount canale vizualizate recent",
+                hint = "Apasă OK pentru a deschide ISTORIC.",
+                modifier = Modifier.weight(1f),
+            )
+
             panelTab == JarvisTab.FAVS -> PanelInfo(
                 title = "CANALE FAVORITE",
                 detail = "${base.size} canale fixate",
@@ -610,6 +618,7 @@ private fun tabLabel(tab: JarvisTab): String = when (tab) {
     JarvisTab.LIVE -> "LIVE"
     JarvisTab.VOD -> "VOD"
     JarvisTab.SERIES -> "SERIES"
+    JarvisTab.HISTORY -> "ISTORIC"
     JarvisTab.FAVS -> "★FAVS"
     JarvisTab.SRC -> "⚙SRC"
 }

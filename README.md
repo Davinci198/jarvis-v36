@@ -13,13 +13,14 @@ IPTV HUD player pentru Android TV / Xiaomi TV Box și telefon: playlist-uri **M3
 
 ## Android nativ (Kotlin) — build curent
 
-Aplicația Android este acum nativă în **Kotlin + Jetpack Compose** (telefon + Android TV), în `android-native/`, cu același pachet `com.jarvis.iptv`, nume „JARVIS IPTV”, `versionName 43.0.0` / `versionCode 43`. Înlocuiește frontend-ul Expo/React Native (păstrat deocamdată în `frontend/` și `backend/` ca istoric, până la decizia de ștergere).
+Aplicația Android este acum nativă în **Kotlin + Jetpack Compose** (telefon + Android TV), în `android-native/`, cu același pachet `com.jarvis.iptv`, nume „JARVIS IPTV”, `versionName 44.0.0` / `versionCode 44`. Înlocuiește frontend-ul Expo/React Native (păstrat deocamdată în `frontend/` și `backend/` ca istoric, până la decizia de ștergere).
 
 - Sursele M3U / Xtream / Stalker rulează direct pe dispozitiv (OkHttp); fără server.
 - Persistență criptată AES-GCM cu cheie Android Keystore: sursa activă, cache-ul de canale (`channels.enc` atomic), favoritele, grupurile ascunse și draftul formularului SRC (inclusiv MAC/portal tastat chiar dacă încărcarea eșuează).
 - Player intern Media3 ExoPlayer (HLS incl.) + VLC / chooser; navigare D-pad pentru Android TV. Redarea pornește implicit pe ecran complet, cu controale suprapuse care se ascund automat (OK/atingere le afișează; NORMAL revine la interfața cu detalii). În fullscreen, cu controalele ascunse: **←** deschide lista de canale, **↑ / ↓** schimbă canalul anterior/următor (cu wrap-around), **OK** afișează controalele; în lista de canale **↑ / ↓** selectează, **OK** pornește canalul, **←** închide lista. Butonul **PIP** intră în Picture-in-Picture, iar pe Android 12+ redarea intră automat în PiP la apăsarea Home. La lansarea VLC / altui player extern, playerul intern este pus pe pauză ca să nu se audă două canale simultan.
 - Panou lateral cu grupe în ordinea providerului, ascundere grupe pe LIVE/VOD/SERIES și selecție multiplă (OK = meniu grup, ține apăsat OK = selecție multiplă).
 - Lista de canale: bara de căutare este în colțul dreapta-sus, sub contorul de canale, ca navigarea D-pad în jos să ajungă direct în listă.
+- Istoric vizualizare: tab **ISTORIC** în panou / lista de taburi, cu cele mai recente canale pornite primele (max. 100, fără duplicate), salvat criptat pe dispozitiv; OK pornește canalul din lista curentă, butonul **ȘTERGE** golește istoricul.
 - Actualizare direct din aplicație (SRC → ACTUALIZARE APLICAȚIE): verifică ultimul GitHub Release, descarcă APK-ul semnat și deschide instalatorul Android.
 
 Build APK se face **doar în CI** prin `.github/workflows/android-native.yml` (push pe `main`/`feat/**`/`fix/**`, PR sau `workflow_dispatch`), care rulează `testDebugUnitTest` + `assembleRelease` și încarcă artifactul **`jarvis-iptv-kotlin-apk`** (`app-release.apk`). Pe push în `main`, jobul `release` publică automat release-ul GitHub `v<versionCode>` cu APK-ul folosit de actualizarea din aplicație.

@@ -81,3 +81,13 @@ data class FormDraft(
     val mac: String = "",
     val listName: String = "",
 )
+
+@Serializable
+data class WatchHistoryEntry(
+    val channelId: String,
+    val watchedAt: Long,
+    val name: String,
+    val kind: ChannelKind,
+    val group: String? = null,
+    val logo: String? = null,
+)

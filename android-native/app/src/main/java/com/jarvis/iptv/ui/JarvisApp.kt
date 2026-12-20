@@ -58,6 +58,7 @@ import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.ui.channels.ChannelFilters
 import com.jarvis.iptv.ui.channels.ChannelListScreen
+import com.jarvis.iptv.ui.channels.HistoryScreen
 import com.jarvis.iptv.ui.components.FocusableButton
 import com.jarvis.iptv.ui.player.PlayerChannels
 import com.jarvis.iptv.ui.player.PlayerScreen
@@ -93,6 +94,7 @@ internal enum class JarvisTab(
     LIVE("LIVE", "LIVE FEED", ChannelKind.LIVE),
     VOD("VOD", "VOD LIBRARY", ChannelKind.VOD),
     SERIES("SERIES", "SERIES", ChannelKind.SERIES),
+    HISTORY("ISTORIC", "ISTORIC", null),
     FAVS("FAVS", "PINNED FAVS", null),
     SRC("SRC", "SOURCES", null),
 }
@@ -670,6 +672,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                             activeGroup = activeGroup,
                             channels = ui.source.channels,
                             favorites = ui.source.favorites,
+                            historyCount = ui.source.history.size,
                             providerGroups = ui.source.providerGroups,
                             hiddenGroups = ui.source.hiddenGroups,
                             menuGroup = panelMenuGroup,
@@ -713,6 +716,19 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                         viewModel = viewModel,
                                         onOpenMenu = { openPanel() },
                                         onTextFieldFocusChanged = { textInputFocused = it },
+                                    )
+                                }
+
+                                JarvisTab.HISTORY -> stateHolder.SaveableStateProvider(selectedTab.name) {
+                                    HistoryScreen(
+                                        entries = ui.source.history,
+                                        channels = ui.source.channels,
+                                        onPlay = { channel ->
+                                            viewModel.playChannel(channel)
+                                            navController.navigate(ROUTE_PLAYER)
+                                        },
+                                        onClear = { viewModel.clearHistory() },
+                                        modifier = Modifier.fillMaxSize(),
                                     )
                                 }
 

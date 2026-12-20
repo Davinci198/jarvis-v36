@@ -461,6 +461,12 @@ class JarvisViewModel(
                 "stalking=${channel.stalker} hasUrl=${channel.url.isNotBlank()} hasCmd=${!channel.cmd.isNullOrBlank()}"
         )
         _ui.update { it.copy(activeChannel = channel) }
+        repo.recordWatch(channel)
+    }
+
+    fun clearHistory() {
+        JarvisLog.i("UI clearHistory")
+        repo.clearHistory()
     }
 
     suspend fun resolveStream(channel: Channel): String {

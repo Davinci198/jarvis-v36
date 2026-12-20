@@ -7,6 +7,7 @@ import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
+import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.remote.M3uRemote
 import com.jarvis.iptv.data.remote.StalkerLoadResult
 import com.jarvis.iptv.data.remote.StalkerRemote
@@ -36,6 +37,7 @@ class SourceRepositoryTest {
         val savedChannels = mutableListOf<Triple<SourceConfig?, List<Channel>, ProviderGroups>>()
         val savedFavorites = mutableListOf<Set<String>>()
         val savedHiddenGroups = mutableListOf<ProviderGroups>()
+        val savedHistory = mutableListOf<List<WatchHistoryEntry>>()
         val savedListsWrites = mutableListOf<List<SavedList>>()
         val listChannelWrites = mutableListOf<Triple<SavedList, List<Channel>, ProviderGroups>>()
         val deletedListIds = mutableListOf<String>()
@@ -77,6 +79,11 @@ class SourceRepositoryTest {
         override suspend fun saveHiddenGroups(groups: ProviderGroups) {
             savedHiddenGroups += groups
             data = data.copy(hiddenGroups = groups)
+        }
+
+        override suspend fun saveHistory(entries: List<WatchHistoryEntry>) {
+            savedHistory += entries
+            data = data.copy(history = entries)
         }
 
         override suspend fun clearSourceAndChannels() {
@@ -425,6 +432,71 @@ class SourceRepositoryTest {
         assertEquals(setOf("b"), repo.state.value.favorites)
         assertEquals(setOf("b"), storage.savedFavorites.last())
         assertEquals(setOf("b"), storage.data.favorites)
+    }
+
+    @Test
+    fun recordWatchPrependsDedupesPersistsAndClears() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val a = Channel(
+            id = "a",
+            name = "Alpha",
+            url = "https://example.test/a.m3u8",
+            group = "News",
+            kind = ChannelKind.LIVE,
+        )
+        val b = Channel(
+            id = "b",
+            name = "Beta",
+            url = "https://example.test/b.m3u8",
+            group = "Movies",
+            kind = ChannelKind.VOD,
+        )
+
+        repo.recordWatch(a)
+        advanceUntilIdle()
+        repo.recordWatch(b)
+        advanceUntilIdle()
+        assertEquals(listOf("b", "a"), repo.state.value.history.map { it.channelId })
+
+        repo.recordWatch(a)
+        advanceUntilIdle()
+        assertEquals(listOf("a", "b"), repo.state.value.history.map { it.channelId })
+        assertEquals("Alpha", repo.state.value.history.first().name)
+        assertEquals(listOf("a", "b"), storage.data.history.map { it.channelId })
+        assertEquals(3, storage.savedHistory.size)
+
+        repo.clearHistory()
+        advanceUntilIdle()
+        assertTrue(repo.state.value.history.isEmpty())
+        assertTrue(storage.data.history.isEmpty())
+    }
+
+    @Test
+    fun hydrateLoadsStoredHistory() = runTest {
+        val entries = listOf(
+            WatchHistoryEntry(
+                channelId = "ch-1",
+                watchedAt = 1_700_000_000_000L,
+                name = "Stored One",
+                kind = ChannelKind.LIVE,
+                group = "News",
+            ),
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = null,
+                channels = emptyList(),
+                favorites = emptySet(),
+                draft = null,
+                history = entries,
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+
+        repo.hydrate()
+
+        assertEquals(entries, repo.state.value.history)
     }
 
     @Test
