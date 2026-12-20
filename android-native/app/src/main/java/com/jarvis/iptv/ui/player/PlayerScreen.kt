@@ -1557,14 +1557,14 @@ private fun PlayerVideoSurface(
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 useController = false
-                subtitleView.setBottomPaddingFraction(subtitleBottomPaddingFraction)
+                subtitleView?.setBottomPaddingFraction(subtitleBottomPaddingFraction)
                 player = exoPlayer
             }
         },
         update = { view ->
             view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             view.useController = false
-            view.subtitleView.setBottomPaddingFraction(subtitleBottomPaddingFraction)
+            view.subtitleView?.setBottomPaddingFraction(subtitleBottomPaddingFraction)
             view.player = exoPlayer
         },
         modifier = modifier,
