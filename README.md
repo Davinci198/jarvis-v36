@@ -11,12 +11,42 @@ IPTV HUD player pentru Android TV / Xiaomi TV Box și telefon: playlist-uri **M3
 - Credențiale (parolă Xtream, MAC Stalker) salvate în **SecureStore** (Keychain / EncryptedSharedPreferences), nu în AsyncStorage.
 - Aplicația e complet standalone: nu are nevoie de server/backend și nu cere nicio adresă de server.
 
+## Android nativ (Kotlin) — build curent
+
+Aplicația Android este acum nativă în **Kotlin + Jetpack Compose** (telefon + Android TV), în `android-native/`, cu același pachet `com.jarvis.iptv`, nume „JARVIS IPTV”, `versionName 37.0.0` / `versionCode 37`. Înlocuiește frontend-ul Expo/React Native (păstrat deocamdată în `frontend/` și `backend/` ca istoric, până la decizia de ștergere).
+
+- Sursele M3U / Xtream / Stalker rulează direct pe dispozitiv (OkHttp); fără server.
+- Persistență criptată AES-GCM cu cheie Android Keystore: sursa activă, cache-ul de canale (`channels.enc` atomic), favoritele și draftul formularului SRC (inclusiv MAC/portal tastat chiar dacă încărcarea eșuează).
+- Player intern Media3 ExoPlayer (HLS incl.) + VLC / chooser; navigare D-pad pentru Android TV.
+
+Build APK se face **doar în CI** prin `.github/workflows/android-native.yml` (push pe `main`/`feat/**`/`fix/**`, PR sau `workflow_dispatch`), care rulează `testDebugUnitTest` + `assembleRelease` și încarcă artifactul **`jarvis-iptv-kotlin-apk`** (`app-release.apk`).
+
+Semnarea release folosește patru secrete GitHub Actions:
+
+| Secret | Rol |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | keystore-ul de sideload (JKS, base64) |
+| `ANDROID_KEYSTORE_PASSWORD` | parola keystore-ului |
+| `ANDROID_KEY_ALIAS` | alias-ul cheii |
+| `ANDROID_KEY_PASSWORD` | parola cheii |
+
+Același keystore este folosit la fiecare build, deci `adb install -r` peste o versiune anterioară păstrează datele. Workflow-ul vechi React Native (`.github/workflows/android.yml`) a rămas doar pe `workflow_dispatch` ca referință istorică.
+
+Instalare pe telefon/emulator/TV box:
+
+```bash
+adb install -r app-release.apk
+```
+
+Verificare locală (opțional; necesită JDK 21 + Android SDK platform 36): `cd android-native && ./gradlew testDebugUnitTest` — build-ul APK rămâne exclusiv în CI.
+
 ## Structură
 
 ```
-backend/   FastAPI + MongoDB (Motor) — opțional/legacy; aplicația mobilă nu îl mai folosește
-frontend/  Expo SDK 54 + React Native TV (react-native-tvos), expo-router — standalone
-.github/   CI: teste backend, typecheck frontend, APK Android (TV + telefon)
+backend/         FastAPI + MongoDB (Motor) — opțional/legacy; aplicația mobilă nu îl mai folosește
+android-native/  aplicația Android nativă Kotlin + Jetpack Compose (telefon + Android TV)
+frontend/        Expo SDK 54 + React Native TV (react-native-tvos) — legacy, până la decizia de ștergere
+.github/         CI: Android native (Kotlin), RN legacy (manual dispatch)
 ```
 
 ## Backend — opțional (legacy)
@@ -54,7 +84,9 @@ Teste:
 pytest backend/tests -q
 ```
 
-## Frontend — dezvoltare
+## Frontend legacy (Expo / React Native)
+
+> Secțiunile de mai jos descriu frontend-ul React Native păstrat ca referință istorică până la decizia de ștergere. Build-ul curent Android este cel nativ Kotlin din secțiunea de sus.
 
 ```bash
 cd frontend
