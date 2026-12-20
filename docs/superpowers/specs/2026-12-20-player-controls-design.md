@@ -16,6 +16,7 @@ Pe TV box (MiTV, Android 14), în fullscreen, primul `KEYCODE_BACK` apăsat cât
 - **Seek**: butoane `-10s` / `+10s` în controalele fullscreen și în modul normal, plus tastele `MEDIA_REWIND` / `MEDIA_FAST_FORWARD` (și `MEDIA_STEP_BACKWARD` / `MEDIA_STEP_FORWARD`). Poziția este limitată la `[0, durată]` când durata este cunoscută; fără durată nu coboară sub 0.
 - **Progress**: bară de progres + timp `MM:SS` / `H:MM:SS`; poziția se actualizează la 500 ms cât timp controalele sunt vizibile; durata necunoscută apare ca `--:--`.
 - **Pauză**: butonul devine `PAUZĂ` / `REDĂ`; controalele rămân vizibile cât timp redarea este în pauză și se ascund automat după 6 s doar când redă.
+- **Autoplay la zapping**: `PlayerContent` pornește `ExoPlayer` cu `setPlayWhenReady(true)`; starea locală se numește `isPlayWhenReady` ca să nu umbrească proprietatea `ExoPlayer.playWhenReady` din blocul `apply` (build 48 pornea pe pauză și cerea apăsarea butonului la fiecare canal).
 - **D-pad stânga în seriale**: `JarvisUiState.activeSeriesEpisodes` păstrează episoadele încărcate (`loadEpisodes`, respectiv `resolveHistoryEpisode`); `PlayerChannels.forPlayer` întoarce pentru un episod toate episoadele sezonului curent, sortate după sezon și episod (fallback: episodul activ). Picker-ul afișează `SEZONUL N`, `M episoade`, iar rândurile `SEZONUL N · EPISODUL M`. UP/DOWN schimbă episodul, OK pornește episodul selectat și îl adaugă în istoric.
 - Banner-ul inițial indică `← EPISOADE · ↑↓ SCHIMBĂ EPISODUL` pentru episoade.
 
@@ -28,4 +29,4 @@ Pe TV box (MiTV, Android 14), în fullscreen, primul `KEYCODE_BACK` apăsat cât
 ## Constraints
 - Doar Android nativ Kotlin/Compose; fără modificări în `frontend/` / `backend/`.
 - Build/test doar în GitHub Actions; verificare pe dispozitive prin ADB.
-- Versiune: `48.0.0` / `versionCode 48`.
+- Versiune: `49.0.0` / `versionCode 49` (build 48 a avut regresia de autoplay din umbrirea lui `playWhenReady`; build 49 o repară).

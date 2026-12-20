@@ -255,7 +255,7 @@ private fun PlayerContent(
     val isFavorite = channel.id in uiState.source.favorites
 
     var isPlaying by remember { mutableStateOf(false) }
-    var playWhenReady by remember { mutableStateOf(true) }
+    var isPlayWhenReady by remember { mutableStateOf(true) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var isBuffering by remember { mutableStateOf(true) }
@@ -307,7 +307,7 @@ private fun PlayerContent(
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
         ExoPlayer.Builder(context, mediaSourceFactory).build().apply {
             setMediaItem(MediaItem.fromUri(streamUrl))
-            playWhenReady = true
+            setPlayWhenReady(true)
             prepare()
         }
     }
@@ -320,7 +320,7 @@ private fun PlayerContent(
             }
 
             override fun onPlayWhenReadyChanged(playWhenReadyValue: Boolean, reason: Int) {
-                playWhenReady = playWhenReadyValue
+                isPlayWhenReady = playWhenReadyValue
                 if (!playWhenReadyValue && !isInPip) {
                     controlsVisible = true
                     interactionTick += 1
@@ -374,7 +374,7 @@ private fun PlayerContent(
         isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING ||
             exoPlayer.playbackState == Player.STATE_IDLE
         isPlaying = exoPlayer.isPlaying
-        playWhenReady = exoPlayer.playWhenReady
+        isPlayWhenReady = exoPlayer.playWhenReady
         durationMs = exoPlayer.duration.takeIf { it > 0L } ?: 0L
         onDispose {
             JarvisLog.i("PLAYER release id=${channel.id}")
@@ -446,8 +446,8 @@ private fun PlayerContent(
         }
     }
 
-    LaunchedEffect(isFullscreen, controlsVisible, playbackError, interactionTick, playWhenReady) {
-        if (isFullscreen && controlsVisible && playbackError == null && playWhenReady) {
+    LaunchedEffect(isFullscreen, controlsVisible, playbackError, interactionTick, isPlayWhenReady) {
+        if (isFullscreen && controlsVisible && playbackError == null && isPlayWhenReady) {
             delay(6000)
             controlsVisible = false
         }
@@ -860,7 +860,7 @@ private fun PlayerContent(
                             compact = true,
                         )
                         HudButton(
-                            label = if (playWhenReady) "PAUZĂ" else "REDĂ",
+                            label = if (isPlayWhenReady) "PAUZĂ" else "REDĂ",
                             onClick = { togglePlayPause() },
                             modifier = Modifier.focusRequester(playFocus),
                             primary = true,
@@ -1020,7 +1020,7 @@ private fun PlayerContent(
                             compact = true,
                         )
                         HudButton(
-                            label = if (playWhenReady) "PAUZĂ" else "REDĂ",
+                            label = if (isPlayWhenReady) "PAUZĂ" else "REDĂ",
                             onClick = { togglePlayPause() },
                             modifier = Modifier.focusRequester(playFocus),
                             primary = true,

@@ -8,3 +8,4 @@
    - `PlayerScreen`: Back explicit în `onPreviewKeyEvent` (+ `playerBackKey` pe resolving/eroare), butoane `-10s`/`+10s`, `PAUZĂ`/`REDĂ`, bară de progres, taste media, controale vizibile în pauză, picker `SEZONUL N` cu episoade.
 3. Docs/versiune: spec + plan, `README.md` la `48.0.0`, `versionCode 48`, notă în `shuricode-findings.md` (inclusiv scanarea Suricode pe `main` `95b8920`).
 4. Verificare: CI verde, APK 48 instalat pe telefon și TV box; pe TV box se verifică seek/pauză, Back la prima apăsare și D-pad stânga cu episoadele sezonului.
+5. Fix autoplay (build 49): în `PlayerContent` starea locală `playWhenReady` umbrea `ExoPlayer.playWhenReady` în `apply { playWhenReady = true }`, deci playerul pornea pe pauză și zapping-ul live cerea apăsarea butonului. Redenumit `isPlayWhenReady` + `setPlayWhenReady(true)` explicit; versiune `49.0.0` / `versionCode 49`.

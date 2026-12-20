@@ -103,3 +103,7 @@
 - **2026-12-20 — merge `feat/picture-in-picture` în `main` (release v47):**
   - Merge commit `95b8920` pe `main`; CI run `50637758267`: **SUCCESS** (unit tests + APK + `Publish GitHub Release`); release GitHub `v47` publicat cu `jarvis-iptv-47.0.0.apk`.
   - Suricode scan `2addb14d-da55-4685-81c1-99493232736e` (job `7d853ca9-a821-4383-adfc-f40dbf2729a3`) pe `main` `95b8920`: **SUCCEEDED** — 18 finding-uri, triage `fix: 1` (bump dependențe `backend/requirements.txt`: `idna`, `certifi`, `starlette`; încă în așteptarea deciziei ownerului, `backend/` rămâne neatins), `ignore: 7`; finding-urile de workflow nu mai apar.
+- **2026-12-20 — player controls (branch `feat/player-controls`, build 48–49):**
+  - Build 48 (`a179fd6`, CI `50638621328` SUCCESS): seek `-10s`/`+10s` + bară de progres, `PAUZĂ`/`REDĂ`, Back explicit în `onPreviewKeyEvent`, picker `SEZONUL N` cu episoadele sezonului curent; teste noi `PlayerSeekTest`, `PlayerChannelsTest`, `JarvisViewModelTest`, `SourceRepositoryTest`. Instalat pe telefon și TV box.
+  - VLC pe TV box verificat prin ADB fără injectare de taste (`cmd media_session dispatch`): `fast-forward`/`rewind` derulează ~10 s (`SET_TIME`/`seek request`), `pause`/`play` schimbă starea corect. Injectarea `input keyevent` pe TV declanșează Switch Access setup wizard — de evitat.
+  - Build 49: fix autoplay după zapping — `var playWhenReady` local umbrea `ExoPlayer.playWhenReady` în `apply { playWhenReady = true }`; redenumit `isPlayWhenReady` și `setPlayWhenReady(true)` explicit.
