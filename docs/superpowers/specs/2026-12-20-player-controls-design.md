@@ -69,3 +69,9 @@ Pe TV box (MiTV, Android 14), în fullscreen, primul `KEYCODE_BACK` apăsat cât
   - În ghidul TV, Dreapta deschide același tip de panou de istoric în dreapta (Stânga = grupuri); `ChannelHistory.recentLive` este helper pur testabil.
 - **Panou setări/navigare în stil iMPlayer**: `CategoryPanel` (deschis cu Stânga/Meniu) primește antet-card cu iconiță, bară verticală accent și titlu contextual (`SETĂRI` / `OPȚIUNI GRUP` / `ASCUNDE GRUPURI`), secțiune `SECȚIUNI` cu chip-uri-carduri, rânduri-card cu indicator și chevron, respectiv card informativ; tema verde existentă este păstrată.
 - **Fără modificări de streaming**: rămân neatinse `data/remote/M3uClient`, `StalkerClient`, `XtreamClient`, `HttpFetcher`, `SourceRepository`, precum și secțiunile ExoPlayer/rezolvare URL din `PlayerScreen`.
+
+## Build 55 — acces clar la SETĂRI + EPG prepare idempotent
+
+- **Setări ușor de accesat**: în `CategoryPanel`, chip-ul `SRC` devine `SETĂRI`, antetul-card afișează iconița și titlul secțiunii curente (`LIVE`, `VOD`, `SERIES`, `ISTORIC`, `FAVORITE`, `SETĂRI`) cu subtitlul aferent, iar hint-ul pentru secțiunile fără grupuri spune `OK/DOWN DESCHIDE`. Tasta Sus/Jos sau OK pe `SETĂRI` deschide ecranul de surse, al cărui antet devine `JARVIS // SETĂRI` / `SURSE & LISTE SALVATE`. Astfel nu mai există confuzia între antetul „SETĂRI” al panoului de navigare și ecranul efectiv de setări.
+- **EPG prepare idempotent**: `EpgController.prepare` compară referința listei de canale (`channelsRef`) și sursa, nu lista LIVE filtrată (care era recreată la fiecare emisie). Astfel tick-urile la 5 s ale repo-ului (poziții de redare) nu mai resetează EPG-ul și cache-ul Stalker; se elimină și logul `EPG prepare` repetat la 5 s. Test nou `prepareSameSourceAndChannelsKeepsStateAndCache`.
+- Versiune `55.0.0` / `versionCode 55`.

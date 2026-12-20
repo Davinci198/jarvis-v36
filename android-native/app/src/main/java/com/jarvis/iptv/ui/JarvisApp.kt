@@ -513,7 +513,9 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                 }
 
                 Key.DirectionDown -> {
-                    if (panelTabKind != null) {
+                    if (panelTabKind == null) {
+                        activatePanelTab(panelTabIndex)
+                    } else {
                         when (panelLevel) {
                             PANEL_LEVEL_TABS -> enterPanelGroups()
                             PANEL_LEVEL_GROUPS -> {

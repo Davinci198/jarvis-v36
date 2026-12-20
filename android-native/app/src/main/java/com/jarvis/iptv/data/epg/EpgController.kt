@@ -25,6 +25,7 @@ class EpgController(
     private data class Active(
         val sourceId: String,
         val source: SourceConfig,
+        val channelsRef: List<Channel>,
         val liveChannels: List<Channel>,
         val wantedTvgIds: Set<String>,
     )
@@ -47,6 +48,7 @@ class EpgController(
             Active(
                 sourceId = src.sourceId,
                 source = src,
+                channelsRef = channels,
                 liveChannels = live,
                 wantedTvgIds = live.mapNotNull { EpgSourceUrls.normalizeTvgId(it.tvgId) }.toSet(),
             )
@@ -57,7 +59,8 @@ class EpgController(
             if (old == null && newActive == null) return
             if (old != null && newActive != null &&
                 old.sourceId == newActive.sourceId &&
-                old.liveChannels === newActive.liveChannels
+                old.source == newActive.source &&
+                old.channelsRef === newActive.channelsRef
             ) {
                 return
             }

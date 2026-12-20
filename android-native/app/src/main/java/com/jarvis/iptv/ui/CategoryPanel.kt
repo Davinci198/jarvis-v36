@@ -170,7 +170,7 @@ internal fun CategoryPanel(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "⚙",
+                        text = panelSectionIcon(panelTab),
                         color = JarvisColors.accent,
                         fontFamily = JarvisFontFamily,
                         fontSize = 17.sp,
@@ -189,7 +189,7 @@ internal fun CategoryPanel(
                         text = when (panelLevel) {
                             PANEL_LEVEL_MENU -> "OPȚIUNI GRUP"
                             PANEL_LEVEL_MANAGE -> "ASCUNDE GRUPURI"
-                            else -> "SETĂRI"
+                            else -> panelSectionTitle(panelTab)
                         },
                         color = JarvisColors.accent,
                         fontFamily = JarvisFontFamily,
@@ -202,7 +202,7 @@ internal fun CategoryPanel(
                         text = when (panelLevel) {
                             PANEL_LEVEL_MENU -> "JARVIS // MENIU GRUP"
                             PANEL_LEVEL_MANAGE -> "JARVIS // GESTIUNE GRUPURI"
-                            else -> "JARVIS // NAVIGARE & GRUPURI"
+                            else -> panelSectionSubtitle(panelTab)
                         },
                         color = JarvisColors.textDim,
                         fontFamily = JarvisFontFamily,
@@ -430,9 +430,10 @@ internal fun CategoryPanel(
                 .background(JarvisColors.border),
         )
         Text(
-            text = when (panelLevel) {
-                PANEL_LEVEL_MENU -> "↑↓ NAVIGHEAZĂ · OK ALEGE · BACK ÎNAPOI"
-                PANEL_LEVEL_MANAGE -> "OK BIFEAZĂ · ↑↓ NAVIGHEAZĂ · BACK GATA"
+            text = when {
+                panelLevel == PANEL_LEVEL_MENU -> "↑↓ NAVIGHEAZĂ · OK ALEGE · BACK ÎNAPOI"
+                panelLevel == PANEL_LEVEL_MANAGE -> "OK BIFEAZĂ · ↑↓ NAVIGHEAZĂ · BACK GATA"
+                kind == null -> "←→ SECȚIUNI · OK/DOWN DESCHIDE · BACK ÎNCHIDE"
                 else -> "←→ SECȚIUNI · ↑↓ GRUPE · OK MENIU · ȚINE APĂSAT = SELECȚIE MULTIPLĂ"
             },
             modifier = Modifier
@@ -693,5 +694,33 @@ private fun tabLabel(tab: JarvisTab): String = when (tab) {
     JarvisTab.SERIES -> "SERIES"
     JarvisTab.HISTORY -> "ISTORIC"
     JarvisTab.FAVS -> "★FAVS"
-    JarvisTab.SRC -> "⚙SRC"
+    JarvisTab.SRC -> "SETĂRI"
+}
+
+
+private fun panelSectionTitle(tab: JarvisTab): String = when (tab) {
+    JarvisTab.LIVE -> "LIVE"
+    JarvisTab.VOD -> "VOD"
+    JarvisTab.SERIES -> "SERIES"
+    JarvisTab.HISTORY -> "ISTORIC"
+    JarvisTab.FAVS -> "FAVORITE"
+    JarvisTab.SRC -> "SETĂRI"
+}
+
+private fun panelSectionSubtitle(tab: JarvisTab): String = when (tab) {
+    JarvisTab.LIVE -> "JARVIS // NAVIGARE & GRUPURI"
+    JarvisTab.VOD -> "JARVIS // GRUPURI VOD"
+    JarvisTab.SERIES -> "JARVIS // GRUPURI SERIALE"
+    JarvisTab.HISTORY -> "JARVIS // ISTORIC VIZUALIZARE"
+    JarvisTab.FAVS -> "JARVIS // CANALE FAVORITE"
+    JarvisTab.SRC -> "JARVIS // SURSE & LISTE SALVATE"
+}
+
+private fun panelSectionIcon(tab: JarvisTab): String = when (tab) {
+    JarvisTab.LIVE -> "▶"
+    JarvisTab.VOD -> "▣"
+    JarvisTab.SERIES -> "☰"
+    JarvisTab.HISTORY -> "◷"
+    JarvisTab.FAVS -> "★"
+    JarvisTab.SRC -> "⚙"
 }

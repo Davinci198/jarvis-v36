@@ -639,7 +639,7 @@ private fun SourcesHeader(onOpenMenu: () -> Unit) {
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "JARVIS // SOURCES",
+                text = "JARVIS // SETĂRI",
                 modifier = Modifier.weight(1f),
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
@@ -651,7 +651,7 @@ private fun SourcesHeader(onOpenMenu: () -> Unit) {
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "IPTV NETWORK INGESTION · M3U / XTREAM / STALKER MAC",
+            text = "SURSE & LISTE SALVATE · M3U / XTREAM / STALKER MAC",
             color = JarvisColors.textDim,
             fontFamily = JarvisFontFamily,
             fontSize = 10.sp,
