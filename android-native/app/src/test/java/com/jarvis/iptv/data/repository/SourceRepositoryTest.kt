@@ -1172,6 +1172,7 @@ class SourceRepositoryTest {
         val m3u = FakeM3u().apply { content = m3uContent }
         val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
         assertTrue(repo.loadM3uUrl("http://example.com/list.m3u", null).isSuccess)
+        val initialNames = repo.state.value.savedLists.map { it.name }
 
         val j1 = launch { repo.saveCurrentList("A") }
         val j2 = launch { repo.saveCurrentList("B") }
@@ -1179,8 +1180,9 @@ class SourceRepositoryTest {
         j2.join()
         advanceUntilIdle()
 
+        val expectedNames = (initialNames + listOf("A", "B")).sorted()
         val names = repo.state.value.savedLists.map { it.name }.sorted()
-        assertEquals(listOf("A", "B"), names)
-        assertEquals(names, storage.data.savedLists.map { it.name }.sorted())
+        assertEquals(expectedNames, names)
+        assertEquals(expectedNames, storage.data.savedLists.map { it.name }.sorted())
     }
 }
