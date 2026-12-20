@@ -238,6 +238,7 @@ def test_stalker_link_rejects_bad_kind(client, monkeypatch):
 
 def test_api_key_middleware(client, monkeypatch):
     monkeypatch.setattr(jarvis_server, "API_KEY", "secret-key")
+    monkeypatch.setattr(jarvis_server, "ALLOW_INSECURE_LOCAL_DEV", False)
     assert client.get("/api/").status_code == 200
     assert client.post("/api/playlist/parse-raw", json={"content": "#EXTM3U\n"}).status_code == 401
     ok = client.post(
@@ -246,3 +247,22 @@ def test_api_key_middleware(client, monkeypatch):
         headers={"X-API-Key": "secret-key"},
     )
     assert ok.status_code == 200
+
+
+def test_missing_api_key_denies_protected_endpoints_by_default(client, monkeypatch):
+    monkeypatch.setattr(jarvis_server, "API_KEY", "")
+    monkeypatch.setattr(jarvis_server, "ALLOW_INSECURE_LOCAL_DEV", False)
+    assert client.get("/api/").status_code == 200
+    for response in [
+        client.post("/api/playlist/parse-raw", json={"content": "#EXTM3U\n"}),
+        client.get("/api/playlist/any"),
+        client.delete("/api/playlist/any"),
+    ]:
+        assert response.status_code == 503
+
+
+def test_missing_api_key_allows_explicit_local_dev(client, monkeypatch):
+    monkeypatch.setattr(jarvis_server, "API_KEY", "")
+    monkeypatch.setattr(jarvis_server, "ALLOW_INSECURE_LOCAL_DEV", True)
+    assert client.get("/api/").status_code == 200
+    assert client.post("/api/playlist/parse-raw", json={"content": "#EXTM3U\n"}).status_code == 200

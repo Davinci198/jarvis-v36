@@ -54,6 +54,9 @@ def jarvis_server():
 def fake_db(jarvis_server, monkeypatch):
     fake = FakeDB()
     monkeypatch.setattr(jarvis_server, "db", fake)
+    # Existing endpoint tests assume an explicitly configured local-dev mode.
+    # Auth-default-deny behavior is covered by dedicated tests.
+    monkeypatch.setattr(jarvis_server, "ALLOW_INSECURE_LOCAL_DEV", True)
     return fake
 
 

@@ -63,6 +63,7 @@ logger = logging.getLogger("jarvis")
 MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
 DB_NAME = os.environ.get("DB_NAME", "jarvis_iptv")
 API_KEY = os.environ.get("API_KEY", "")
+ALLOW_INSECURE_LOCAL_DEV = os.environ.get("ALLOW_INSECURE_LOCAL_DEV", "").strip() == "1"
 CACHE_TTL_DAYS = int(os.environ.get("PLAYLIST_CACHE_DAYS", "7"))
 # Deny cross-origin browser requests by default; set ALLOWED_ORIGINS to an
 # explicit comma-separated allowlist if a browser frontend needs the API.
@@ -174,10 +175,17 @@ async def api_key_middleware(request: Request, call_next):
         content_length = request.headers.get("content-length", "")
         if content_length.isdigit() and int(content_length) > MAX_REQUEST_BYTES:
             return JSONResponse(status_code=413, content={"detail": "Request body is too large"})
-    if API_KEY and path.startswith("/api") and path != "/api/":
-        supplied = request.headers.get("x-api-key", "")
-        if not hmac.compare_digest(supplied, API_KEY):
-            return JSONResponse(status_code=401, content={"detail": "Invalid or missing API key"})
+    if path.startswith("/api") and path != "/api/":
+        if not API_KEY:
+            if not ALLOW_INSECURE_LOCAL_DEV:
+                return JSONResponse(
+                    status_code=503,
+                    content={"detail": "API key not configured. Set API_KEY or ALLOW_INSECURE_LOCAL_DEV=1 for local dev."},
+                )
+        else:
+            supplied = request.headers.get("x-api-key", "")
+            if not hmac.compare_digest(supplied, API_KEY):
+                return JSONResponse(status_code=401, content={"detail": "Invalid or missing API key"})
     return await call_next(request)
 
 
