@@ -222,7 +222,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                     return true
                 }
 
-                Key.DirectionCenter, Key.Enter, Key.NumpadEnter -> {
+                Key.DirectionCenter, Key.Enter -> {
                     if (panelLevel == PANEL_LEVEL_GROUPS) {
                         val group = panelGroups.getOrNull(panelIndex)
                         if (group != null) selectPanelGroup(group)

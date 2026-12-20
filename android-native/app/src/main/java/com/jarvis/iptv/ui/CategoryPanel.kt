@@ -44,7 +44,7 @@ internal const val PANEL_LEVEL_TABS = 0
 internal const val PANEL_LEVEL_GROUPS = 1
 
 @Composable
-fun CategoryPanel(
+internal fun CategoryPanel(
     panelTabIndex: Int,
     panelLevel: Int,
     panelIndex: Int,
