@@ -493,6 +493,7 @@ class JarvisViewModelTest {
         vm.saveCurrentList()
         advanceUntilIdle()
         assertEquals("Listă salvată", vm.ui.value.draft.toast)
+        assertEquals("A2", vm.ui.value.draft.listName)
         assertTrue(vm.ui.value.source.savedLists.any { it.name == "A2" })
 
         vm.deleteSavedList(listA.id)

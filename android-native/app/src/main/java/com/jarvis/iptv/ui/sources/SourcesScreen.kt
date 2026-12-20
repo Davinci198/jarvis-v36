@@ -29,6 +29,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -111,6 +112,10 @@ fun SourcesScreen(
     val busy = ui.source.loading || readingFile
     val stateToast = ui.draft.toast
     val shownToast = fileToast ?: stateToast
+
+    DisposableEffect(Unit) {
+        onDispose { onTextFieldFocusChanged(false) }
+    }
 
     LaunchedEffect(stateToast) {
         if (stateToast != null) {
@@ -316,10 +321,15 @@ private fun SavedListsPanel(
                 onDelete = {},
             )
         }
-        if (source.savedLists.isEmpty() && activeSource == null) {
+        if (source.savedLists.isEmpty()) {
             Text(
-                text = "Nicio listă salvată. Încarcă o sursă M3U, Xtream sau Stalker — " +
-                    "se salvează automat cu numele din câmpul NUME LISTĂ.",
+                text = if (activeSource == null) {
+                    "Nicio listă salvată. Încarcă o sursă M3U, Xtream sau Stalker — " +
+                        "se salvează automat cu numele din câmpul NUME LISTĂ."
+                } else {
+                    "Lista activă nu este încă salvată cu nume. Apasă SALVEAZĂ CURENTA " +
+                        "ca s-o păstrezi în LISTE SALVATE."
+                },
                 color = JarvisColors.textDim,
                 fontFamily = JarvisFontFamily,
                 fontSize = 10.sp,

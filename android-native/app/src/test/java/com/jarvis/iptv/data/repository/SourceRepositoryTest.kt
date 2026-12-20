@@ -596,6 +596,15 @@ class SourceRepositoryTest {
             original.id,
             repo.state.value.savedLists.first { it.name == "Local" }.id,
         )
+        assertEquals(
+            2,
+            repo.state.value.savedLists.map { it.source.sourceId }.distinct().size,
+        )
+
+        val copia = repo.state.value.savedLists.first { it.name == "Copia" }
+        assertTrue(repo.deleteSavedList(copia.id).isSuccess)
+        assertTrue(repo.state.value.source != null)
+        assertEquals(listOf("Local"), repo.state.value.savedLists.map { it.name })
     }
 
     @Test

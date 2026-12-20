@@ -102,8 +102,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
     var panelIndex by rememberSaveable { mutableStateOf(0) }
 
     val tabsRoute = currentRoute == null || currentRoute == ROUTE_TABS
-    val panelOpen = tabsRoute &&
-        (drawerState.currentValue == DrawerValue.Open || drawerState.targetValue == DrawerValue.Open)
+    val panelOpen = tabsRoute && drawerState.targetValue == DrawerValue.Open
     val panelTabKind = JarvisTab.entries.getOrNull(panelTabIndex)?.kind
     val panelGroups = remember(
         ui.source.channels,

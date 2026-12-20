@@ -166,11 +166,20 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
     }
 
     fun saveCurrentList() {
-        val name = _ui.value.draft.listName.trim().ifEmpty { null }
-        JarvisLog.i("UI saveCurrentList nameSet=${name != null}")
+        val requested = _ui.value.draft.listName.trim()
+        JarvisLog.i("UI saveCurrentList nameSet=${requested.isNotEmpty()}")
         viewModelScope.launch {
-            repo.saveCurrentList(name).onSuccess {
-                syncListNameFromActive()
+            repo.saveCurrentList(requested.ifEmpty { null }).onSuccess {
+                val saved = if (requested.isEmpty()) {
+                    repo.state.value.savedLists.maxByOrNull { it.updatedAt }
+                } else {
+                    repo.state.value.savedLists.firstOrNull {
+                        it.name.equals(requested, ignoreCase = true)
+                    }
+                }
+                if (saved != null && _ui.value.draft.listName.trim() != saved.name) {
+                    updateDraft { it.copy(listName = saved.name) }
+                }
                 showToast("Listă salvată")
             }.onFailure { error ->
                 JarvisLog.e("UI saveCurrentList failed", error)

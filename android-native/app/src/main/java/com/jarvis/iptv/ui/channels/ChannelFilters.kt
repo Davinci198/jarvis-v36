@@ -37,7 +37,7 @@ object ChannelFilters {
     fun groups(
         channels: List<Channel>,
         providerOrder: List<String> = emptyList(),
-    ): List<String> = listOf(ALL) + groupNames(channels, providerOrder)
+    ): List<String> = (listOf(ALL) + groupNames(channels, providerOrder)).distinct()
 
     fun groupCounts(channels: List<Channel>): Map<String, Int> {
         val counts = LinkedHashMap<String, Int>()

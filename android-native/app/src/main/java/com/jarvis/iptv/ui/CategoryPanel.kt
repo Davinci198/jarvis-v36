@@ -137,7 +137,7 @@ internal fun CategoryPanel(
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                itemsIndexed(groups, key = { _, group -> group }) { index, group ->
+                itemsIndexed(groups) { index, group ->
                     PanelRow(
                         label = groupLabel(group),
                         count = if (group == ChannelFilters.ALL) base.size else counts[group] ?: 0,

@@ -476,10 +476,15 @@ class SourceRepository(
                 updatedAt = now,
             )
         } else {
+            val listSource = if (existing.any { it.source.sourceId == source.sourceId }) {
+                cloneSourceWithNewId(source)
+            } else {
+                source
+            }
             SavedList(
                 id = newListId(),
                 name = name,
-                source = source,
+                source = listSource,
                 channelCount = channels.size,
                 createdAt = now,
                 updatedAt = now,
@@ -500,10 +505,17 @@ class SourceRepository(
     }
 
     private fun nextAutoListName(existing: List<SavedList>): String {
-        val used = existing.map { it.name.trim().lowercase() }.toSet()
+        val names = existing.map { it.name.trim() }
         var n = 1
-        while ("listă $n" in used) n += 1
+        while (names.any { it.equals("Listă $n", ignoreCase = true) }) n += 1
         return "Listă $n"
+    }
+
+    private fun cloneSourceWithNewId(source: SourceConfig): SourceConfig = when (source) {
+        is SourceConfig.M3uUrl -> source.copy(sourceId = newSourceId("local-m3u"))
+        is SourceConfig.M3uFile -> source.copy(sourceId = newSourceId("local-file"))
+        is SourceConfig.Xtream -> source.copy(sourceId = newSourceId("xtream"))
+        is SourceConfig.Stalker -> source.copy(sourceId = newSourceId("stalker"))
     }
 
     private fun newSourceId(prefix: String): String {
