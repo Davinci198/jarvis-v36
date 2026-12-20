@@ -49,6 +49,7 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.ui.channels.ChannelListScreen
 import com.jarvis.iptv.ui.channels.TvGlyph
 import com.jarvis.iptv.ui.components.FocusableButton
+import com.jarvis.iptv.ui.sources.SourcesScreen
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
 
@@ -99,7 +100,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
             ) {
                 composable(ROUTE_TABS) {
                     when (selectedTab) {
-                        JarvisTab.SRC -> SourcesPlaceholder()
+                        JarvisTab.SRC -> SourcesScreen(ui = ui, viewModel = viewModel)
                         else -> stateHolder.SaveableStateProvider(selectedTab.name) {
                             ChannelListScreen(
                                 kind = selectedTab.kind,
