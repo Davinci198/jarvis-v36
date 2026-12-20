@@ -9,6 +9,8 @@ import android.os.Build
 import android.provider.Settings
 import com.jarvis.iptv.util.JarvisLog
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class AndroidAppUpdater(
     context: Context,
@@ -37,7 +39,7 @@ class AndroidAppUpdater(
     override suspend fun downloadUpdate(
         info: UpdateInfo,
         onProgress: (Int) -> Unit,
-    ): Result<File> {
+    ): Result<File> = withContext(Dispatchers.IO) {
         updatesDir.mkdirs()
         val target = File(updatesDir, "jarvis-iptv-${info.versionCode}.apk")
         updatesDir.listFiles()?.forEach { file ->
@@ -45,7 +47,7 @@ class AndroidAppUpdater(
                 runCatching { file.delete() }
             }
         }
-        return client.downloadUpdate(info, target, onProgress)
+        client.downloadUpdate(info, target, onProgress)
     }
 
     override fun canInstallPackages(): Boolean =

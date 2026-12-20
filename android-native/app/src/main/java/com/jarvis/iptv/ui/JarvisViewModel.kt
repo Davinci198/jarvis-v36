@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import java.io.File
 
 class JarvisViewModel(
@@ -424,8 +426,11 @@ class JarvisViewModel(
         }
     }
 
-    private fun installDownloadedUpdate(updater: AppUpdater, info: UpdateInfo, file: File) {
-        updater.installUpdate(file, info.versionCode).onSuccess {
+    private suspend fun installDownloadedUpdate(updater: AppUpdater, info: UpdateInfo, file: File) {
+        val installResult = withContext(Dispatchers.IO) {
+            updater.installUpdate(file, info.versionCode)
+        }
+        installResult.onSuccess {
             _ui.update { state ->
                 state.copy(
                     update = state.update.copy(
