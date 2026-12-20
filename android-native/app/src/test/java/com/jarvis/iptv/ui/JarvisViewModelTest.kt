@@ -580,6 +580,7 @@ class JarvisViewModelTest {
 
         val episodes = vm.loadEpisodes(parent).getOrThrow()
         assertEquals(listOf(1, 2), episodes.map { it.episodeNumber })
+        assertEquals(episodes, vm.ui.value.activeSeriesEpisodes)
 
         val entry = WatchHistoryEntry(
             channelId = "stalker-series-6461:6461-s1-e2",
@@ -595,5 +596,9 @@ class JarvisViewModelTest {
         val resolved = vm.resolveHistoryEpisode(entry)
         assertEquals("stalker-series-6461:6461-s1-e2", resolved?.id)
         assertEquals("cmd-season-1", resolved?.cmd)
+        assertEquals(
+            listOf(1, 2),
+            vm.ui.value.activeSeriesEpisodes.map { it.episodeNumber },
+        )
     }
 }
