@@ -88,6 +88,7 @@ internal fun TvGuideScreen(
     val listState = rememberLazyListState()
     val drawerListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
+    // Clock tick is isolated to this screen's time-dependent UI; keep usage scoped to guide surfaces.
     val now = rememberClockMillis()
     val historyChannels = remember(history, channels) {
         ChannelHistory.recentLive(history, channels)
@@ -126,21 +127,6 @@ internal fun TvGuideScreen(
     )
     val focusedChannel = filtered.getOrNull(focusIndex)
     val focusedPrograms = epg.programsFor(focusedChannel)
-    val focusedEpgText = if (focusedChannel != null) {
-        TvGuideState.epgCellText(
-            channel = focusedChannel,
-            programs = focusedPrograms,
-            nowMs = now,
-            loading = epg.isLoadingFor(focusedChannel),
-        )
-    } else {
-        TvGuideState.EPG_EMPTY
-    }
-    val focusedSecondaryText = if (focusedChannel != null) {
-        TvGuideState.epgSecondaryText(focusedPrograms, now)
-    } else {
-        null
-    }
 
     LaunchedEffect(Unit) {
         onRequestEpg(null)
@@ -378,10 +364,10 @@ internal fun TvGuideScreen(
                 filteredCount = filtered.size,
                 selectedGroup = selectedGroup,
                 focusedChannel = focusedChannel,
-                epgText = focusedEpgText,
-                secondaryText = focusedSecondaryText,
+                focusedPrograms = focusedPrograms,
+                focusedLoading = epg.isLoadingFor(focusedChannel),
             )
-            TimelineBar(now = now)
+            TimelineBar()
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -418,6 +404,8 @@ internal fun TvGuideScreen(
                     }
                 }
             } else {
+                // Single 1Hz clock for the visible list rows instead of recomposing the whole screen.
+                val listNow = rememberClockMillis()
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -432,7 +420,7 @@ internal fun TvGuideScreen(
                             channel = item,
                             programs = epg.programsFor(item),
                             loading = epg.isLoadingFor(item),
-                            nowMs = now,
+                            nowMs = listNow,
                             focused = index == focusIndex,
                             current = item.id == activeChannelId,
                             onTap = {
@@ -584,9 +572,25 @@ private fun GuideHeader(
     filteredCount: Int,
     selectedGroup: String,
     focusedChannel: Channel?,
-    epgText: String,
-    secondaryText: String?,
+    focusedPrograms: List<EpgProgram>,
+    focusedLoading: Boolean,
 ) {
+    val now = rememberClockMillis()
+    val epgText = if (focusedChannel != null) {
+        TvGuideState.epgCellText(
+            channel = focusedChannel,
+            programs = focusedPrograms,
+            nowMs = now,
+            loading = focusedLoading,
+        )
+    } else {
+        TvGuideState.EPG_EMPTY
+    }
+    val secondaryText = if (focusedChannel != null) {
+        TvGuideState.epgSecondaryText(focusedPrograms, now)
+    } else {
+        null
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -674,7 +678,8 @@ private fun GuideHeader(
 }
 
 @Composable
-private fun TimelineBar(now: Long) {
+private fun TimelineBar() {
+    val now = rememberClockMillis()
     val date = remember(now / 60_000L) { TvGuideState.formatGuideDate(now) }
     val slots = remember(now / 60_000L) { TvGuideState.timelineLabels(now) }
     Row(
