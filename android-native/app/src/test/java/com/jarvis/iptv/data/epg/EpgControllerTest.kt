@@ -175,6 +175,32 @@ class EpgControllerTest {
     }
 
     @Test
+    fun prepareSameSourceAndChannelsKeepsStateAndCache() = runTest {
+        val remote = FakeRemote().apply {
+            playlistUrls = listOf("http://epg.test/guide.xml")
+            xmltvByTvg = mapOf("pro.ro" to listOf(program("Știri")))
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val live = channel("live-1", tvgId = "pro.ro")
+        val source = SourceConfig.M3uUrl("http://list.test/list.m3u", null, "src-1")
+        val channels = listOf(live)
+
+        controller.prepare(source, channels)
+        controller.request(null)
+        advanceUntilIdle()
+        assertEquals(EpgStatus.READY, controller.state.value.status)
+        assertEquals(1, controller.state.value.programsFor(live).size)
+
+        controller.prepare(source, channels)
+        assertEquals(EpgStatus.READY, controller.state.value.status)
+        assertEquals(1, controller.state.value.programsFor(live).size)
+
+        controller.request(null)
+        advanceUntilIdle()
+        assertEquals(1, remote.xmltvCalls)
+    }
+
+    @Test
     fun prepareNewSourceClearsPreviousState() = runTest {
         val remote = FakeRemote().apply {
             playlistUrls = listOf("http://epg.test/guide.xml")
