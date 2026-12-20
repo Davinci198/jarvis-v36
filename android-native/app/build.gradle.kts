@@ -19,14 +19,24 @@ android {
         versionName = "55.0.0"
     }
 
+    val releaseStorePath = System.getenv("JARVIS_KEYSTORE_PATH")
+    val releaseStorePassword = System.getenv("JARVIS_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = System.getenv("JARVIS_KEY_ALIAS")
+    val releaseKeyPassword = System.getenv("JARVIS_KEY_PASSWORD")
+    val hasReleaseSigning = listOf(
+        releaseStorePath,
+        releaseStorePassword,
+        releaseKeyAlias,
+        releaseKeyPassword,
+    ).all { !it.isNullOrBlank() }
+
     signingConfigs {
-        val storePath = System.getenv("JARVIS_KEYSTORE_PATH")
-        if (!storePath.isNullOrBlank()) {
+        if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(storePath)
-                storePassword = System.getenv("JARVIS_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("JARVIS_KEY_ALIAS")
-                keyPassword = System.getenv("JARVIS_KEY_PASSWORD")
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
             }
         }
     }
@@ -39,8 +49,17 @@ android {
                 "proguard-rules.pro"
             )
             signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
         }
+    }
+
+    val releaseTaskRequested = gradle.startParameter.taskNames.any {
+        it.contains("Release", ignoreCase = true)
+    }
+    if (releaseTaskRequested && !hasReleaseSigning) {
+        throw org.gradle.api.GradleException(
+            "Missing JARVIS_KEYSTORE_* for release signing. " +
+                "Set JARVIS_KEYSTORE_PATH, JARVIS_KEYSTORE_PASSWORD, JARVIS_KEY_ALIAS, JARVIS_KEY_PASSWORD."
+        )
     }
 
     compileOptions {
