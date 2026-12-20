@@ -73,7 +73,12 @@ private val PanelShape = RoundedCornerShape(6.dp)
 private val FieldShape = RoundedCornerShape(4.dp)
 
 @Composable
-fun SourcesScreen(ui: JarvisUiState, viewModel: JarvisViewModel) {
+fun SourcesScreen(
+    ui: JarvisUiState,
+    viewModel: JarvisViewModel,
+    onOpenMenu: () -> Unit = {},
+    onTextFieldFocusChanged: (Boolean) -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var fileToast by remember { mutableStateOf<String?>(null) }
@@ -130,7 +135,7 @@ fun SourcesScreen(ui: JarvisUiState, viewModel: JarvisViewModel) {
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item { SourcesHeader() }
+            item { SourcesHeader(onOpenMenu = onOpenMenu) }
             item {
                 ActiveCachePanel(
                     source = ui.source,
@@ -164,6 +169,7 @@ fun SourcesScreen(ui: JarvisUiState, viewModel: JarvisViewModel) {
                                     ?: "Nu există un selector de fișiere pe acest dispozitiv."
                             }
                         },
+                        onFieldFocusChanged = onTextFieldFocusChanged,
                     )
 
                     SourceMode.XTREAM -> XtreamForm(
@@ -174,6 +180,7 @@ fun SourcesScreen(ui: JarvisUiState, viewModel: JarvisViewModel) {
                         onUsernameChange = viewModel::onUsernameChange,
                         onPasswordChange = viewModel::onPasswordChange,
                         onSubmit = viewModel::submit,
+                        onFieldFocusChanged = onTextFieldFocusChanged,
                     )
 
                     SourceMode.STALKER -> StalkerForm(
@@ -183,6 +190,7 @@ fun SourcesScreen(ui: JarvisUiState, viewModel: JarvisViewModel) {
                         onPortalChange = viewModel::onPortalChange,
                         onMacChange = viewModel::onMacChange,
                         onSubmit = viewModel::submit,
+                        onFieldFocusChanged = onTextFieldFocusChanged,
                     )
                 }
             }
@@ -201,9 +209,22 @@ fun SourcesScreen(ui: JarvisUiState, viewModel: JarvisViewModel) {
 }
 
 @Composable
-private fun SourcesHeader() {
+private fun SourcesHeader(onOpenMenu: () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            FocusableHudButton(
+                onClick = onOpenMenu,
+                modifier = Modifier.height(36.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp),
+            ) {
+                Text(
+                    text = "☰",
+                    color = JarvisColors.accent,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 15.sp,
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
             Box(
                 modifier = Modifier
                     .size(8.dp)
@@ -213,7 +234,7 @@ private fun SourcesHeader() {
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = "JARVIS // SOURCES",
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f),
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
                 fontSize = 15.sp,
@@ -423,6 +444,7 @@ private fun M3uForm(
     onMacChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onPickFile: () -> Unit,
+    onFieldFocusChanged: (Boolean) -> Unit,
 ) {
     val macInvalid = draft.m3uMac.isNotBlank() && !MAC_REGEX.matches(draft.m3uMac.trim())
     FormCard {
@@ -432,6 +454,7 @@ private fun M3uForm(
             onValueChange = onUrlChange,
             placeholder = "https://example.com/playlist.m3u",
             keyboardType = KeyboardType.Uri,
+            onFocusChanged = onFieldFocusChanged,
         )
         FieldLabel("MAC ADDRESS (OPȚIONAL PENTRU M3U CU MAC)")
         HudTextField(
@@ -440,6 +463,7 @@ private fun M3uForm(
             placeholder = "00:1A:79:12:34:56",
             capitalization = KeyboardCapitalization.Characters,
             isError = macInvalid,
+            onFocusChanged = onFieldFocusChanged,
         )
         if (macInvalid) {
             ValidationError("MAC invalid (format AA:BB:CC:DD:EE:FF)")
@@ -491,6 +515,7 @@ private fun XtreamForm(
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onSubmit: () -> Unit,
+    onFieldFocusChanged: (Boolean) -> Unit,
 ) {
     FormCard {
         FieldLabel("XTREAM HOST")
@@ -499,12 +524,14 @@ private fun XtreamForm(
             onValueChange = onHostChange,
             placeholder = "http://server.tld:8080",
             keyboardType = KeyboardType.Uri,
+            onFocusChanged = onFieldFocusChanged,
         )
         FieldLabel("USERNAME")
         HudTextField(
             value = draft.username,
             onValueChange = onUsernameChange,
             placeholder = "user",
+            onFocusChanged = onFieldFocusChanged,
         )
         FieldLabel("PASSWORD")
         HudTextField(
@@ -513,6 +540,7 @@ private fun XtreamForm(
             placeholder = "••••••••",
             keyboardType = KeyboardType.Password,
             visualTransformation = PasswordVisualTransformation(),
+            onFocusChanged = onFieldFocusChanged,
         )
         FormHint("Datele de acces rămân doar pe acest dispozitiv, criptate.")
         LoadButton(
@@ -532,6 +560,7 @@ private fun StalkerForm(
     onPortalChange: (String) -> Unit,
     onMacChange: (String) -> Unit,
     onSubmit: () -> Unit,
+    onFieldFocusChanged: (Boolean) -> Unit,
 ) {
     val macInvalid = draft.mac.isNotBlank() && !MAC_REGEX.matches(draft.mac.trim())
     FormCard {
@@ -541,6 +570,7 @@ private fun StalkerForm(
             onValueChange = onPortalChange,
             placeholder = "http://portal.exemplu.ro:8080/c/",
             keyboardType = KeyboardType.Uri,
+            onFocusChanged = onFieldFocusChanged,
         )
         FieldLabel("MAC ADDRESS")
         HudTextField(
@@ -549,6 +579,7 @@ private fun StalkerForm(
             placeholder = "00:1A:79:12:34:56",
             capitalization = KeyboardCapitalization.Characters,
             isError = macInvalid,
+            onFocusChanged = onFieldFocusChanged,
         )
         if (macInvalid) {
             ValidationError("MAC invalid (format AA:BB:CC:DD:EE:FF)")
@@ -625,11 +656,14 @@ private fun HudTextField(
     keyboardType: KeyboardType = KeyboardType.Text,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     isError: Boolean = false,
+    onFocusChanged: (Boolean) -> Unit = {},
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { onFocusChanged(it.isFocused) },
         singleLine = true,
         placeholder = {
             Text(
