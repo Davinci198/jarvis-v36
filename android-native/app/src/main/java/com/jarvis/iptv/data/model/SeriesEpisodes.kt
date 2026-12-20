@@ -7,6 +7,18 @@ data class SeriesEpisode(
     val channel: Channel,
 )
 
+data class SeasonEpisodes(
+    val seasonNumber: Int,
+    val episodes: List<SeriesEpisode>,
+)
+
+fun seasonsForEpisodes(episodes: List<SeriesEpisode>): List<SeasonEpisodes> = emptyList()
+
+fun resolveSelectedSeason(
+    seasons: List<SeasonEpisodes>,
+    selectedSeason: Int?,
+): Int? = null
+
 fun seriesEpisodeName(
     seriesName: String,
     season: Int,
