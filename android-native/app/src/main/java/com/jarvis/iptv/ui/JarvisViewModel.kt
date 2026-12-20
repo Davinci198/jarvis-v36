@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 
 class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
     private enum class DraftField {
-        MODE, M3U_URL, M3U_MAC, HOST, USERNAME, PASSWORD, PORTAL, MAC,
+        MODE, M3U_URL, M3U_MAC, HOST, USERNAME, PASSWORD, PORTAL, MAC, LIST_NAME,
     }
 
     private val _ui = MutableStateFlow(JarvisUiState())
@@ -87,6 +87,11 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
         updateDraft { it.copy(mac = v) }
     }
 
+    fun onListNameChange(v: String) {
+        markTouched(DraftField.LIST_NAME)
+        updateDraft { it.copy(listName = v.take(60)) }
+    }
+
     private fun markTouched(field: DraftField) {
         if (!_ui.value.draft.formReady) touchedBeforeHydration += field
     }
@@ -101,6 +106,7 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
         draftSaveJob?.cancel()
         viewModelScope.launch {
             persistDraft(snapshot.toFormDraft())
+            val listName = snapshot.listName.trim().ifEmpty { null }
             val result = when (snapshot.mode) {
                 SourceMode.M3U_URL -> {
                     val url = snapshot.m3uUrl.trim()
@@ -108,7 +114,7 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
                         showToast("Introdu URL-ul playlist-ului M3U.")
                         return@launch
                     }
-                    repo.loadM3uUrl(url, snapshot.m3uMac.trim().ifEmpty { null })
+                    repo.loadM3uUrl(url, snapshot.m3uMac.trim().ifEmpty { null }, listName)
                 }
 
                 SourceMode.XTREAM -> {
@@ -119,7 +125,7 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
                         showToast("Completează host, utilizator și parola Xtream.")
                         return@launch
                     }
-                    repo.loadXtream(host, username, password)
+                    repo.loadXtream(host, username, password, listName)
                 }
 
                 SourceMode.STALKER -> {
@@ -129,10 +135,11 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
                         showToast("Completează portalul și un MAC valid (AA:BB:CC:DD:EE:FF).")
                         return@launch
                     }
-                    repo.loadStalker(portal, mac)
+                    repo.loadStalker(portal, mac, listName)
                 }
             }
             result.onSuccess {
+                syncListNameFromActive()
                 showToast("Playlist loaded")
                 JarvisLog.i("UI submit success mode=${snapshot.mode}")
             }.onFailure { error ->
@@ -145,14 +152,78 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
     fun loadM3uFile(content: String) {
         JarvisLog.i("UI loadM3uFile chars=${content.length}")
         viewModelScope.launch {
-            val result = repo.loadM3uRaw(content)
+            val listName = _ui.value.draft.listName.trim().ifEmpty { null }
+            val result = repo.loadM3uRaw(content, listName)
             result.onSuccess {
+                syncListNameFromActive()
                 showToast("Playlist loaded")
                 JarvisLog.i("SOURCES loaded mode=M3U_FILE")
             }.onFailure { error ->
                 JarvisLog.e("UI loadM3uFile failed", error)
                 showToast(error.message ?: "Fișierul M3U nu a putut fi încărcat.")
             }
+        }
+    }
+
+    fun saveCurrentList() {
+        val name = _ui.value.draft.listName.trim().ifEmpty { null }
+        JarvisLog.i("UI saveCurrentList nameSet=${name != null}")
+        viewModelScope.launch {
+            repo.saveCurrentList(name).onSuccess {
+                syncListNameFromActive()
+                showToast("Listă salvată")
+            }.onFailure { error ->
+                JarvisLog.e("UI saveCurrentList failed", error)
+                showToast(error.message ?: "Lista nu a putut fi salvată.")
+            }
+        }
+    }
+
+    fun activateSavedList(id: String) {
+        JarvisLog.i("UI activateSavedList id=$id")
+        viewModelScope.launch {
+            repo.activateSavedList(id).onSuccess {
+                val list = repo.state.value.savedLists.firstOrNull { it.id == id }
+                if (list != null) {
+                    val prefilled = prefillFromSource(list.source).copy(
+                        listName = list.name,
+                        formReady = _ui.value.draft.formReady,
+                    )
+                    updateDraft { prefilled }
+                }
+                showToast(if (list != null) "Listă activată: ${list.name}" else "Listă activată")
+            }.onFailure { error ->
+                JarvisLog.e("UI activateSavedList failed", error)
+                showToast(error.message ?: "Lista nu a putut fi activată.")
+            }
+        }
+    }
+
+    fun deleteSavedList(id: String) {
+        JarvisLog.i("UI deleteSavedList id=$id")
+        viewModelScope.launch {
+            repo.deleteSavedList(id).onSuccess {
+                showToast("Listă ștearsă")
+            }.onFailure { error ->
+                JarvisLog.e("UI deleteSavedList failed", error)
+                showToast(error.message ?: "Lista nu a putut fi ștearsă.")
+            }
+        }
+    }
+
+    private fun syncListNameFromActive() {
+        val state = repo.state.value
+        val source = state.source ?: return
+        val current = _ui.value.draft.listName.trim()
+        val matching = state.savedLists.filter { it.source.sourceId == source.sourceId }
+        val saved = if (current.isNotEmpty()) {
+            matching.firstOrNull { it.name.equals(current, ignoreCase = true) }
+                ?: matching.maxByOrNull { it.updatedAt }
+        } else {
+            matching.maxByOrNull { it.updatedAt }
+        } ?: return
+        if (current != saved.name) {
+            updateDraft { it.copy(listName = saved.name) }
         }
     }
 
@@ -199,6 +270,7 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
                 password = stored.password,
                 portal = stored.portal,
                 mac = stored.mac,
+                listName = stored.listName,
             )
         } else {
             prefillFromSource(repo.state.value.source)
@@ -231,6 +303,7 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
         if (DraftField.PASSWORD in touchedBeforeHydration) merged = merged.copy(password = edited.password)
         if (DraftField.PORTAL in touchedBeforeHydration) merged = merged.copy(portal = edited.portal)
         if (DraftField.MAC in touchedBeforeHydration) merged = merged.copy(mac = edited.mac)
+        if (DraftField.LIST_NAME in touchedBeforeHydration) merged = merged.copy(listName = edited.listName)
         return merged
     }
 
@@ -312,6 +385,7 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
         password = password,
         portal = portal,
         mac = mac,
+        listName = listName,
     )
 
     private companion object {

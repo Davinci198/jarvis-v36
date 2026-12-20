@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
+import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.data.repository.SourceState
 import com.jarvis.iptv.ui.DraftState
 import com.jarvis.iptv.ui.JarvisUiState
@@ -144,6 +145,13 @@ fun SourcesScreen(
                 )
             }
             item {
+                ListNameField(
+                    value = ui.draft.listName,
+                    onValueChange = viewModel::onListNameChange,
+                    onFocusChanged = onTextFieldFocusChanged,
+                )
+            }
+            item {
                 ModeSelector(
                     mode = ui.draft.mode,
                     onModeChange = viewModel::onModeChange,
@@ -197,6 +205,16 @@ fun SourcesScreen(
             ui.source.error?.let { message ->
                 item { ErrorBox(message = message) }
             }
+            item {
+                SavedListsPanel(
+                    source = ui.source,
+                    listName = ui.draft.listName,
+                    busy = busy,
+                    onSaveCurrent = viewModel::saveCurrentList,
+                    onActivate = viewModel::activateSavedList,
+                    onDelete = viewModel::deleteSavedList,
+                )
+            }
         }
 
         if (shownToast != null) {
@@ -204,6 +222,228 @@ fun SourcesScreen(
                 message = shownToast,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+        }
+    }
+}
+
+@Composable
+private fun ListNameField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        FieldLabel("NUME LISTĂ (OPȚIONAL)")
+        Spacer(modifier = Modifier.height(4.dp))
+        HudTextField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = "ex: Netflix / Digi / Test",
+            onFocusChanged = onFocusChanged,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        FormHint(
+            "La încărcare, lista se salvează automat cu acest nume. Dacă e gol primește " +
+                "un nume automat (Listă 1, Listă 2...). Același nume actualizează lista existentă.",
+        )
+    }
+}
+
+@Composable
+private fun SavedListsPanel(
+    source: SourceState,
+    listName: String,
+    busy: Boolean,
+    onSaveCurrent: () -> Unit,
+    onActivate: (String) -> Unit,
+    onDelete: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(PanelShape)
+            .background(JarvisColors.bgPanel)
+            .border(1.dp, JarvisColors.border, PanelShape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "LISTE SALVATE",
+            color = JarvisColors.accent,
+            fontFamily = JarvisFontFamily,
+            fontSize = 10.sp,
+            letterSpacing = 2.sp,
+        )
+        val activeSource = source.source
+        val hasActive = activeSource != null && source.channels.isNotEmpty()
+        if (hasActive) {
+            val trimmedName = listName.trim()
+            FocusableHudButton(
+                onClick = onSaveCurrent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp),
+                enabled = !busy,
+                filled = true,
+            ) {
+                Text(
+                    text = if (trimmedName.isEmpty()) {
+                        "SALVEAZĂ CURENTA"
+                    } else {
+                        "SALVEAZĂ „${trimmedName.take(28)}”"
+                    },
+                    color = JarvisColors.bg,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        val activeInSaved = activeSource != null &&
+            source.savedLists.any { it.source.sourceId == activeSource.sourceId }
+        if (activeSource != null && !activeInSaved) {
+            SavedListCard(
+                name = "Listă activă",
+                source = activeSource,
+                channelCount = source.channels.size,
+                active = true,
+                canActivate = false,
+                canDelete = false,
+                busy = busy,
+                onActivate = {},
+                onDelete = {},
+            )
+        }
+        if (source.savedLists.isEmpty() && activeSource == null) {
+            Text(
+                text = "Nicio listă salvată. Încarcă o sursă M3U, Xtream sau Stalker — " +
+                    "se salvează automat cu numele din câmpul NUME LISTĂ.",
+                color = JarvisColors.textDim,
+                fontFamily = JarvisFontFamily,
+                fontSize = 10.sp,
+                lineHeight = 15.sp,
+            )
+        }
+        source.savedLists.forEach { list ->
+            val isActive = activeSource != null && list.source.sourceId == activeSource.sourceId
+            SavedListCard(
+                name = list.name,
+                source = list.source,
+                channelCount = list.channelCount,
+                active = isActive,
+                canActivate = !isActive,
+                canDelete = true,
+                busy = busy,
+                onActivate = { onActivate(list.id) },
+                onDelete = { onDelete(list.id) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SavedListCard(
+    name: String,
+    source: SourceConfig,
+    channelCount: Int,
+    active: Boolean,
+    canActivate: Boolean,
+    canDelete: Boolean,
+    busy: Boolean,
+    onActivate: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(FieldShape)
+            .background(if (active) JarvisColors.accent.copy(alpha = 0.07f) else JarvisColors.bg)
+            .border(
+                1.dp,
+                if (active) JarvisColors.accentDim else JarvisColors.border,
+                FieldShape,
+            )
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = name,
+                modifier = Modifier.weight(1f),
+                color = JarvisColors.text,
+                fontFamily = JarvisFontFamily,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (active) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "● ACTIVĂ",
+                    color = JarvisColors.accent,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.sp,
+                )
+            }
+        }
+        Text(
+            text = listTargetLabel(source),
+            color = JarvisColors.textDim,
+            fontFamily = JarvisFontFamily,
+            fontSize = 10.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = "$channelCount canale",
+            color = JarvisColors.textMuted,
+            fontFamily = JarvisFontFamily,
+            fontSize = 10.sp,
+        )
+        if (canActivate || canDelete) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (canActivate) {
+                    FocusableHudButton(
+                        onClick = onActivate,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp),
+                        enabled = !busy,
+                    ) {
+                        Text(
+                            text = "ACTIVEAZĂ",
+                            color = JarvisColors.accent,
+                            fontFamily = JarvisFontFamily,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.sp,
+                        )
+                    }
+                }
+                if (canDelete) {
+                    FocusableHudButton(
+                        onClick = onDelete,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp),
+                        enabled = !busy,
+                        accent = JarvisColors.red,
+                    ) {
+                        Text(
+                            text = "ȘTERGE",
+                            color = JarvisColors.red,
+                            fontFamily = JarvisFontFamily,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.sp,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -876,6 +1116,13 @@ private fun ToastOverlay(
             textAlign = TextAlign.Center,
         )
     }
+}
+
+private fun listTargetLabel(source: SourceConfig): String = when (source) {
+    is SourceConfig.M3uUrl -> "M3U · ${UrlSafety.maskUrl(source.url)}"
+    is SourceConfig.M3uFile -> "M3U · FIȘIER LOCAL"
+    is SourceConfig.Xtream -> "XTREAM · ${UrlSafety.maskUrl(source.host)}"
+    is SourceConfig.Stalker -> "STALKER · ${UrlSafety.maskMac(source.mac)} · ${UrlSafety.maskUrl(source.portal)}"
 }
 
 private fun sourceLabel(source: SourceConfig): String = when (source) {
