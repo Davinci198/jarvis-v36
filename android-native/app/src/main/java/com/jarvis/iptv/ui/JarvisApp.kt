@@ -49,6 +49,7 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.ui.channels.ChannelListScreen
 import com.jarvis.iptv.ui.channels.TvGlyph
 import com.jarvis.iptv.ui.components.FocusableButton
+import com.jarvis.iptv.ui.player.PlayerScreen
 import com.jarvis.iptv.ui.sources.SourcesScreen
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
@@ -121,11 +122,19 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                     }
                 }
                 composable(ROUTE_PLAYER) {
-                    // Placeholder until the real PlayerScreen is wired in Task 10.
-                    PlayerPlaceholder(
-                        channel = ui.activeChannel,
-                        onBack = { navController.popBackStack() },
-                    )
+                    val channel = ui.activeChannel
+                    if (channel != null) {
+                        PlayerScreen(
+                            viewModel = viewModel,
+                            channel = channel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    } else {
+                        PlayerPlaceholder(
+                            channel = null,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
                 }
             }
         }
@@ -296,7 +305,7 @@ private fun PlayerPlaceholder(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "PLAYER MODULE PENDING",
+            text = "NO CHANNEL SELECTED",
             color = JarvisColors.textMuted,
             fontFamily = JarvisFontFamily,
             fontSize = 11.sp,
@@ -306,7 +315,7 @@ private fun PlayerPlaceholder(
         Spacer(Modifier.height(24.dp))
         FocusableButton(onClick = onBack) {
             Text(
-                text = "← BACK",
+                text = "← RETURN",
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
                 fontSize = 13.sp,
