@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -37,8 +38,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.SeasonEpisodes
 import com.jarvis.iptv.data.model.SeriesEpisode
-import com.jarvis.iptv.data.model.groupEpisodesBySeason
+import com.jarvis.iptv.data.model.resolveSelectedSeason
+import com.jarvis.iptv.data.model.seasonsForEpisodes
 import com.jarvis.iptv.ui.components.FocusableButton
 import com.jarvis.iptv.ui.components.FocusableCard
 import com.jarvis.iptv.ui.theme.JarvisColors
@@ -61,10 +64,32 @@ fun SeriesEpisodesScreen(
 ) {
     var state by remember(series.id) { mutableStateOf<EpisodesState>(EpisodesState.Loading) }
     var attempt by remember(series.id) { mutableIntStateOf(0) }
+    var selectedSeasonRaw by rememberSaveable(series.id) { mutableStateOf(0) }
+    val selectedSeason = selectedSeasonRaw.takeIf { it > 0 }
     val backFocus = remember { FocusRequester() }
-    val firstEpisodeFocus = remember { FocusRequester() }
+    val firstItemFocus = remember { FocusRequester() }
 
-    BackHandler { onBack() }
+    val seasons = remember(state) {
+        (state as? EpisodesState.Ready)?.let { seasonsForEpisodes(it.episodes) }.orEmpty()
+    }
+    val activeSeason = resolveSelectedSeason(seasons, selectedSeason)
+    val activeEpisodes = if (activeSeason == null) {
+        emptyList()
+    } else {
+        seasons.firstOrNull { it.seasonNumber == activeSeason }?.episodes.orEmpty()
+    }
+    val seasonPicker = seasons.size > 1 && activeSeason == null
+    val canReturnToSeasons = seasons.size > 1 && activeSeason != null
+
+    fun goBack() {
+        if (canReturnToSeasons) {
+            selectedSeasonRaw = 0
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler { goBack() }
 
     LaunchedEffect(series.id, attempt) {
         state = EpisodesState.Loading
@@ -79,11 +104,11 @@ fun SeriesEpisodesScreen(
         )
     }
 
-    LaunchedEffect(state) {
+    LaunchedEffect(state, activeSeason) {
         when (state) {
             is EpisodesState.Ready -> {
                 withFrameNanos { }
-                runCatching { firstEpisodeFocus.requestFocus() }
+                runCatching { firstItemFocus.requestFocus() }
             }
 
             else -> {
@@ -137,12 +162,12 @@ fun SeriesEpisodesScreen(
                     Spacer(Modifier.width(10.dp))
                 }
                 FocusableButton(
-                    onClick = onBack,
+                    onClick = { goBack() },
                     modifier = Modifier.focusRequester(backFocus),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = "ÎNAPOI",
+                        text = if (canReturnToSeasons) "SEZOANE" else "ÎNAPOI",
                         color = JarvisColors.accent,
                         fontFamily = JarvisFontFamily,
                         fontSize = 10.sp,
@@ -160,8 +185,14 @@ fun SeriesEpisodesScreen(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
+            val subtitle = when {
+                state !is EpisodesState.Ready -> "EPISOADE"
+                seasonPicker -> "ALEGE UN SEZON · ${seasons.size} SEZOANE"
+                activeSeason != null -> "SEZONUL $activeSeason · ${activeEpisodes.size} EPISOADE"
+                else -> "EPISOADE"
+            }
             Text(
-                text = "EPISOADE",
+                text = subtitle,
                 color = JarvisColors.textDim,
                 fontFamily = JarvisFontFamily,
                 fontSize = 11.sp,
@@ -251,24 +282,44 @@ fun SeriesEpisodesScreen(
             }
 
             is EpisodesState.Ready -> {
-                val grouped = remember(current.episodes) {
-                    groupEpisodesBySeason(current.episodes)
-                }
-                val firstKey = grouped.firstOrNull()?.let { (season, list) ->
-                    season to list.firstOrNull()?.channel?.id
-                }
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 12.dp,
-                        end = 12.dp,
-                        top = 8.dp,
-                        bottom = 24.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    for ((season, seasonEpisodes) in grouped) {
-                        item(key = "season-$season") {
+                if (seasonPicker) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = 8.dp,
+                            bottom = 24.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(
+                            seasons,
+                            key = { _, season -> "season-${season.seasonNumber}" },
+                        ) { index, season ->
+                            SeasonCard(
+                                season = season,
+                                onClick = { selectedSeasonRaw = season.seasonNumber },
+                                modifier = if (index == 0) {
+                                    Modifier.focusRequester(firstItemFocus)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                        }
+                    }
+                } else if (activeSeason != null) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = 8.dp,
+                            bottom = 24.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        item(key = "season-header-$activeSeason") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -276,7 +327,7 @@ fun SeriesEpisodesScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "SEZONUL $season",
+                                    text = "SEZONUL $activeSeason",
                                     color = JarvisColors.accent,
                                     fontFamily = JarvisFontFamily,
                                     fontSize = 12.sp,
@@ -285,7 +336,7 @@ fun SeriesEpisodesScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "${seasonEpisodes.size} EPISOADE",
+                                    text = "${activeEpisodes.size} EPISOADE",
                                     color = JarvisColors.textDim,
                                     fontFamily = JarvisFontFamily,
                                     fontSize = 10.sp,
@@ -294,16 +345,14 @@ fun SeriesEpisodesScreen(
                             }
                         }
                         itemsIndexed(
-                            seasonEpisodes,
+                            activeEpisodes,
                             key = { _, episode -> episode.channel.id },
-                        ) { _, episode ->
-                            val isFirst = firstKey?.first == season &&
-                                firstKey?.second == episode.channel.id
+                        ) { index, episode ->
                             EpisodeCard(
                                 episode = episode,
                                 onClick = { onPlay(episode.channel) },
-                                modifier = if (isFirst) {
-                                    Modifier.focusRequester(firstEpisodeFocus)
+                                modifier = if (index == 0) {
+                                    Modifier.focusRequester(firstItemFocus)
                                 } else {
                                     Modifier
                                 },
@@ -312,6 +361,58 @@ fun SeriesEpisodesScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SeasonCard(
+    season: SeasonEpisodes,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FocusableCard(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "S${season.seasonNumber.toString().padStart(2, '0')}",
+                color = JarvisColors.accent,
+                fontFamily = JarvisFontFamily,
+                fontSize = 12.sp,
+                letterSpacing = 1.sp,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "SEZONUL ${season.seasonNumber}",
+                    color = JarvisColors.text,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "${season.episodes.size} EPISOADE",
+                    color = JarvisColors.textDim,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "›",
+                color = JarvisColors.accent,
+                fontFamily = JarvisFontFamily,
+                fontSize = 18.sp,
+            )
         }
     }
 }

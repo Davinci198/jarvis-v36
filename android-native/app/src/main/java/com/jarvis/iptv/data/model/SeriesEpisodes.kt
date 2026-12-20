@@ -12,12 +12,25 @@ data class SeasonEpisodes(
     val episodes: List<SeriesEpisode>,
 )
 
-fun seasonsForEpisodes(episodes: List<SeriesEpisode>): List<SeasonEpisodes> = emptyList()
+fun seasonsForEpisodes(episodes: List<SeriesEpisode>): List<SeasonEpisodes> =
+    episodes.groupBy { it.seasonNumber }
+        .toSortedMap()
+        .map { (season, list) ->
+            SeasonEpisodes(
+                seasonNumber = season,
+                episodes = list.sortedBy { it.episodeNumber },
+            )
+        }
 
 fun resolveSelectedSeason(
     seasons: List<SeasonEpisodes>,
     selectedSeason: Int?,
-): Int? = null
+): Int? = when {
+    seasons.isEmpty() -> null
+    seasons.size == 1 -> seasons.first().seasonNumber
+    selectedSeason != null && seasons.any { it.seasonNumber == selectedSeason } -> selectedSeason
+    else -> null
+}
 
 fun seriesEpisodeName(
     seriesName: String,
@@ -31,6 +44,4 @@ fun seriesEpisodeName(
 }
 
 fun groupEpisodesBySeason(episodes: List<SeriesEpisode>): List<Pair<Int, List<SeriesEpisode>>> =
-    episodes.groupBy { it.seasonNumber }
-        .toSortedMap()
-        .map { (season, list) -> season to list.sortedBy { it.episodeNumber } }
+    seasonsForEpisodes(episodes).map { it.seasonNumber to it.episodes }

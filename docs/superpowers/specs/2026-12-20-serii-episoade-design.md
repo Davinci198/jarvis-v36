@@ -18,7 +18,8 @@
 - `SourceRepository.loadEpisodes(series)` construiește `SeriesEpisode` cu `Channel` redabil:
   - Stalker: `id="stalker-series-<seriesId>-s<sezon>-e<episod>"`, `name="<serial> · S01E01"`, `cmd=cmd sezon`, `stalker=true`, fără URL.
   - Xtream: `id="series-<seriesId>-s<sezon>-e<episod>"`, nume cu titlul episodului dacă există, `url` direct.
-- UI: cardul de serial deschide `SeriesEpisodesScreen` (rută `series`): încărcare, listă grupată pe sezoane, `S01E01` + titlu/episod, buton `ÎNAPOI`, stări `SERIE FĂRĂ EPISOADE` / `EPISOADE INDISPONIBILE` + `REÎNCEARCĂ`. Primul episod primește focusul.
+- UI: cardul de serial deschide `SeriesEpisodesScreen` (rută `series`): încărcare, `S01E01` + titlu/episod, buton `ÎNAPOI`, stări `SERIE FĂRĂ EPISOADE` / `EPISOADE INDISPONIBILE` + `REÎNCEARCĂ`.
+  - Dacă serialul are mai multe sezoane, se afișează mai întâi lista de sezoane (`SEZONUL N · M EPISOADE`); alegerea unui sezon afișează doar episoadele acelui sezon, iar butonul `SEZOANE` / Back revine la lista de sezoane. Dacă are un singur sezon, episoadele apar direct. Primul element (sezon sau episod) primește focusul.
 - Alegerea unui episod apelează `playChannel` (deci intră în istoric) și navighează la player.
 - Zapping în player: pentru un episod de serial lista de zapping conține doar episodul activ (cardurile părinte nu sunt redabile direct).
 - Istoric: `WatchHistoryEntry` salvează `seriesId`, `seasonNumber`, `episodeNumber` (fără URL/cmd/credențiale). La apăsarea unei intrări de episod, `resolveHistoryEpisode` reîncarcă episoadele din sursa activă și pornește episodul corespunzător.
@@ -31,4 +32,4 @@
 ## Constraints
 - Doar Android nativ Kotlin/Compose; fără modificări în `frontend/` / `backend/`.
 - Build/test doar în GitHub Actions; verificare pe dispozitive prin ADB.
-- Versiune nouă: `46.0.0` / `versionCode 46` (build 45 a fost instalat pe TV, dar a eșuat pe canalele cache-uite fără `seriesId`).
+- Versiune nouă: `47.0.0` / `versionCode 47` (build 45 a eșuat pe canalele cache-uite fără `seriesId`, rezolvat în 46; build 47 aduce selectarea pe sezoane).
