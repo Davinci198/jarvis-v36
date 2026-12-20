@@ -1164,4 +1164,22 @@ class SourceRepositoryTest {
 
         assertEquals(listOf(list), repo.state.value.savedLists)
     }
+
+    @Test
+    fun concurrentSaveCurrentListKeepsConsistentSavedLists() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/list.m3u", null).isSuccess)
+
+        val j1 = kotlinx.coroutines.launch { repo.saveCurrentList("A") }
+        val j2 = kotlinx.coroutines.launch { repo.saveCurrentList("B") }
+        j1.join()
+        j2.join()
+        advanceUntilIdle()
+
+        val names = repo.state.value.savedLists.map { it.name }.sorted()
+        assertEquals(listOf("A", "B"), names)
+        assertEquals(names, storage.data.savedLists.map { it.name }.sorted())
+    }
 }

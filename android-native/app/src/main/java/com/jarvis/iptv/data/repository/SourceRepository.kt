@@ -78,6 +78,7 @@ class SourceRepository(
     private var cachedDraft: FormDraft? = null
     private var draftLoaded = false
     private val favoritesMutex = Mutex()
+    private val sourceMutex = Mutex()
     private val hiddenGroupsMutex = Mutex()
     private val historyMutex = Mutex()
     private val playbackPositionsMutex = Mutex()
@@ -460,13 +461,13 @@ class SourceRepository(
         }
     }
 
-    suspend fun saveCurrentList(name: String?): Result<Unit> {
+    suspend fun saveCurrentList(name: String?): Result<Unit> = sourceMutex.withLock {
         val state = _state.value
         val source = state.source
         if (source == null || state.channels.isEmpty()) {
-            return Result.failure(IllegalStateException("Nu există o sursă activă de salvat."))
+            return@withLock Result.failure(IllegalStateException("Nu există o sursă activă de salvat."))
         }
-        return try {
+        try {
             val updated = saveListEntry(
                 existing = state.savedLists,
                 requestedName = name,
@@ -485,18 +486,18 @@ class SourceRepository(
         }
     }
 
-    suspend fun activateSavedList(id: String): Result<Unit> {
+    suspend fun activateSavedList(id: String): Result<Unit> = sourceMutex.withLock {
         val state = _state.value
         val list = state.savedLists.firstOrNull { it.id == id }
-            ?: return Result.failure(IllegalStateException("Lista salvată nu există."))
+            ?: return@withLock Result.failure(IllegalStateException("Lista salvată nu există."))
         JarvisLog.i("REPO activateSavedList id=$id")
-        return try {
+        try {
             val stored = storage.loadListChannels(list)
-                ?: return Result.failure(
+                ?: return@withLock Result.failure(
                     IllegalStateException("Fișierul listei salvate nu a putut fi citit.")
                 )
             if (stored.channels.isEmpty()) {
-                return Result.failure(IllegalStateException("Lista salvată nu conține canale."))
+                return@withLock Result.failure(IllegalStateException("Lista salvată nu conține canale."))
             }
             storage.saveChannels(list.source, stored.channels, stored.groups)
             storage.saveSource(list.source)
@@ -519,12 +520,12 @@ class SourceRepository(
         }
     }
 
-    suspend fun deleteSavedList(id: String): Result<Unit> {
+    suspend fun deleteSavedList(id: String): Result<Unit> = sourceMutex.withLock {
         val state = _state.value
         val list = state.savedLists.firstOrNull { it.id == id }
-            ?: return Result.failure(IllegalStateException("Lista salvată nu există."))
+            ?: return@withLock Result.failure(IllegalStateException("Lista salvată nu există."))
         JarvisLog.i("REPO deleteSavedList id=$id")
-        return try {
+        try {
             val updated = state.savedLists.filterNot { it.id == id }
             storage.saveSavedLists(updated)
             storage.deleteListChannels(id)
@@ -686,26 +687,29 @@ class SourceRepository(
         _state.update { it.copy(loading = true, error = null) }
         return try {
             val (source, channels, groups) = block()
-            val savedLists = saveListEntry(
-                existing = previous.savedLists,
-                requestedName = listName,
-                source = source,
-                channels = channels,
-                groups = groups,
-            )
-            storage.saveChannels(source, channels, groups)
-            storage.saveSource(source)
-            _state.update {
-                it.copy(
+            sourceMutex.withLock {
+                val existing = _state.value.savedLists
+                val savedLists = saveListEntry(
+                    existing = existing,
+                    requestedName = listName,
                     source = source,
                     channels = channels,
-                    providerGroups = groups,
-                    savedLists = savedLists,
-                    loading = false,
-                    error = null,
+                    groups = groups,
                 )
+                storage.saveChannels(source, channels, groups)
+                storage.saveSource(source)
+                _state.update {
+                    it.copy(
+                        source = source,
+                        channels = channels,
+                        providerGroups = groups,
+                        savedLists = savedLists,
+                        loading = false,
+                        error = null,
+                    )
+                }
+                JarvisLog.i("REPO load $label success sourceId=${source.sourceId} channels=${channels.size}")
             }
-            JarvisLog.i("REPO load $label success sourceId=${source.sourceId} channels=${channels.size}")
             Result.success(Unit)
         } catch (error: CancellationException) {
             JarvisLog.w("REPO load $label cancelled")
