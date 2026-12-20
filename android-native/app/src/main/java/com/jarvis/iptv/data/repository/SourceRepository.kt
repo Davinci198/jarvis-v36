@@ -35,6 +35,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+private const val STALKER_SERIES_PREFIX = "stalker-series-"
+private const val XTREAM_SERIES_PREFIX = "series-"
+
 data class SourceState(
     val source: SourceConfig? = null,
     val channels: List<Channel> = emptyList(),
@@ -278,7 +281,7 @@ class SourceRepository(
     }
 
     suspend fun loadEpisodes(series: Channel): List<SeriesEpisode> {
-        val seriesId = series.seriesId?.trim().orEmpty()
+        val seriesId = seriesIdOf(series)
         if (seriesId.isEmpty()) {
             JarvisLog.w("REPO loadEpisodes failed: series without id id=${series.id}")
             throw IllegalStateException("Serialul nu are un ID valid.")
@@ -365,21 +368,40 @@ class SourceRepository(
         if (seriesId.isEmpty()) return null
         val parent = channels.firstOrNull { channel ->
             channel.kind == ChannelKind.SERIES &&
-                channel.seriesId == seriesId &&
-                channel.episodeNumber == null
-        } ?: Channel(
-            id = "series-$seriesId",
-            name = entry.name.substringBefore(" · S").ifBlank { entry.name },
-            logo = entry.logo,
-            group = entry.group,
-            kind = ChannelKind.SERIES,
-            seriesId = seriesId,
-            stalker = _state.value.source is SourceConfig.Stalker,
-        )
+                channel.episodeNumber == null &&
+                seriesIdOf(channel) == seriesId
+        } ?: run {
+            val isStalker = _state.value.source is SourceConfig.Stalker
+            Channel(
+                id = if (isStalker) {
+                    "$STALKER_SERIES_PREFIX$seriesId"
+                } else {
+                    "$XTREAM_SERIES_PREFIX$seriesId"
+                },
+                name = entry.name.substringBefore(" · S").ifBlank { entry.name },
+                logo = entry.logo,
+                group = entry.group,
+                kind = ChannelKind.SERIES,
+                seriesId = seriesId,
+                stalker = isStalker,
+            )
+        }
         val episodes = loadEpisodes(parent)
         return episodes.firstOrNull {
             it.seasonNumber == season && it.episodeNumber == number
         }?.channel
+    }
+
+    private fun seriesIdOf(series: Channel): String {
+        val explicit = series.seriesId?.trim().orEmpty()
+        if (explicit.isNotEmpty()) return explicit
+        if (series.episodeNumber != null) return ""
+        val id = series.id.trim()
+        return when {
+            id.startsWith(STALKER_SERIES_PREFIX) -> id.removePrefix(STALKER_SERIES_PREFIX)
+            id.startsWith(XTREAM_SERIES_PREFIX) -> id.removePrefix(XTREAM_SERIES_PREFIX)
+            else -> ""
+        }
     }
 
     suspend fun clearSource() {

@@ -13,7 +13,7 @@ IPTV HUD player pentru Android TV / Xiaomi TV Box și telefon: playlist-uri **M3
 
 ## Android nativ (Kotlin) — build curent
 
-Aplicația Android este acum nativă în **Kotlin + Jetpack Compose** (telefon + Android TV), în `android-native/`, cu același pachet `com.jarvis.iptv`, nume „JARVIS IPTV”, `versionName 45.0.0` / `versionCode 45`. Înlocuiește frontend-ul Expo/React Native (păstrat deocamdată în `frontend/` și `backend/` ca istoric, până la decizia de ștergere).
+Aplicația Android este acum nativă în **Kotlin + Jetpack Compose** (telefon + Android TV), în `android-native/`, cu același pachet `com.jarvis.iptv`, nume „JARVIS IPTV”, `versionName 46.0.0` / `versionCode 46`. Înlocuiește frontend-ul Expo/React Native (păstrat deocamdată în `frontend/` și `backend/` ca istoric, până la decizia de ștergere).
 
 - Sursele M3U / Xtream / Stalker rulează direct pe dispozitiv (OkHttp); fără server.
 - Persistență criptată AES-GCM cu cheie Android Keystore: sursa activă, cache-ul de canale (`channels.enc` atomic), favoritele, grupurile ascunse și draftul formularului SRC (inclusiv MAC/portal tastat chiar dacă încărcarea eșuează).

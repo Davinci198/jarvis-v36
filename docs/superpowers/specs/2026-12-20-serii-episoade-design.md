@@ -12,7 +12,7 @@
 - Xtream: `get_series_info&series_id=<id>` întoarce `episodes` grupat pe sezoane; URL-ul episodului este `{host}/series/{user}/{pass}/{id}.{container_extension}`.
 
 ## Comportament
-- `Channel` primește `seasonNumber` și `episodeNumber`; `StalkerClient` completează `seriesId` pentru seriale.
+- `Channel` primește `seasonNumber` și `episodeNumber`; `StalkerClient` completează `seriesId` pentru seriale. Pentru canalele deja cache-uite de build-urile anterioare (fără `seriesId`), `SourceRepository` derivă id-ul din prefixul `stalker-series-` / `series-` al `Channel.id`, deci nu mai apare „Serialul nu are un ID valid.”.
 - `StalkerRemote.loadSeasons(portal, mac, seriesId)` întoarce `List<StalkerSeason>` (`number`, `cmd`, `episodes`); `resolveLink(..., episode)` trimite `type=vod`, `cmd=cmd sezon`, `series=număr episod` când este episod.
 - `XtreamRemote.loadEpisodes(host, user, pass, seriesId)` întoarce `List<XtreamEpisode>` cu URL direct.
 - `SourceRepository.loadEpisodes(series)` construiește `SeriesEpisode` cu `Channel` redabil:
@@ -31,4 +31,4 @@
 ## Constraints
 - Doar Android nativ Kotlin/Compose; fără modificări în `frontend/` / `backend/`.
 - Build/test doar în GitHub Actions; verificare pe dispozitive prin ADB.
-- Versiune nouă: `45.0.0` / `versionCode 45`.
+- Versiune nouă: `46.0.0` / `versionCode 46` (build 45 a fost instalat pe TV, dar a eșuat pe canalele cache-uite fără `seriesId`).
