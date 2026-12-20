@@ -35,5 +35,6 @@ data class JarvisUiState(
     val source: SourceState = SourceState(),
     val draft: DraftState = DraftState(),
     val activeChannel: Channel? = null,
+    val activeSeries: Channel? = null,
     val update: UpdateState = UpdateState(),
 )

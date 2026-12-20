@@ -59,6 +59,7 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.ui.channels.ChannelFilters
 import com.jarvis.iptv.ui.channels.ChannelListScreen
 import com.jarvis.iptv.ui.channels.HistoryScreen
+import com.jarvis.iptv.ui.channels.SeriesEpisodesScreen
 import com.jarvis.iptv.ui.components.FocusableButton
 import com.jarvis.iptv.ui.player.PlayerChannels
 import com.jarvis.iptv.ui.player.PlayerScreen
@@ -71,6 +72,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val ROUTE_TABS = "tabs"
+private const val ROUTE_SERIES = "series"
 private const val ROUTE_PLAYER = "player"
 
 private class CenterPressTracker {
@@ -727,6 +729,9 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                             viewModel.playChannel(channel)
                                             navController.navigate(ROUTE_PLAYER)
                                         },
+                                        onResolveEpisode = { entry ->
+                                            viewModel.resolveHistoryEpisode(entry)
+                                        },
                                         onClear = { viewModel.clearHistory() },
                                         modifier = Modifier.fillMaxSize(),
                                     )
@@ -748,11 +753,35 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                             viewModel.playChannel(channel)
                                             navController.navigate(ROUTE_PLAYER)
                                         },
+                                        onOpenSeries = { series ->
+                                            viewModel.openSeries(series)
+                                            navController.navigate(ROUTE_SERIES)
+                                        },
                                         onOpenMenu = { openPanel() },
                                         onSearchFocusChanged = { textInputFocused = it },
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }
+                            }
+                        }
+                        composable(ROUTE_SERIES) {
+                            val series = ui.activeSeries
+                            if (series != null) {
+                                SeriesEpisodesScreen(
+                                    series = series,
+                                    loadEpisodes = viewModel::loadEpisodes,
+                                    onPlay = { episode ->
+                                        viewModel.playChannel(episode)
+                                        navController.navigate(ROUTE_PLAYER)
+                                    },
+                                    onBack = { navController.popBackStack() },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                PlayerPlaceholder(
+                                    channel = null,
+                                    onBack = { navController.popBackStack() },
+                                )
                             }
                         }
                         composable(ROUTE_PLAYER) {

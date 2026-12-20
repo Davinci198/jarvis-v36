@@ -126,6 +126,7 @@ fun ChannelListScreen(
     error: String?,
     onToggleFavorite: (String) -> Unit,
     onPlay: (Channel) -> Unit,
+    onOpenSeries: (Channel) -> Unit,
     onOpenMenu: () -> Unit,
     onSearchFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -155,15 +156,22 @@ fun ChannelListScreen(
     }
 
     val handlePlay: (Channel) -> Unit = { channel ->
-        if (channel.url.isBlank() && channel.cmd.isNullOrBlank()) {
-            notice = if (channel.kind == ChannelKind.SERIES) {
-                "„${channel.name}” — seriile nu au episoade încă. Alege Live sau VOD."
-            } else {
-                "„${channel.name}” nu are un stream valid."
+        when {
+            channel.kind == ChannelKind.SERIES &&
+                channel.url.isBlank() &&
+                channel.cmd.isNullOrBlank() -> {
+                notice = null
+                onOpenSeries(channel)
             }
-        } else {
-            notice = null
-            onPlay(channel)
+
+            channel.url.isBlank() && channel.cmd.isNullOrBlank() -> {
+                notice = "„${channel.name}” nu are un stream valid."
+            }
+
+            else -> {
+                notice = null
+                onPlay(channel)
+            }
         }
     }
 
@@ -513,13 +521,8 @@ private fun ChannelCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 val group = channel.group?.trim()?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED"
-                val suffix = if (channel.kind == ChannelKind.SERIES && channel.url.isBlank() && channel.cmd.isNullOrBlank()) {
-                    " · EPISODES N/A"
-                } else {
-                    ""
-                }
                 Text(
-                    text = "$group$suffix",
+                    text = group,
                     color = JarvisColors.textDim,
                     fontFamily = JarvisFontFamily,
                     fontSize = 11.sp,

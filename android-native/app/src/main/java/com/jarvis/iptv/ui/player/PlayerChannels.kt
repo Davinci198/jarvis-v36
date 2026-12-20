@@ -13,6 +13,9 @@ internal object PlayerChannels {
         isFavoritesTab: Boolean,
         activeGroup: String,
     ): List<Channel> {
+        if (activeChannel.kind == ChannelKind.SERIES && activeChannel.episodeNumber != null) {
+            return listOf(activeChannel)
+        }
         val kindBase = ChannelFilters.forTab(allChannels, activeChannel.kind, favorites)
         val scoped = when {
             isFavoritesTab && activeChannel.id in favorites ->

@@ -12,7 +12,13 @@ fun seriesEpisodeName(
     season: Int,
     episode: Int,
     title: String?,
-): String = seriesName
+): String {
+    val base = "$seriesName · S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}"
+    val clean = title?.trim().orEmpty()
+    return if (clean.isEmpty()) base else "$base · $clean"
+}
 
 fun groupEpisodesBySeason(episodes: List<SeriesEpisode>): List<Pair<Int, List<SeriesEpisode>>> =
-    emptyList()
+    episodes.groupBy { it.seasonNumber }
+        .toSortedMap()
+        .map { (season, list) -> season to list.sortedBy { it.episodeNumber } }

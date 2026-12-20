@@ -476,10 +476,36 @@ class JarvisViewModel(
         return repo.resolveStream(channel)
     }
 
-    suspend fun loadEpisodes(series: Channel): Result<List<SeriesEpisode>> =
-        Result.failure(IllegalStateException("not implemented"))
+    suspend fun loadEpisodes(series: Channel): Result<List<SeriesEpisode>> {
+        JarvisLog.i("UI loadEpisodes series=${series.id}")
+        return try {
+            Result.success(repo.loadEpisodes(series))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.w("UI loadEpisodes failed: ${error.message}")
+            Result.failure(error)
+        }
+    }
 
-    suspend fun resolveHistoryEpisode(entry: WatchHistoryEntry): Channel? = null
+    suspend fun resolveHistoryEpisode(entry: WatchHistoryEntry): Channel? {
+        JarvisLog.i("UI resolveHistoryEpisode id=${entry.channelId}")
+        return try {
+            repo.resolveHistoryEpisode(entry)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.w("UI resolveHistoryEpisode failed: ${error.message}")
+            null
+        }
+    }
+
+    fun openSeries(series: Channel) {
+        JarvisLog.i(
+            "UI openSeries id=${series.id} name=${series.name.take(80)} seriesId=${series.seriesId}"
+        )
+        _ui.update { it.copy(activeSeries = series) }
+    }
 
     fun streamHeaders(channel: Channel): Map<String, String> = repo.streamHeaders(channel)
 

@@ -15,6 +15,9 @@ object WatchHistory {
             kind = channel.kind,
             group = channel.group,
             logo = channel.logo,
+            seriesId = channel.seriesId,
+            seasonNumber = channel.seasonNumber,
+            episodeNumber = channel.episodeNumber,
         )
         return (listOf(entry) + existing.filterNot { it.channelId == channel.id })
             .take(MAX_ENTRIES)

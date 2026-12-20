@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +43,7 @@ import com.jarvis.iptv.ui.components.FocusableCard
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal fun formatHistoryTime(watchedAt: Long, now: Long): String {
     val diffMinutes = ((now - watchedAt).coerceAtLeast(0L)) / 60_000L
@@ -59,12 +61,21 @@ fun HistoryScreen(
     entries: List<WatchHistoryEntry>,
     channels: List<Channel>,
     onPlay: (Channel) -> Unit,
+    onResolveEpisode: suspend (WatchHistoryEntry) -> Channel?,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var notice by remember { mutableStateOf<String?>(null) }
+    var resolvingId by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val now = remember(entries) { System.currentTimeMillis() }
     val channelsById = remember(channels) { channels.associateBy { it.id } }
+    val canResolveEpisode: (WatchHistoryEntry) -> Boolean = { entry ->
+        entry.kind == ChannelKind.SERIES &&
+            entry.seriesId != null &&
+            entry.seasonNumber != null &&
+            entry.episodeNumber != null
+    }
 
     LaunchedEffect(notice) {
         if (notice != null) {
@@ -207,17 +218,39 @@ fun HistoryScreen(
             ) {
                 itemsIndexed(entries, key = { _, entry -> entry.channelId }) { index, entry ->
                     val channel = channelsById[entry.channelId]
+                    val resolvable = channel == null && canResolveEpisode(entry)
                     HistoryCard(
                         index = index,
                         entry = entry,
-                        available = channel != null,
+                        available = channel != null || resolvable,
+                        resolving = resolvingId == entry.channelId,
                         relativeTime = formatHistoryTime(entry.watchedAt, now),
                         onClick = {
-                            if (channel != null) {
-                                notice = null
-                                onPlay(channel)
-                            } else {
-                                notice = "„${entry.name.take(60)}” nu mai există în lista curentă."
+                            when {
+                                channel != null -> {
+                                    notice = null
+                                    onPlay(channel)
+                                }
+
+                                resolvable -> {
+                                    if (resolvingId == null) {
+                                        notice = null
+                                        resolvingId = entry.channelId
+                                        scope.launch {
+                                            val resolved = runCatching {
+                                                onResolveEpisode(entry)
+                                            }.getOrNull()
+                                            resolvingId = null
+                                            if (resolved != null) {
+                                                onPlay(resolved)
+                                            } else {
+                                                notice = "„${entry.name.take(60)}” nu mai este disponibil în lista curentă."
+                                            }
+                                        }
+                                    }
+                                }
+
+                                else -> notice = "„${entry.name.take(60)}” nu mai există în lista curentă."
                             }
                         },
                     )
@@ -232,6 +265,7 @@ private fun HistoryCard(
     index: Int,
     entry: WatchHistoryEntry,
     available: Boolean,
+    resolving: Boolean,
     relativeTime: String,
     onClick: () -> Unit,
 ) {
@@ -315,7 +349,17 @@ private fun HistoryCard(
                     letterSpacing = 0.5.sp,
                     maxLines = 1,
                 )
-                if (!available) {
+                if (resolving) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "SE ÎNCARCĂ",
+                        color = JarvisColors.accentDim,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 9.sp,
+                        letterSpacing = 0.5.sp,
+                        maxLines = 1,
+                    )
+                } else if (!available) {
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = "INDISPONIBIL",
