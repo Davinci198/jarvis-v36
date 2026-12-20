@@ -109,3 +109,5 @@
   - Build 49: fix autoplay după zapping — `var playWhenReady` local umbrea `ExoPlayer.playWhenReady` în `apply { playWhenReady = true }`; redenumit `isPlayWhenReady` și `setPlayWhenReady(true)` explicit.
   - Build 49 (`48e8c81`, CI `50642666728` SUCCESS): autoplay reparat, instalat pe telefon și TV box; verificat pe TV că episodul pornește singur, seek `-10s` și pauza funcționează.
   - Build 50 (în lucru): seek pe bară (tap/drag), ținere apăsată pe `-10s`/`+10s` și reluare poziție VOD/seriale; teste `PlayerSeekTest`, `PlaybackPositionsTest`, `EncryptedSourceStorageTest`, `SourceRepositoryTest`, `JarvisViewModelTest`.
+  - Build 50 (`e018208`, CI `50644648353` SUCCESS): seek pe bară, hold ±10s, reluare poziție; instalat pe telefon și TV box.
+  - Build 51: seek cu controalele ascunse → doar bara de derulare sus (`PlayerSeekHud`), panoul complet nu mai acoperă subtitrările; subtitrările se ridică automat deasupra panoului când acesta e vizibil (`PlayerOverlay.subtitleFraction` + `SubtitleView.setBottomPaddingFraction`).

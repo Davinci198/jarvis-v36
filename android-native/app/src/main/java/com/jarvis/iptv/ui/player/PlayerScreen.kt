@@ -42,6 +42,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,7 +58,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -277,6 +280,11 @@ private fun PlayerContent(
     var externalNotice by remember { mutableStateOf<String?>(null) }
     var isFullscreen by remember { mutableStateOf(true) }
     var controlsVisible by remember { mutableStateOf(false) }
+    var seekHudVisible by remember { mutableStateOf(false) }
+    var seekHudTick by remember { mutableIntStateOf(0) }
+    var rootHeightPx by remember { mutableIntStateOf(0) }
+    var bottomPanelHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
     var channelListOpen by remember { mutableStateOf(false) }
     var pickerIndex by remember { mutableStateOf(0) }
     var showChannelBanner by remember { mutableStateOf(true) }
@@ -481,6 +489,18 @@ private fun PlayerContent(
         if (isInPip) {
             channelListOpen = false
             controlsVisible = false
+            seekHudVisible = false
+        }
+    }
+
+    LaunchedEffect(controlsVisible) {
+        if (controlsVisible) seekHudVisible = false
+    }
+
+    LaunchedEffect(seekHudVisible, seekHudTick) {
+        if (seekHudVisible) {
+            delay(2500)
+            seekHudVisible = false
         }
     }
 
@@ -510,8 +530,8 @@ private fun PlayerContent(
         }
     }
 
-    LaunchedEffect(exoPlayer, controlsVisible) {
-        if (!controlsVisible) return@LaunchedEffect
+    LaunchedEffect(exoPlayer, controlsVisible, seekHudVisible) {
+        if (!controlsVisible && !seekHudVisible) return@LaunchedEffect
         while (true) {
             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             val duration = exoPlayer.duration
@@ -570,13 +590,17 @@ private fun PlayerContent(
 
     fun seekBy(deltaMs: Long) {
         val current = exoPlayer.currentPosition.coerceAtLeast(0L)
-        val base = if (controlsVisible && positionMs > 0L) positionMs else current
+        val base = if ((controlsVisible || seekHudVisible) && positionMs > 0L) positionMs else current
         val duration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
         val target = PlayerSeek.seekTarget(base, deltaMs, duration)
         exoPlayer.seekTo(target)
         positionMs = target
-        controlsVisible = true
-        interactionTick += 1
+        if (controlsVisible) {
+            interactionTick += 1
+        } else {
+            seekHudVisible = true
+            seekHudTick += 1
+        }
         JarvisLog.i(
             "PLAYER seek deltaMs=$deltaMs fromMs=$base toMs=$target durationMs=$duration"
         )
@@ -699,10 +723,21 @@ private fun PlayerContent(
         }
     }
 
+    val subtitleFraction = if (isFullscreen && !isInPip && controlsVisible) {
+        PlayerOverlay.subtitleFraction(
+            panelHeightPx = bottomPanelHeightPx,
+            rootHeightPx = rootHeightPx,
+            gapPx = with(density) { 16.dp.roundToPx() },
+        )
+    } else {
+        PlayerOverlay.DEFAULT_SUBTITLE_FRACTION
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(if (isFullscreen || isInPip) Color.Black else JarvisColors.bg)
+            .onSizeChanged { rootHeightPx = it.height }
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { event ->
@@ -829,7 +864,11 @@ private fun PlayerContent(
             },
     ) {
         if (isFullscreen || isInPip) {
-            PlayerVideoSurface(exoPlayer = exoPlayer, modifier = Modifier.fillMaxSize())
+            PlayerVideoSurface(
+                exoPlayer = exoPlayer,
+                subtitleBottomPaddingFraction = subtitleFraction,
+                modifier = Modifier.fillMaxSize(),
+            )
             if (!isInPip) {
             Box(
                 modifier = Modifier
@@ -862,6 +901,16 @@ private fun PlayerContent(
                         .padding(top = 16.dp)
                         .background(JarvisColors.accent, RoundedCornerShape(4.dp))
                         .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+            if (seekHudVisible && !controlsVisible && !channelListOpen) {
+                PlayerSeekHud(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 48.dp)
+                        .padding(top = 20.dp),
                 )
             }
             if (showChannelBanner && !controlsVisible && !channelListOpen) {
@@ -962,6 +1011,7 @@ private fun PlayerContent(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
+                        .onSizeChanged { bottomPanelHeightPx = it.height }
                         .background(JarvisColors.bg.copy(alpha = 0.78f))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1195,6 +1245,58 @@ private fun PlayerContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlayerSeekHud(
+    positionMs: Long,
+    durationMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val fraction = PlayerSeek.progress(positionMs, durationMs)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(JarvisColors.bg.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+            .border(
+                1.dp,
+                JarvisColors.accent.copy(alpha = 0.55f),
+                RoundedCornerShape(6.dp),
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = PlayerSeek.formatTime(positionMs),
+            color = JarvisColors.accent,
+            fontFamily = JarvisFontFamily,
+            fontSize = 11.sp,
+            letterSpacing = 0.5.sp,
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(4.dp)
+                .background(JarvisColors.border),
+        ) {
+            if (fraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .height(4.dp)
+                        .background(JarvisColors.accent),
+                )
+            }
+        }
+        Text(
+            text = if (durationMs > 0L) PlayerSeek.formatTime(durationMs) else "--:--",
+            color = JarvisColors.textDim,
+            fontFamily = JarvisFontFamily,
+            fontSize = 11.sp,
+            letterSpacing = 0.5.sp,
+        )
     }
 }
 
@@ -1444,19 +1546,25 @@ private fun ChannelPickerPanel(
 }
 
 @Composable
-private fun PlayerVideoSurface(exoPlayer: ExoPlayer, modifier: Modifier = Modifier) {
+private fun PlayerVideoSurface(
+    exoPlayer: ExoPlayer,
+    modifier: Modifier = Modifier,
+    subtitleBottomPaddingFraction: Float = PlayerOverlay.DEFAULT_SUBTITLE_FRACTION,
+) {
     AndroidView(
         factory = { viewContext ->
             PlayerView(viewContext).apply {
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 useController = false
+                subtitleView.setBottomPaddingFraction(subtitleBottomPaddingFraction)
                 player = exoPlayer
             }
         },
         update = { view ->
             view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             view.useController = false
+            view.subtitleView.setBottomPaddingFraction(subtitleBottomPaddingFraction)
             view.player = exoPlayer
         },
         modifier = modifier,
