@@ -58,6 +58,8 @@ import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.ui.channels.ChannelFilters
 import com.jarvis.iptv.ui.channels.ChannelListScreen
+import com.jarvis.iptv.ui.channels.HistoryScreen
+import com.jarvis.iptv.ui.channels.SeriesEpisodesScreen
 import com.jarvis.iptv.ui.components.FocusableButton
 import com.jarvis.iptv.ui.player.PlayerChannels
 import com.jarvis.iptv.ui.player.PlayerScreen
@@ -70,6 +72,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val ROUTE_TABS = "tabs"
+private const val ROUTE_SERIES = "series"
 private const val ROUTE_PLAYER = "player"
 
 private class CenterPressTracker {
@@ -93,6 +96,7 @@ internal enum class JarvisTab(
     LIVE("LIVE", "LIVE FEED", ChannelKind.LIVE),
     VOD("VOD", "VOD LIBRARY", ChannelKind.VOD),
     SERIES("SERIES", "SERIES", ChannelKind.SERIES),
+    HISTORY("ISTORIC", "ISTORIC", null),
     FAVS("FAVS", "PINNED FAVS", null),
     SRC("SRC", "SOURCES", null),
 }
@@ -670,6 +674,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                             activeGroup = activeGroup,
                             channels = ui.source.channels,
                             favorites = ui.source.favorites,
+                            historyCount = ui.source.history.size,
                             providerGroups = ui.source.providerGroups,
                             hiddenGroups = ui.source.hiddenGroups,
                             menuGroup = panelMenuGroup,
@@ -716,6 +721,22 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                     )
                                 }
 
+                                JarvisTab.HISTORY -> stateHolder.SaveableStateProvider(selectedTab.name) {
+                                    HistoryScreen(
+                                        entries = ui.source.history,
+                                        channels = ui.source.channels,
+                                        onPlay = { channel ->
+                                            viewModel.playChannel(channel)
+                                            navController.navigate(ROUTE_PLAYER)
+                                        },
+                                        onResolveEpisode = { entry ->
+                                            viewModel.resolveHistoryEpisode(entry)
+                                        },
+                                        onClear = { viewModel.clearHistory() },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+
                                 else -> stateHolder.SaveableStateProvider(selectedTab.name) {
                                     ChannelListScreen(
                                         kind = selectedTab.kind,
@@ -732,11 +753,35 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                             viewModel.playChannel(channel)
                                             navController.navigate(ROUTE_PLAYER)
                                         },
+                                        onOpenSeries = { series ->
+                                            viewModel.openSeries(series)
+                                            navController.navigate(ROUTE_SERIES)
+                                        },
                                         onOpenMenu = { openPanel() },
                                         onSearchFocusChanged = { textInputFocused = it },
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }
+                            }
+                        }
+                        composable(ROUTE_SERIES) {
+                            val series = ui.activeSeries
+                            if (series != null) {
+                                SeriesEpisodesScreen(
+                                    series = series,
+                                    loadEpisodes = viewModel::loadEpisodes,
+                                    onPlay = { episode ->
+                                        viewModel.playChannel(episode)
+                                        navController.navigate(ROUTE_PLAYER)
+                                    },
+                                    onBack = { navController.popBackStack() },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                PlayerPlaceholder(
+                                    channel = null,
+                                    onBack = { navController.popBackStack() },
+                                )
                             }
                         }
                         composable(ROUTE_PLAYER) {

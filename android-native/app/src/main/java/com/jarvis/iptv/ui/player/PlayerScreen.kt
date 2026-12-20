@@ -1,8 +1,11 @@
 package com.jarvis.iptv.ui.player
 
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
+import android.util.Rational
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -60,6 +63,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -232,6 +238,7 @@ private fun PlayerContent(
 ) {
     val context = LocalContext.current
     val localView = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.ui.collectAsState()
     val isFavorite = channel.id in uiState.source.favorites
 
@@ -250,6 +257,7 @@ private fun PlayerContent(
     val playFocus = remember { FocusRequester() }
     val rootFocus = remember { FocusRequester() }
     val activity = remember(context) { context.findActivity() }
+    var isInPip by remember { mutableStateOf(activity?.isInPictureInPictureMode == true) }
 
     val exoPlayer = remember(streamUrl, streamHeaders) {
         JarvisLog.i(
@@ -359,6 +367,47 @@ private fun PlayerContent(
         }
     }
 
+    DisposableEffect(activity, lifecycleOwner) {
+        val act = activity
+        val observer = if (act != null) {
+            isInPip = act.isInPictureInPictureMode
+            LifecycleEventObserver { _, event ->
+                if (
+                    event == Lifecycle.Event.ON_START ||
+                    event == Lifecycle.Event.ON_RESUME ||
+                    event == Lifecycle.Event.ON_PAUSE ||
+                    event == Lifecycle.Event.ON_STOP
+                ) {
+                    isInPip = act.isInPictureInPictureMode
+                }
+            }
+        } else {
+            null
+        }
+        if (observer != null) lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            if (observer != null) lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(isInPip) {
+        if (isInPip) {
+            channelListOpen = false
+            controlsVisible = false
+        }
+    }
+
+    LaunchedEffect(isPlaying, activity) {
+        val act = activity ?: return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !act.isInPictureInPictureMode) {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .setAutoEnterEnabled(isPlaying)
+                .build()
+            runCatching { act.setPictureInPictureParams(params) }
+        }
+    }
+
     LaunchedEffect(isFullscreen, controlsVisible) {
         if (!isFullscreen || controlsVisible) {
             runCatching { playFocus.requestFocus() }
@@ -458,10 +507,37 @@ private fun PlayerContent(
         }
     }
 
+    fun enterPip() {
+        val act = activity
+        if (act == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            externalNotice = "Picture-in-Picture necesită Android 8+."
+            controlsVisible = true
+            return
+        }
+        if (act.isInPictureInPictureMode) return
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(isPlaying)
+        }
+        val entered = runCatching {
+            act.enterPictureInPictureMode(builder.build())
+        }.getOrDefault(false)
+        JarvisLog.i("PLAYER enter PiP id=${channel.id} entered=$entered")
+        if (entered) {
+            isInPip = true
+            channelListOpen = false
+            controlsVisible = false
+        } else {
+            externalNotice = "Picture-in-Picture nu este disponibil pe acest dispozitiv."
+            controlsVisible = true
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isFullscreen) Color.Black else JarvisColors.bg)
+            .background(if (isFullscreen || isInPip) Color.Black else JarvisColors.bg)
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { event ->
@@ -477,7 +553,7 @@ private fun PlayerContent(
                 val isDown = keyCode == KeyEvent.KEYCODE_DPAD_DOWN
                 val isBackKey = keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE
 
-                if (isFullscreen && channelListOpen) {
+                if (!isInPip && isFullscreen && channelListOpen) {
                     if (action == KeyEvent.ACTION_DOWN) {
                         when {
                             isUp -> {
@@ -517,17 +593,17 @@ private fun PlayerContent(
                     return@onPreviewKeyEvent true
                 }
 
-                if (action == KeyEvent.ACTION_DOWN && isFullscreen && controlsVisible) {
+                if (!isInPip && action == KeyEvent.ACTION_DOWN && isFullscreen && controlsVisible) {
                     interactionTick += 1
                 }
-                if (isFullscreen && !controlsVisible && isCenterKey) {
+                if (!isInPip && isFullscreen && !controlsVisible && isCenterKey) {
                     if (action == KeyEvent.ACTION_UP) {
                         interactionTick += 1
                         controlsVisible = true
                     }
                     return@onPreviewKeyEvent true
                 }
-                if (isFullscreen && !controlsVisible && action == KeyEvent.ACTION_DOWN) {
+                if (!isInPip && isFullscreen && !controlsVisible && action == KeyEvent.ACTION_DOWN) {
                     when {
                         isLeft -> {
                             openChannelList()
@@ -559,8 +635,9 @@ private fun PlayerContent(
                 true
             },
     ) {
-        if (isFullscreen) {
+        if (isFullscreen || isInPip) {
             PlayerVideoSurface(exoPlayer = exoPlayer, modifier = Modifier.fillMaxSize())
+            if (!isInPip) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -663,6 +740,12 @@ private fun PlayerContent(
                         accentColor = if (isFavorite) JarvisColors.amber else JarvisColors.accent,
                         compact = true,
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    HudButton(
+                        label = "PIP",
+                        onClick = { enterPip() },
+                        compact = true,
+                    )
                 }
                 Column(
                     modifier = Modifier
@@ -735,6 +818,7 @@ private fun PlayerContent(
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
             }
+            }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
@@ -775,6 +859,12 @@ private fun PlayerContent(
                         label = if (isFavorite) "★ FAV" else "☆ FAV",
                         onClick = { viewModel.toggleFavorite(channel.id) },
                         accentColor = if (isFavorite) JarvisColors.amber else JarvisColors.accent,
+                        compact = true,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    HudButton(
+                        label = "PIP",
+                        onClick = { enterPip() },
                         compact = true,
                     )
                 }
@@ -1105,6 +1195,7 @@ private fun HudButton(
     compact: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val centerKeyGate = remember { CenterKeyGate() }
     val containerColor = when {
         primary && focused -> JarvisColors.borderActive
         primary -> JarvisColors.accent
@@ -1119,7 +1210,10 @@ private fun HudButton(
     Button(
         onClick = onClick,
         modifier = modifier
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused) centerKeyGate.reset()
+            }
             .onPreviewKeyEvent { event ->
                 val native = event.nativeKeyEvent
                 val isCenterKey = native.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
@@ -1127,11 +1221,14 @@ private fun HudButton(
                     native.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
                 if (!isCenterKey) return@onPreviewKeyEvent false
                 when (native.action) {
-                    KeyEvent.ACTION_UP -> {
-                        onClick()
+                    KeyEvent.ACTION_DOWN -> {
+                        centerKeyGate.onKeyEvent(KeyEvent.ACTION_DOWN, native.repeatCount)
                         true
                     }
-                    KeyEvent.ACTION_DOWN -> true
+                    KeyEvent.ACTION_UP -> {
+                        if (centerKeyGate.onKeyEvent(KeyEvent.ACTION_UP)) onClick()
+                        true
+                    }
                     else -> false
                 }
             }

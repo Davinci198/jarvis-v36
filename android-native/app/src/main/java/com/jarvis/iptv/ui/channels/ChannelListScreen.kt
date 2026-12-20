@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -125,6 +126,7 @@ fun ChannelListScreen(
     error: String?,
     onToggleFavorite: (String) -> Unit,
     onPlay: (Channel) -> Unit,
+    onOpenSeries: (Channel) -> Unit,
     onOpenMenu: () -> Unit,
     onSearchFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -154,15 +156,22 @@ fun ChannelListScreen(
     }
 
     val handlePlay: (Channel) -> Unit = { channel ->
-        if (channel.url.isBlank() && channel.cmd.isNullOrBlank()) {
-            notice = if (channel.kind == ChannelKind.SERIES) {
-                "„${channel.name}” — seriile nu au episoade încă. Alege Live sau VOD."
-            } else {
-                "„${channel.name}” nu are un stream valid."
+        when {
+            channel.kind == ChannelKind.SERIES &&
+                channel.url.isBlank() &&
+                channel.cmd.isNullOrBlank() -> {
+                notice = null
+                onOpenSeries(channel)
             }
-        } else {
-            notice = null
-            onPlay(channel)
+
+            channel.url.isBlank() && channel.cmd.isNullOrBlank() -> {
+                notice = "„${channel.name}” nu are un stream valid."
+            }
+
+            else -> {
+                notice = null
+                onPlay(channel)
+            }
         }
     }
 
@@ -179,11 +188,22 @@ fun ChannelListScreen(
             activeGroup = selectedGroup,
             onOpenMenu = onOpenMenu,
         )
-        SearchField(
-            value = search,
-            onValueChange = { search = it },
-            onFocusChanged = onSearchFocusChanged,
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            SearchField(
+                value = search,
+                onValueChange = { search = it },
+                onFocusChanged = onSearchFocusChanged,
+                modifier = Modifier
+                    .widthIn(max = 360.dp)
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+            )
+        }
         if (notice != null) {
             Row(
                 modifier = Modifier
@@ -367,6 +387,7 @@ private fun SearchField(
     value: String,
     onValueChange: (String) -> Unit,
     onFocusChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
@@ -375,9 +396,7 @@ private fun SearchField(
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+        modifier = modifier
             .onFocusChanged { onFocusChanged(it.isFocused) },
         singleLine = true,
         textStyle = TextStyle(
@@ -502,13 +521,8 @@ private fun ChannelCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 val group = channel.group?.trim()?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED"
-                val suffix = if (channel.kind == ChannelKind.SERIES && channel.url.isBlank() && channel.cmd.isNullOrBlank()) {
-                    " · EPISODES N/A"
-                } else {
-                    ""
-                }
                 Text(
-                    text = "$group$suffix",
+                    text = group,
                     color = JarvisColors.textDim,
                     fontFamily = JarvisFontFamily,
                     fontSize = 11.sp,

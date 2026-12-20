@@ -7,6 +7,7 @@ import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
+import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.remote.XtreamUrls
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -114,6 +115,37 @@ class EncryptedSourceStorageTest {
         assertFalse(storedText.contains("00:1A:79"))
         assertFalse(storedText.contains(portal))
         assertFalse(storedText.contains("Canal Secret One"))
+    }
+
+    @Test
+    fun historyIsPersistedEncryptedAndRestored() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val entries = listOf(
+            WatchHistoryEntry(
+                channelId = "stalker-live-1",
+                watchedAt = 1_700_000_000_000L,
+                name = "Canal Privat One",
+                kind = ChannelKind.LIVE,
+                group = "News",
+                logo = "http://portal.example/logo/1.png",
+            ),
+            WatchHistoryEntry(
+                channelId = "vod-2",
+                watchedAt = 1_700_000_100_000L,
+                name = "Film Two",
+                kind = ChannelKind.VOD,
+                group = "Movies",
+            ),
+        )
+
+        storage.saveHistory(entries)
+        val loaded = newStorage(prefs = prefs).loadAll()
+
+        assertEquals(entries, loaded.history)
+        val stored = prefs.values.values.joinToString("\n")
+        assertFalse(stored.contains("Canal Privat One"))
+        assertFalse(stored.contains("stalker-live-1"))
     }
 
     @Test

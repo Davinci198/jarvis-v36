@@ -16,6 +16,8 @@ data class Channel(
     val kind: ChannelKind,
     val streamId: String? = null,
     val seriesId: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
     val cmd: String? = null,
     val stalker: Boolean = false,
 )
@@ -80,4 +82,17 @@ data class FormDraft(
     val portal: String = "",
     val mac: String = "",
     val listName: String = "",
+)
+
+@Serializable
+data class WatchHistoryEntry(
+    val channelId: String,
+    val watchedAt: Long,
+    val name: String,
+    val kind: ChannelKind,
+    val group: String? = null,
+    val logo: String? = null,
+    val seriesId: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
 )

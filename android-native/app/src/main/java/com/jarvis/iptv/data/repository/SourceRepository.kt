@@ -5,8 +5,12 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
+import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.data.model.WatchHistory
+import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.model.deriveProviderGroups
+import com.jarvis.iptv.data.model.seriesEpisodeName
 import com.jarvis.iptv.data.model.withKind
 import com.jarvis.iptv.data.remote.M3uParser
 import com.jarvis.iptv.data.remote.M3uRemote
@@ -31,6 +35,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+private const val STALKER_SERIES_PREFIX = "stalker-series-"
+private const val XTREAM_SERIES_PREFIX = "series-"
+
 data class SourceState(
     val source: SourceConfig? = null,
     val channels: List<Channel> = emptyList(),
@@ -38,6 +45,7 @@ data class SourceState(
     val providerGroups: ProviderGroups = ProviderGroups(),
     val savedLists: List<SavedList> = emptyList(),
     val hiddenGroups: ProviderGroups = ProviderGroups(),
+    val history: List<WatchHistoryEntry> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
     val hydrated: Boolean = false,
@@ -63,6 +71,7 @@ class SourceRepository(
     private var draftLoaded = false
     private val favoritesMutex = Mutex()
     private val hiddenGroupsMutex = Mutex()
+    private val historyMutex = Mutex()
 
     suspend fun hydrate() {
         JarvisLog.i("REPO hydrate start")
@@ -83,6 +92,7 @@ class SourceRepository(
                     providerGroups = providerGroups,
                     savedLists = data.savedLists,
                     hiddenGroups = data.hiddenGroups,
+                    history = data.history,
                     loading = false,
                     error = null,
                     hydrated = true,
@@ -90,7 +100,8 @@ class SourceRepository(
             }
             JarvisLog.i(
                 "REPO hydrate ok source=${data.source?.javaClass?.simpleName ?: "none"} " +
-                    "channels=${data.channels.size} favorites=${data.favorites.size}"
+                    "channels=${data.channels.size} favorites=${data.favorites.size} " +
+                    "history=${data.history.size}"
             )
         } catch (error: CancellationException) {
             throw error
@@ -247,7 +258,13 @@ class SourceRepository(
                 JarvisLog.w("REPO resolveStream failed: Stalker source not active")
                 throw IllegalStateException("Sursa Stalker nu este activă — reîncarcă portalul din SRC.")
             }
-            val resolved = stalker.resolveLink(source.portal, source.mac, channel.kind, cmd)
+            val resolved = stalker.resolveLink(
+                source.portal,
+                source.mac,
+                channel.kind,
+                cmd,
+                channel.episodeNumber,
+            )
             if (resolved.isBlank()) {
                 JarvisLog.w("REPO resolveStream failed: blank Stalker link")
                 throw IllegalStateException("Portalul nu a returnat un link de redare.")
@@ -257,10 +274,134 @@ class SourceRepository(
         }
         if (channel.kind == ChannelKind.SERIES) {
             JarvisLog.w("REPO resolveStream failed: series without episodes")
-            throw IllegalStateException("Seriile nu au episoade încă — alege un canal Live sau VOD.")
+            throw IllegalStateException("Serialul nu are episoade disponibile.")
         }
         JarvisLog.w("REPO resolveStream failed: no URL/cmd")
         throw IllegalStateException("Canalul nu are un stream valid.")
+    }
+
+    suspend fun loadEpisodes(series: Channel): List<SeriesEpisode> {
+        val seriesId = seriesIdOf(series)
+        if (seriesId.isEmpty()) {
+            JarvisLog.w("REPO loadEpisodes failed: series without id id=${series.id}")
+            throw IllegalStateException("Serialul nu are un ID valid.")
+        }
+        val source = _state.value.source
+        JarvisLog.i(
+            "REPO loadEpisodes start series=${series.id} " +
+                "source=${source?.javaClass?.simpleName ?: "none"}"
+        )
+        val episodes = when (source) {
+            is SourceConfig.Stalker -> {
+                if (!series.stalker) {
+                    throw IllegalStateException("Serialul nu aparține sursei Stalker active.")
+                }
+                val seasons = stalker.loadSeasons(source.portal, source.mac, seriesId)
+                seasons.flatMap { season ->
+                    season.episodes.map { number ->
+                        SeriesEpisode(
+                            seasonNumber = season.number,
+                            episodeNumber = number,
+                            title = null,
+                            channel = Channel(
+                                id = "stalker-series-$seriesId-s${season.number}-e$number",
+                                name = seriesEpisodeName(series.name, season.number, number, null),
+                                logo = series.logo,
+                                group = series.group,
+                                kind = ChannelKind.SERIES,
+                                seriesId = seriesId,
+                                seasonNumber = season.number,
+                                episodeNumber = number,
+                                cmd = season.cmd,
+                                stalker = true,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            is SourceConfig.Xtream -> {
+                val fetched = xtream.loadEpisodes(
+                    source.host,
+                    source.username,
+                    source.password,
+                    seriesId,
+                )
+                fetched.map { episode ->
+                    SeriesEpisode(
+                        seasonNumber = episode.seasonNumber,
+                        episodeNumber = episode.episodeNumber,
+                        title = episode.title,
+                        channel = Channel(
+                            id = "series-$seriesId-s${episode.seasonNumber}-e${episode.episodeNumber}",
+                            name = seriesEpisodeName(
+                                series.name,
+                                episode.seasonNumber,
+                                episode.episodeNumber,
+                                episode.title,
+                            ),
+                            url = episode.url,
+                            logo = series.logo,
+                            group = series.group,
+                            kind = ChannelKind.SERIES,
+                            seriesId = seriesId,
+                            seasonNumber = episode.seasonNumber,
+                            episodeNumber = episode.episodeNumber,
+                        ),
+                    )
+                }
+            }
+
+            else -> throw IllegalStateException("Sursa activă nu are seriale cu episoade.")
+        }
+        JarvisLog.i("REPO loadEpisodes done series=${series.id} count=${episodes.size}")
+        return episodes
+    }
+
+    suspend fun resolveHistoryEpisode(entry: WatchHistoryEntry): Channel? {
+        val channels = _state.value.channels
+        channels.firstOrNull { it.id == entry.channelId }?.let { return it }
+        if (entry.kind != ChannelKind.SERIES) return null
+        val seriesId = entry.seriesId?.trim().orEmpty()
+        val season = entry.seasonNumber ?: return null
+        val number = entry.episodeNumber ?: return null
+        if (seriesId.isEmpty()) return null
+        val parent = channels.firstOrNull { channel ->
+            channel.kind == ChannelKind.SERIES &&
+                channel.episodeNumber == null &&
+                seriesIdOf(channel) == seriesId
+        } ?: run {
+            val isStalker = _state.value.source is SourceConfig.Stalker
+            Channel(
+                id = if (isStalker) {
+                    "$STALKER_SERIES_PREFIX$seriesId"
+                } else {
+                    "$XTREAM_SERIES_PREFIX$seriesId"
+                },
+                name = entry.name.substringBefore(" · S").ifBlank { entry.name },
+                logo = entry.logo,
+                group = entry.group,
+                kind = ChannelKind.SERIES,
+                seriesId = seriesId,
+                stalker = isStalker,
+            )
+        }
+        val episodes = loadEpisodes(parent)
+        return episodes.firstOrNull {
+            it.seasonNumber == season && it.episodeNumber == number
+        }?.channel
+    }
+
+    private fun seriesIdOf(series: Channel): String {
+        val explicit = series.seriesId?.trim().orEmpty()
+        if (explicit.isNotEmpty()) return explicit
+        if (series.episodeNumber != null) return ""
+        val id = series.id.trim()
+        return when {
+            id.startsWith(STALKER_SERIES_PREFIX) -> id.removePrefix(STALKER_SERIES_PREFIX)
+            id.startsWith(XTREAM_SERIES_PREFIX) -> id.removePrefix(XTREAM_SERIES_PREFIX)
+            else -> ""
+        }
     }
 
     suspend fun clearSource() {
@@ -397,6 +538,34 @@ class SourceRepository(
     }
 
     fun isFavorite(id: String): Boolean = id in _state.value.favorites
+
+    fun recordWatch(channel: Channel) {
+        var total = 0
+        _state.update { current ->
+            val updated = WatchHistory.record(current.history, channel, System.currentTimeMillis())
+            total = updated.size
+            current.copy(history = updated)
+        }
+        JarvisLog.i("REPO history add id=${channel.id} kind=${channel.kind} total=$total")
+        scope.launch {
+            historyMutex.withLock {
+                val latest = _state.value.history
+                runCatching { storage.saveHistory(latest) }
+                    .onFailure { JarvisLog.e("REPO saveHistory failed", it) }
+            }
+        }
+    }
+
+    fun clearHistory() {
+        _state.update { it.copy(history = emptyList()) }
+        JarvisLog.i("REPO history clear")
+        scope.launch {
+            historyMutex.withLock {
+                runCatching { storage.saveHistory(emptyList()) }
+                    .onFailure { JarvisLog.e("REPO saveHistory failed", it) }
+            }
+        }
+    }
 
     fun toggleGroupHidden(kind: ChannelKind, group: String) {
         val name = group.trim()

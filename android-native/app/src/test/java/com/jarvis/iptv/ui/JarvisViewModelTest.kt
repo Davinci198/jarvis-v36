@@ -7,9 +7,12 @@ import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
+import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.remote.M3uRemote
 import com.jarvis.iptv.data.remote.StalkerLoadResult
 import com.jarvis.iptv.data.remote.StalkerRemote
+import com.jarvis.iptv.data.remote.StalkerSeason
+import com.jarvis.iptv.data.remote.XtreamEpisode
 import com.jarvis.iptv.data.remote.XtreamLoadResult
 import com.jarvis.iptv.data.remote.XtreamRemote
 import com.jarvis.iptv.data.repository.SourceRepository
@@ -97,6 +100,10 @@ class JarvisViewModelTest {
             data = data.copy(hiddenGroups = groups)
         }
 
+        override suspend fun saveHistory(entries: List<WatchHistoryEntry>) {
+            data = data.copy(history = entries)
+        }
+
         override suspend fun clearSourceAndChannels() {
             data = data.copy(source = null, channels = emptyList())
         }
@@ -148,6 +155,13 @@ class JarvisViewModelTest {
             error?.let { throw it }
             return result
         }
+
+        override suspend fun loadEpisodes(
+            host: String,
+            username: String,
+            password: String,
+            seriesId: String,
+        ): List<XtreamEpisode> = emptyList()
     }
 
     private class FakeStalker(
@@ -156,6 +170,7 @@ class JarvisViewModelTest {
         var result: StalkerLoadResult = StalkerLoadResult("", "", emptyList(), emptyList())
         var error: Throwable? = null
         val loadCalls = mutableListOf<Pair<String, String>>()
+        var seasons: List<StalkerSeason> = emptyList()
 
         override suspend fun load(
             portalRaw: String,
@@ -173,7 +188,14 @@ class JarvisViewModelTest {
             macRaw: String,
             kind: ChannelKind,
             cmd: String,
+            episode: Int?,
         ): String = ""
+
+        override suspend fun loadSeasons(
+            portalRaw: String,
+            macRaw: String,
+            seriesId: String,
+        ): List<StalkerSeason> = seasons
     }
 
     @Test
@@ -504,5 +526,74 @@ class JarvisViewModelTest {
         advanceUntilIdle()
         assertEquals("Listă ștearsă", vm.ui.value.draft.toast)
         assertTrue(vm.ui.value.source.savedLists.none { it.id == listA.id })
+    }
+
+    @Test
+    fun playChannelRecordsHistoryAndClearHistoryEmptiesIt() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+        val channel = Channel(
+            id = "hist-1",
+            name = "History One",
+            url = "https://example.test/hist-1.m3u8",
+            group = "News",
+            kind = ChannelKind.LIVE,
+        )
+
+        vm.playChannel(channel)
+        advanceUntilIdle()
+
+        assertEquals(channel, vm.ui.value.activeChannel)
+        assertEquals(listOf("hist-1"), vm.ui.value.source.history.map { it.channelId })
+        assertEquals("History One", vm.ui.value.source.history.first().name)
+        assertEquals(listOf("hist-1"), storage.data.history.map { it.channelId })
+
+        vm.clearHistory()
+        advanceUntilIdle()
+
+        assertTrue(vm.ui.value.source.history.isEmpty())
+        assertTrue(storage.data.history.isEmpty())
+    }
+
+    @Test
+    fun loadEpisodesAndResolveHistoryEpisodeDelegateToRepository() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val source = SourceConfig.Stalker(portal = portal, mac = mac, sourceId = "stalker-1")
+        val parent = Channel(
+            id = "stalker-series-6461:6461",
+            name = "A Show",
+            group = "Shows",
+            kind = ChannelKind.SERIES,
+            seriesId = "6461:6461",
+            stalker = true,
+        )
+        val storage = FakeStorage(PersistedData(source, listOf(parent), emptySet(), null))
+        val stalker = FakeStalker().apply {
+            seasons = listOf(StalkerSeason(1, "cmd-season-1", listOf(1, 2)))
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        val episodes = vm.loadEpisodes(parent).getOrThrow()
+        assertEquals(listOf(1, 2), episodes.map { it.episodeNumber })
+
+        val entry = WatchHistoryEntry(
+            channelId = "stalker-series-6461:6461-s1-e2",
+            watchedAt = 2000L,
+            name = "A Show · S01E02",
+            kind = ChannelKind.SERIES,
+            group = "Shows",
+            logo = null,
+            seriesId = "6461:6461",
+            seasonNumber = 1,
+            episodeNumber = 2,
+        )
+        val resolved = vm.resolveHistoryEpisode(entry)
+        assertEquals("stalker-series-6461:6461-s1-e2", resolved?.id)
+        assertEquals("cmd-season-1", resolved?.cmd)
     }
 }

@@ -226,6 +226,46 @@ class HttpAndXtreamTest {
     }
 
     @Test
+    fun xtreamLoadEpisodesBuildsPlayableSeriesUrls() = runBlocking {
+        val base = server.url("/").toString().trimEnd('/')
+        val host = server.url("/").toString()
+        val infoRequests = mutableListOf<RecordedRequest>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl ?: return MockResponse().setResponseCode(400)
+                if (url.encodedPath != "/player_api.php") return MockResponse().setResponseCode(404)
+                if (url.queryParameter("username") != "u" || url.queryParameter("password") != "p") {
+                    return json("""{"user_info":{"auth":0}}""")
+                }
+                if (url.queryParameter("action") != "get_series_info") {
+                    return MockResponse().setResponseCode(404)
+                }
+                infoRequests += request
+                return json(
+                    """{"seasons":[{"season_number":1,"name":"Season 1"}],""" +
+                        """"episodes":{"2":[{"id":"9003","episode_num":1,"title":"Return",""" +
+                        """"container_extension":"mp4","season":2}],""" +
+                        """"1":[{"id":"9002","episode_num":2,"title":"","container_extension":"mp4","season":1},""" +
+                        """{"id":"9001","episode_num":1,"title":"Pilot","container_extension":"mkv","season":1}]}}"""
+                )
+            }
+        }
+
+        val episodes = XtreamClient(HttpFetcher()).loadEpisodes(host, "u", "p", "301")
+
+        assertEquals(
+            listOf(
+                XtreamEpisode(1, 1, "Pilot", "$base/series/u/p/9001.mkv"),
+                XtreamEpisode(1, 2, null, "$base/series/u/p/9002.mp4"),
+                XtreamEpisode(2, 1, "Return", "$base/series/u/p/9003.mp4"),
+            ),
+            episodes,
+        )
+        val request = infoRequests.single()
+        assertEquals("301", request.requestUrl?.queryParameter("series_id"))
+    }
+
+    @Test
     fun crossOriginRedirectStripsMagHeaders() = runBlocking {
         val target = MockWebServer()
         target.start()
