@@ -3,6 +3,7 @@ package com.jarvis.iptv.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
@@ -246,6 +247,16 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
     fun toggleFavorite(id: String) {
         JarvisLog.i("UI toggleFavorite id=$id")
         repo.toggleFavorite(id)
+    }
+
+    fun toggleGroupHidden(kind: ChannelKind, group: String) {
+        JarvisLog.i("UI toggleGroupHidden kind=${kind.name}")
+        repo.toggleGroupHidden(kind, group)
+    }
+
+    fun setHiddenGroups(kind: ChannelKind, groups: List<String>) {
+        JarvisLog.i("UI setHiddenGroups kind=${kind.name} count=${groups.size}")
+        repo.setHiddenGroups(kind, groups)
     }
 
     fun consumeToast() {

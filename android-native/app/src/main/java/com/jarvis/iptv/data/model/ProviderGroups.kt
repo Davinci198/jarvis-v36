@@ -17,6 +17,12 @@ data class ProviderGroups(
     fun isEmpty(): Boolean = live.isEmpty() && vod.isEmpty() && series.isEmpty()
 }
 
+fun ProviderGroups.withKind(kind: ChannelKind, names: List<String>): ProviderGroups = when (kind) {
+    ChannelKind.LIVE -> copy(live = names)
+    ChannelKind.VOD -> copy(vod = names)
+    ChannelKind.SERIES -> copy(series = names)
+}
+
 fun deriveProviderGroups(channels: List<Channel>): ProviderGroups = ProviderGroups(
     live = groupNamesInOrder(channels, ChannelKind.LIVE),
     vod = groupNamesInOrder(channels, ChannelKind.VOD),

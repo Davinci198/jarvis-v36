@@ -50,6 +50,9 @@ class EncryptedSourceStorage(
         }
         val favorites = readFavorites()
         val savedLists = readSavedLists()
+        val hiddenGroups = readPref(KEY_HIDDEN_GROUPS) {
+            json.decodeFromString(ProviderGroups.serializer(), it)
+        } ?: ProviderGroups()
         val stored = readChannels(source)
         val channels = stored.channels
         val providerGroups = if (stored.groups.isEmpty()) {
@@ -69,6 +72,7 @@ class EncryptedSourceStorage(
             draft = draft,
             providerGroups = providerGroups,
             savedLists = savedLists,
+            hiddenGroups = hiddenGroups,
         )
     }
 
@@ -113,6 +117,17 @@ class EncryptedSourceStorage(
         prefs.put(
             KEY_SAVED_LISTS,
             encryptToBase64(json.encodeToString(ListSerializer(SavedList.serializer()), lists)),
+        )
+    }
+
+    override suspend fun saveHiddenGroups(groups: ProviderGroups) = withContext(io) {
+        JarvisLog.i(
+            "STORAGE saveHiddenGroups live=${groups.live.size} " +
+                "vod=${groups.vod.size} series=${groups.series.size}"
+        )
+        prefs.put(
+            KEY_HIDDEN_GROUPS,
+            encryptToBase64(json.encodeToString(ProviderGroups.serializer(), groups)),
         )
     }
 
@@ -293,6 +308,7 @@ class EncryptedSourceStorage(
         const val KEY_DRAFT = "jarvis.draft.v1"
         const val KEY_FAVORITES = "jarvis.favorites.v1"
         const val KEY_SAVED_LISTS = "jarvis.lists.v1"
+        const val KEY_HIDDEN_GROUPS = "jarvis.hidden.groups.v1"
         const val CHANNELS_FILE = "channels.enc"
         const val LISTS_DIR = "lists"
         val LIST_ID_RE = Regex("^[A-Za-z0-9_-]{1,80}$")

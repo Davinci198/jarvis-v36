@@ -35,6 +35,7 @@ class SourceRepositoryTest {
         val savedSources = mutableListOf<SourceConfig?>()
         val savedChannels = mutableListOf<Triple<SourceConfig?, List<Channel>, ProviderGroups>>()
         val savedFavorites = mutableListOf<Set<String>>()
+        val savedHiddenGroups = mutableListOf<ProviderGroups>()
         val savedListsWrites = mutableListOf<List<SavedList>>()
         val listChannelWrites = mutableListOf<Triple<SavedList, List<Channel>, ProviderGroups>>()
         val deletedListIds = mutableListOf<String>()
@@ -71,6 +72,11 @@ class SourceRepositoryTest {
         override suspend fun saveFavorites(ids: Set<String>) {
             savedFavorites += ids
             data = data.copy(favorites = ids)
+        }
+
+        override suspend fun saveHiddenGroups(groups: ProviderGroups) {
+            savedHiddenGroups += groups
+            data = data.copy(hiddenGroups = groups)
         }
 
         override suspend fun clearSourceAndChannels() {
@@ -367,6 +373,35 @@ class SourceRepositoryTest {
         val error = runCatching { repo.resolveStream(stalkerChannel) }.exceptionOrNull()
 
         assertEquals("Sursa Stalker nu este activă — reîncarcă portalul din SRC.", error?.message)
+    }
+
+    @Test
+    fun toggleGroupHiddenPersistsAndHydrates() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        repo.toggleGroupHidden(ChannelKind.LIVE, " News ")
+        advanceUntilIdle()
+        assertEquals(listOf("News"), repo.state.value.hiddenGroups.live)
+        assertEquals(listOf("News"), storage.data.hiddenGroups.live)
+
+        repo.setHiddenGroups(ChannelKind.VOD, listOf("Filme", " Filme ", "Sport"))
+        advanceUntilIdle()
+        assertEquals(listOf("Filme", "Sport"), repo.state.value.hiddenGroups.vod)
+
+        val restored = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        restored.hydrate()
+        assertEquals(listOf("News"), restored.state.value.hiddenGroups.live)
+        assertEquals(listOf("Filme", "Sport"), restored.state.value.hiddenGroups.vod)
+
+        restored.toggleGroupHidden(ChannelKind.LIVE, "News")
+        advanceUntilIdle()
+        assertTrue(restored.state.value.hiddenGroups.live.isEmpty())
+
+        restored.setHiddenGroups(ChannelKind.VOD, emptyList())
+        advanceUntilIdle()
+        assertTrue(restored.state.value.hiddenGroups.vod.isEmpty())
     }
 
     @Test

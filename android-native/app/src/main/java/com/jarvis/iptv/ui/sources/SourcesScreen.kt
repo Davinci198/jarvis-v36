@@ -491,6 +491,8 @@ private fun SourcesHeader(onOpenMenu: () -> Unit) {
                 fontFamily = JarvisFontFamily,
                 fontSize = 15.sp,
                 letterSpacing = 2.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(modifier = Modifier.height(4.dp))

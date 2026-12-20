@@ -7,6 +7,7 @@ import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.deriveProviderGroups
+import com.jarvis.iptv.data.model.withKind
 import com.jarvis.iptv.data.remote.M3uParser
 import com.jarvis.iptv.data.remote.M3uRemote
 import com.jarvis.iptv.data.remote.MacUtils
@@ -36,6 +37,7 @@ data class SourceState(
     val favorites: Set<String> = emptySet(),
     val providerGroups: ProviderGroups = ProviderGroups(),
     val savedLists: List<SavedList> = emptyList(),
+    val hiddenGroups: ProviderGroups = ProviderGroups(),
     val loading: Boolean = false,
     val error: String? = null,
     val hydrated: Boolean = false,
@@ -60,6 +62,7 @@ class SourceRepository(
     private var cachedDraft: FormDraft? = null
     private var draftLoaded = false
     private val favoritesMutex = Mutex()
+    private val hiddenGroupsMutex = Mutex()
 
     suspend fun hydrate() {
         JarvisLog.i("REPO hydrate start")
@@ -79,6 +82,7 @@ class SourceRepository(
                     favorites = data.favorites,
                     providerGroups = providerGroups,
                     savedLists = data.savedLists,
+                    hiddenGroups = data.hiddenGroups,
                     loading = false,
                     error = null,
                     hydrated = true,
@@ -393,6 +397,39 @@ class SourceRepository(
     }
 
     fun isFavorite(id: String): Boolean = id in _state.value.favorites
+
+    fun toggleGroupHidden(kind: ChannelKind, group: String) {
+        val name = group.trim()
+        if (name.isEmpty()) return
+        var hidden = false
+        _state.update { current ->
+            val existing = current.hiddenGroups.forKind(kind)
+            hidden = name !in existing
+            val updated = if (hidden) (existing + name).distinct() else existing - name
+            current.copy(hiddenGroups = current.hiddenGroups.withKind(kind, updated))
+        }
+        JarvisLog.i("REPO group visibility kind=${kind.name} hidden=$hidden")
+        persistHiddenGroups()
+    }
+
+    fun setHiddenGroups(kind: ChannelKind, groups: List<String>) {
+        val names = groups.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        _state.update { current ->
+            current.copy(hiddenGroups = current.hiddenGroups.withKind(kind, names))
+        }
+        JarvisLog.i("REPO group visibility kind=${kind.name} hiddenCount=${names.size}")
+        persistHiddenGroups()
+    }
+
+    private fun persistHiddenGroups() {
+        scope.launch {
+            hiddenGroupsMutex.withLock {
+                val latest = _state.value.hiddenGroups
+                runCatching { storage.saveHiddenGroups(latest) }
+                    .onFailure { JarvisLog.e("REPO saveHiddenGroups failed", it) }
+            }
+        }
+    }
 
     private suspend fun persistLoad(
         label: String,

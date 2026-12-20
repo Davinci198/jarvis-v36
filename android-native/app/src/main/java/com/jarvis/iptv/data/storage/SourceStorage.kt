@@ -18,6 +18,7 @@ data class PersistedData(
     val draft: FormDraft?,
     val providerGroups: ProviderGroups = ProviderGroups(),
     val savedLists: List<SavedList> = emptyList(),
+    val hiddenGroups: ProviderGroups = ProviderGroups(),
 )
 
 interface SourceStorage {
@@ -30,6 +31,7 @@ interface SourceStorage {
         groups: ProviderGroups = ProviderGroups(),
     )
     suspend fun saveFavorites(ids: Set<String>)
+    suspend fun saveHiddenGroups(groups: ProviderGroups)
     suspend fun clearSourceAndChannels()
     suspend fun saveSavedLists(lists: List<SavedList>)
     suspend fun saveListChannels(

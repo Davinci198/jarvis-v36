@@ -117,6 +117,26 @@ class EncryptedSourceStorageTest {
     }
 
     @Test
+    fun hiddenGroupsArePersistedEncryptedAndRestored() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val hidden = ProviderGroups(
+            live = listOf("News", "Sport"),
+            vod = listOf("Filme"),
+            series = emptyList(),
+        )
+
+        storage.saveHiddenGroups(hidden)
+        val loaded = newStorage(prefs = prefs).loadAll()
+
+        assertEquals(hidden, loaded.hiddenGroups)
+        val rawPrefs = prefs.values.values.joinToString("\n")
+        assertFalse(rawPrefs.contains("News"))
+        assertFalse(rawPrefs.contains("Sport"))
+        assertFalse(rawPrefs.contains("Filme"))
+    }
+
+    @Test
     fun xtreamCredentialsAreRedactedBeforeEncryption() = runBlocking {
         val prefs = MapKeyValueStore()
         val storage = newStorage(prefs = prefs)

@@ -104,7 +104,35 @@ fun JarvisApp(viewModel: JarvisViewModel) {
     val tabsRoute = currentRoute == null || currentRoute == ROUTE_TABS
     val panelOpen = tabsRoute && drawerState.targetValue == DrawerValue.Open
     val panelTabKind = JarvisTab.entries.getOrNull(panelTabIndex)?.kind
+    val panelHiddenGroups = remember(ui.source.hiddenGroups, panelTabKind) {
+        if (panelTabKind == null) {
+            emptySet()
+        } else {
+            ui.source.hiddenGroups.forKind(panelTabKind)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        }
+    }
     val panelGroups = remember(
+        ui.source.channels,
+        ui.source.favorites,
+        ui.source.providerGroups,
+        panelTabKind,
+        panelHiddenGroups,
+    ) {
+        if (panelTabKind == null) {
+            emptyList()
+        } else {
+            val base = ChannelFilters.forTab(ui.source.channels, panelTabKind, ui.source.favorites)
+            ChannelFilters.groups(
+                base,
+                ui.source.providerGroups.forKind(panelTabKind),
+                panelHiddenGroups,
+            )
+        }
+    }
+    val panelAllGroups = remember(
         ui.source.channels,
         ui.source.favorites,
         ui.source.providerGroups,
@@ -114,7 +142,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
             emptyList()
         } else {
             val base = ChannelFilters.forTab(ui.source.channels, panelTabKind, ui.source.favorites)
-            ChannelFilters.groups(base, ui.source.providerGroups.forKind(panelTabKind))
+            ChannelFilters.groupNames(base, ui.source.providerGroups.forKind(panelTabKind))
         }
     }
 
@@ -179,6 +207,54 @@ fun JarvisApp(viewModel: JarvisViewModel) {
         }
     }
 
+    fun enterPanelGroups() {
+        if (panelTabKind == null) return
+        panelLevel = PANEL_LEVEL_GROUPS
+        val idx = panelGroups.indexOf(activeGroup)
+        panelIndex = if (idx >= 0) idx else 0
+        JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
+    }
+
+    fun enterPanelManage() {
+        panelLevel = PANEL_LEVEL_MANAGE
+        panelIndex = if (panelAllGroups.isEmpty()) 0 else 3
+        JarvisLog.i(
+            "UI panel manage open hidden=${panelHiddenGroups.size} groups=${panelAllGroups.size}"
+        )
+    }
+
+    fun exitPanelManage() {
+        panelLevel = PANEL_LEVEL_GROUPS
+        panelIndex = -1
+        JarvisLog.i("UI panel manage exit")
+    }
+
+    fun togglePanelGroupHidden(group: String) {
+        val kind = panelTabKind ?: return
+        val wasHidden = group.trim() in panelHiddenGroups
+        viewModel.toggleGroupHidden(kind, group)
+        if (!wasHidden && activeGroup == group) {
+            activeGroup = ChannelFilters.ALL
+        }
+        JarvisLog.i(
+            "UI panel group visibility tab=${JarvisTab.entries[panelTabIndex].name} " +
+                "hidden=${!wasHidden} group=${JarvisLog.scrub(group)}"
+        )
+    }
+
+    fun hideAllPanelGroups() {
+        val kind = panelTabKind ?: return
+        viewModel.setHiddenGroups(kind, panelAllGroups)
+        activeGroup = ChannelFilters.ALL
+        JarvisLog.i("UI panel hide all groups count=${panelAllGroups.size}")
+    }
+
+    fun showAllPanelGroups() {
+        val kind = panelTabKind ?: return
+        viewModel.setHiddenGroups(kind, emptyList())
+        JarvisLog.i("UI panel show all groups")
+    }
+
     fun handleKey(event: KeyEvent): Boolean {
         if (panelOpen) {
             if (event.type != KeyEventType.KeyDown) return true
@@ -197,43 +273,73 @@ fun JarvisApp(viewModel: JarvisViewModel) {
 
                 Key.DirectionDown -> {
                     if (panelTabKind != null) {
-                        if (panelLevel == PANEL_LEVEL_TABS) {
-                            panelLevel = PANEL_LEVEL_GROUPS
-                            val idx = panelGroups.indexOf(activeGroup)
-                            panelIndex = if (idx >= 0) idx else 0
-                        } else if (panelIndex < panelGroups.lastIndex) {
-                            panelIndex += 1
+                        when (panelLevel) {
+                            PANEL_LEVEL_TABS -> enterPanelGroups()
+                            PANEL_LEVEL_GROUPS -> {
+                                if (panelIndex < panelGroups.lastIndex) {
+                                    panelIndex += 1
+                                }
+                                JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
+                            }
+                            PANEL_LEVEL_MANAGE -> {
+                                val last = 2 + panelAllGroups.size
+                                if (panelIndex < last) panelIndex += 1
+                                JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
+                            }
                         }
-                        JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
                     }
                     return true
                 }
 
                 Key.DirectionUp -> {
-                    if (panelTabKind != null && panelLevel == PANEL_LEVEL_GROUPS) {
-                        if (panelIndex > 0) {
-                            panelIndex -= 1
-                        } else {
-                            panelLevel = PANEL_LEVEL_TABS
+                    if (panelTabKind != null) {
+                        when (panelLevel) {
+                            PANEL_LEVEL_GROUPS -> {
+                                if (panelIndex > -1) {
+                                    panelIndex -= 1
+                                } else {
+                                    panelLevel = PANEL_LEVEL_TABS
+                                }
+                                JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
+                            }
+                            PANEL_LEVEL_MANAGE -> {
+                                if (panelIndex > 0) panelIndex -= 1
+                                JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
+                            }
                         }
-                        JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
                     }
                     return true
                 }
 
                 Key.DirectionCenter, Key.Enter -> {
-                    if (panelLevel == PANEL_LEVEL_GROUPS) {
-                        val group = panelGroups.getOrNull(panelIndex)
-                        if (group != null) selectPanelGroup(group)
-                    } else {
-                        val tab = JarvisTab.entries.getOrNull(panelTabIndex)
-                        if (tab != null) {
-                            if (tab.kind == null) {
-                                activatePanelTab(panelTabIndex)
-                            } else if (panelGroups.isNotEmpty()) {
-                                panelLevel = PANEL_LEVEL_GROUPS
-                                val idx = panelGroups.indexOf(activeGroup)
-                                panelIndex = if (idx >= 0) idx else 0
+                    when (panelLevel) {
+                        PANEL_LEVEL_GROUPS -> {
+                            if (panelIndex == -1) {
+                                enterPanelManage()
+                            } else {
+                                val group = panelGroups.getOrNull(panelIndex)
+                                if (group != null) selectPanelGroup(group)
+                            }
+                        }
+                        PANEL_LEVEL_MANAGE -> {
+                            when (panelIndex) {
+                                0 -> exitPanelManage()
+                                1 -> hideAllPanelGroups()
+                                2 -> showAllPanelGroups()
+                                else -> {
+                                    val group = panelAllGroups.getOrNull(panelIndex - 3)
+                                    if (group != null) togglePanelGroupHidden(group)
+                                }
+                            }
+                        }
+                        else -> {
+                            val tab = JarvisTab.entries.getOrNull(panelTabIndex)
+                            if (tab != null) {
+                                if (tab.kind == null) {
+                                    activatePanelTab(panelTabIndex)
+                                } else if (panelGroups.isNotEmpty()) {
+                                    enterPanelGroups()
+                                }
                             }
                         }
                     }
@@ -241,7 +347,11 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                 }
 
                 Key.Back, Key.Escape -> {
-                    closePanel()
+                    if (panelLevel == PANEL_LEVEL_MANAGE) {
+                        exitPanelManage()
+                    } else {
+                        closePanel()
+                    }
                     return true
                 }
 
@@ -277,6 +387,18 @@ fun JarvisApp(viewModel: JarvisViewModel) {
     LaunchedEffect(ui.source.source?.sourceId) {
         activeGroup = ChannelFilters.ALL
     }
+    LaunchedEffect(ui.source.hiddenGroups) {
+        val kind = selectedTab.kind
+        if (kind != null) {
+            val hidden = ui.source.hiddenGroups.forKind(kind)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            if (activeGroup != ChannelFilters.ALL && activeGroup in hidden) {
+                activeGroup = ChannelFilters.ALL
+            }
+        }
+    }
     LaunchedEffect(panelOpen) {
         if (panelOpen) {
             panelTabIndex = selectedTab.ordinal
@@ -285,7 +407,15 @@ fun JarvisApp(viewModel: JarvisViewModel) {
             val tabKind = selectedTab.kind
             if (tabKind != null) {
                 val base = ChannelFilters.forTab(ui.source.channels, tabKind, ui.source.favorites)
-                val groups = ChannelFilters.groups(base, ui.source.providerGroups.forKind(tabKind))
+                val hidden = ui.source.hiddenGroups.forKind(tabKind)
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+                val groups = ChannelFilters.groups(
+                    base,
+                    ui.source.providerGroups.forKind(tabKind),
+                    hidden,
+                )
                 if (activeGroup !in groups) activeGroup = ChannelFilters.ALL
             }
             JarvisLog.i("UI panel open tab=${selectedTab.name}")
@@ -328,8 +458,14 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                             channels = ui.source.channels,
                             favorites = ui.source.favorites,
                             providerGroups = ui.source.providerGroups,
+                            hiddenGroups = ui.source.hiddenGroups,
                             onTabClick = { index -> onPanelTabClick(index) },
                             onGroupClick = { group -> selectPanelGroup(group) },
+                            onManageClick = { enterPanelManage() },
+                            onExitManage = { exitPanelManage() },
+                            onToggleGroupHidden = { group -> togglePanelGroupHidden(group) },
+                            onHideAllGroups = { hideAllPanelGroups() },
+                            onShowAllGroups = { showAllPanelGroups() },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .focusRequester(panelFocusRequester)

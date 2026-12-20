@@ -283,7 +283,12 @@ private fun PlayerContent(
                         "cause=${cause?.message}${if (httpDetail != null) " $httpDetail" else ""}",
                     error,
                 )
-                playbackError = "Stream playback failed (${error.errorCodeName})."
+                val httpCode = (cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                playbackError = if (httpCode != null) {
+                    "Serverul a răspuns HTTP $httpCode (${error.errorCodeName})."
+                } else {
+                    "Stream playback failed (${error.errorCodeName})."
+                }
             }
         }
         exoPlayer.addListener(listener)
@@ -316,7 +321,7 @@ private fun PlayerContent(
         JarvisLog.i("PLAYER launchExternal useVlc=$useVlc id=${channel.id}")
         externalNotice = null
         val launched = if (useVlc) {
-            ExternalPlayer.openInVlc(context, streamUrl)
+            ExternalPlayer.openInVlc(context, streamUrl, channel.name)
         } else {
             ExternalPlayer.openChooser(context, streamUrl)
         }
@@ -399,11 +404,13 @@ private fun PlayerContent(
                     PlayerView(viewContext).apply {
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                        useController = false
                         player = exoPlayer
                     }
                 },
                 update = { view ->
                     view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    view.useController = false
                     view.player = exoPlayer
                 },
                 modifier = Modifier.fillMaxSize(),

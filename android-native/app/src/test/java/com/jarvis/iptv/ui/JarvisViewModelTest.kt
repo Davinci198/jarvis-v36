@@ -93,6 +93,10 @@ class JarvisViewModelTest {
             data = data.copy(favorites = ids)
         }
 
+        override suspend fun saveHiddenGroups(groups: ProviderGroups) {
+            data = data.copy(hiddenGroups = groups)
+        }
+
         override suspend fun clearSourceAndChannels() {
             data = data.copy(source = null, channels = emptyList())
         }
