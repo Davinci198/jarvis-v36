@@ -378,7 +378,9 @@ class JarvisViewModel(
                     ),
                 )
             }
-            installDownloadedUpdate(updater, info, cached.second)
+            viewModelScope.launch {
+                installDownloadedUpdate(updater, info, cached.second)
+            }
             return
         }
         _ui.update { state ->

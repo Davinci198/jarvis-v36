@@ -52,8 +52,9 @@ android {
         }
     }
 
-    val releaseTaskRequested = gradle.startParameter.taskNames.any {
-        it.contains("Release", ignoreCase = true)
+    val releaseTaskRequested = gradle.startParameter.taskNames.any { request ->
+        val task = request.substringAfterLast(':')
+        task == "assembleRelease" || task == "bundleRelease" || task == "installRelease"
     }
     if (releaseTaskRequested && !hasReleaseSigning) {
         throw org.gradle.api.GradleException(

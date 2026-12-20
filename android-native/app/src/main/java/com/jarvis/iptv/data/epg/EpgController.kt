@@ -8,6 +8,7 @@ import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +41,7 @@ class EpgController(
     private var bulkStarted = false
     private val stalkerJobs = mutableMapOf<String, Job>()
     private val stalkerAttempted = mutableSetOf<String>()
+    private val stalkerFailures = mutableMapOf<String, Int>()
     private val stalkerOrder = LinkedHashSet<String>()
     private var lastStalkerRequestChannelId: String? = null
     private var lastStalkerRequestAtMs: Long = Long.MIN_VALUE
@@ -72,7 +74,10 @@ class EpgController(
             stalkerJobs.values.forEach { it.cancel() }
             stalkerJobs.clear()
             stalkerAttempted.clear()
+            stalkerFailures.clear()
             stalkerOrder.clear()
+            lastStalkerRequestChannelId = null
+            lastStalkerRequestAtMs = Long.MIN_VALUE
             bulkStarted = false
             active = newActive
             current = newActive
@@ -99,7 +104,7 @@ class EpgController(
                     val inFlight = stalkerJobs.containsKey(target.id)
                     val hasPrograms = _state.value.channelPrograms[target.id]?.isNotEmpty() == true
                     val recentDuplicate = lastStalkerRequestChannelId == target.id &&
-                        (now - lastStalkerRequestAtMs) in 0..999
+                        (now - lastStalkerRequestAtMs) in 0L..999L
                     // Skip in-flight/fresh duplicates; allow retry when previous attempt failed.
                     val skip = inFlight || hasPrograms || (recentDuplicate && target.id in stalkerAttempted)
                     if (!skip) {
@@ -240,6 +245,7 @@ class EpgController(
                 stalkerOrder.remove(oldest)
                 if (oldest != target.id) {
                     stalkerAttempted.remove(oldest)
+                    stalkerFailures.remove(oldest)
                     evicted += oldest
                     stalkerJobs.remove(oldest)?.let { evictedJobs += it }
                 }
@@ -271,6 +277,7 @@ class EpgController(
                 channelId = target.id,
                 nowMs = clock(),
             )
+            synchronized(lock) { stalkerFailures.remove(target.id) }
             applyStalker(current.sourceId, target.id, programs, gen)
             JarvisLog.i("EPG stalker ready channel=${target.id} programs=${programs.size}")
         } catch (cancelled: CancellationException) {
@@ -278,13 +285,20 @@ class EpgController(
         } catch (error: Exception) {
             synchronized(lock) {
                 if (active?.sourceId == current.sourceId) {
-                    stalkerAttempted.remove(target.id)
+                    val attempts = (stalkerFailures[target.id] ?: 0) + 1
+                    stalkerFailures[target.id] = attempts
+                    if (attempts < MAX_STALKER_ATTEMPTS) {
+                        stalkerAttempted.remove(target.id)
+                    }
                 }
             }
             applyStalker(current.sourceId, target.id, emptyList(), gen)
             JarvisLog.w("EPG stalker failed channel=${target.id} type=${error.javaClass.simpleName}")
         } finally {
-            synchronized(lock) { stalkerJobs.remove(target.id) }
+            val self = currentCoroutineContext()[Job]
+            synchronized(lock) {
+                if (stalkerJobs[target.id] === self) stalkerJobs.remove(target.id)
+            }
         }
     }
 
@@ -323,5 +337,6 @@ class EpgController(
 
     companion object {
         private const val MAX_XMLTV_URLS = 2
+        private const val MAX_STALKER_ATTEMPTS = 2
     }
 }

@@ -441,23 +441,25 @@ class SourceRepository(
     }
 
     suspend fun clearSource() {
-        JarvisLog.i("REPO clearSource")
-        _state.update {
-            it.copy(
-                source = null,
-                channels = emptyList(),
-                providerGroups = ProviderGroups(),
-                loading = false,
-                error = null,
-            )
-        }
-        try {
-            storage.clearSourceAndChannels()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            JarvisLog.e("REPO clearSource failed", error)
-            _state.update { it.copy(error = error.message) }
+        sourceMutex.withLock {
+            JarvisLog.i("REPO clearSource")
+            _state.update {
+                it.copy(
+                    source = null,
+                    channels = emptyList(),
+                    providerGroups = ProviderGroups(),
+                    loading = false,
+                    error = null,
+                )
+            }
+            try {
+                storage.clearSourceAndChannels()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                JarvisLog.e("REPO clearSource failed", error)
+                _state.update { it.copy(error = error.message) }
+            }
         }
     }
 
@@ -713,29 +715,12 @@ class SourceRepository(
             Result.success(Unit)
         } catch (error: CancellationException) {
             JarvisLog.w("REPO load $label cancelled")
-            _state.update {
-                it.copy(
-                    source = previous.source,
-                    channels = previous.channels,
-                    providerGroups = previous.providerGroups,
-                    savedLists = previous.savedLists,
-                    loading = false,
-                )
-            }
+            _state.update { it.copy(loading = false) }
             throw error
         } catch (error: Exception) {
             val message = error.message ?: "Încărcarea sursei a eșuat."
             JarvisLog.e("REPO load $label failed", error)
-            _state.update {
-                it.copy(
-                    source = previous.source,
-                    channels = previous.channels,
-                    providerGroups = previous.providerGroups,
-                    savedLists = previous.savedLists,
-                    loading = false,
-                    error = message,
-                )
-            }
+            _state.update { it.copy(loading = false, error = message) }
             Result.failure(error)
         }
     }

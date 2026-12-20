@@ -88,8 +88,6 @@ internal fun TvGuideScreen(
     val listState = rememberLazyListState()
     val drawerListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
-    // Clock tick is isolated to this screen's time-dependent UI; keep usage scoped to guide surfaces.
-    val now = rememberClockMillis()
     val historyChannels = remember(history, channels) {
         ChannelHistory.recentLive(history, channels)
     }
@@ -404,8 +402,6 @@ internal fun TvGuideScreen(
                     }
                 }
             } else {
-                // Single 1Hz clock for the visible list rows instead of recomposing the whole screen.
-                val listNow = rememberClockMillis()
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -420,7 +416,6 @@ internal fun TvGuideScreen(
                             channel = item,
                             programs = epg.programsFor(item),
                             loading = epg.isLoadingFor(item),
-                            nowMs = listNow,
                             focused = index == focusIndex,
                             current = item.id == activeChannelId,
                             onTap = {
@@ -729,11 +724,11 @@ private fun GuideChannelRow(
     channel: Channel,
     programs: List<EpgProgram>,
     loading: Boolean,
-    nowMs: Long,
     focused: Boolean,
     current: Boolean,
     onTap: () -> Unit,
 ) {
+    val now = rememberClockMillis()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -851,7 +846,7 @@ private fun GuideChannelRow(
                 }
             }
             Text(
-                text = TvGuideState.epgCellText(channel, programs, nowMs, loading),
+                text = TvGuideState.epgCellText(channel, programs, now, loading),
                 color = if (focused) JarvisColors.text else JarvisColors.textDim,
                 fontFamily = JarvisFontFamily,
                 fontSize = 10.sp,
