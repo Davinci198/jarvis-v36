@@ -129,6 +129,7 @@ fun ChannelListScreen(
     onOpenSeries: (Channel) -> Unit,
     onOpenMenu: () -> Unit,
     onSearchFocusChanged: (Boolean) -> Unit,
+    onOpenGuide: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
@@ -187,6 +188,7 @@ fun ChannelListScreen(
             loading = loading,
             activeGroup = selectedGroup,
             onOpenMenu = onOpenMenu,
+            onOpenGuide = onOpenGuide,
         )
         Row(
             modifier = Modifier
@@ -287,6 +289,7 @@ private fun ChannelHeader(
     loading: Boolean,
     activeGroup: String,
     onOpenMenu: () -> Unit,
+    onOpenGuide: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -346,6 +349,25 @@ private fun ChannelHeader(
                 fontSize = 13.sp,
                 letterSpacing = 1.sp,
             )
+            if (onOpenGuide != null) {
+                Spacer(Modifier.width(10.dp))
+                FocusableButton(
+                    onClick = onOpenGuide,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        horizontal = 12.dp,
+                        vertical = 6.dp,
+                    ),
+                ) {
+                    Text(
+                        text = "GHID",
+                        color = JarvisColors.accent,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(4.dp))
         val subtitle = buildString {

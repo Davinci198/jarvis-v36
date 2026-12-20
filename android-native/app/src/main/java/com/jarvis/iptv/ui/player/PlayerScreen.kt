@@ -58,6 +58,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
@@ -83,9 +84,14 @@ import androidx.media3.ui.PlayerView
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.ui.JarvisViewModel
+import com.jarvis.iptv.ui.channels.TvGlyph
+import com.jarvis.iptv.ui.components.ClockBadge
+import com.jarvis.iptv.ui.components.rememberClockMillis
+import com.jarvis.iptv.ui.guide.TvGuideState
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
 import com.jarvis.iptv.util.JarvisLog
+import coil3.compose.SubcomposeAsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -916,8 +922,16 @@ private fun PlayerContent(
                     durationMs = durationMs,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(horizontal = 48.dp)
+                        .padding(start = 48.dp, end = 110.dp)
                         .padding(top = 20.dp),
+                )
+            }
+            if (!controlsVisible && !channelListOpen) {
+                ClockBadge(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp),
+                    color = JarvisColors.text,
                 )
             }
             if (showChannelBanner && !controlsVisible && !channelListOpen && !seekHudVisible) {
@@ -1005,6 +1019,8 @@ private fun PlayerContent(
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
+                    ClockBadge(compact = true, color = JarvisColors.text)
+                    Spacer(modifier = Modifier.width(8.dp))
                     HudButton(
                         label = if (isFavorite) "★ FAV" else "☆ FAV",
                         onClick = { viewModel.toggleFavorite(channel.id) },
@@ -1144,6 +1160,8 @@ private fun PlayerContent(
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
+                    ClockBadge(compact = true, color = JarvisColors.text)
+                    Spacer(modifier = Modifier.width(8.dp))
                     HudButton(
                         label = if (isFavorite) "★ FAV" else "☆ FAV",
                         onClick = { viewModel.toggleFavorite(channel.id) },
@@ -1443,87 +1461,214 @@ private fun ChannelPickerPanel(
     onSelect: (Channel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    val previewChannel = channels.getOrNull(
+        selectedIndex.coerceIn(0, (channels.size - 1).coerceAtLeast(0)),
+    )
+    val now = rememberClockMillis()
+    Row(
         modifier = modifier
             .fillMaxHeight()
-            .widthIn(max = 460.dp)
-            .fillMaxWidth(0.9f)
+            .widthIn(max = 860.dp)
+            .fillMaxWidth(0.94f)
             .background(JarvisColors.bgPanel)
-            .border(1.dp, JarvisColors.accent.copy(alpha = 0.7f))
-            .padding(vertical = 12.dp),
+            .border(1.dp, JarvisColors.accent.copy(alpha = 0.7f)),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp)) {
-            Text(
-                text = if (seasonNumber != null) "SEZONUL $seasonNumber" else "CANALE",
-                color = JarvisColors.accent,
-                fontFamily = JarvisFontFamily,
-                fontSize = 16.sp,
-                letterSpacing = 2.sp,
+        Column(
+            modifier = Modifier
+                .weight(1.45f)
+                .fillMaxHeight()
+                .padding(vertical = 12.dp),
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+                Text(
+                    text = if (seasonNumber != null) "SEZONUL $seasonNumber" else "CANALE",
+                    color = JarvisColors.accent,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 16.sp,
+                    letterSpacing = 2.sp,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = if (seasonNumber != null) {
+                        "${channels.size} episoade · ↑↓ selectează · OK redă · ← închide"
+                    } else {
+                        "${channels.size} canale · ↑↓ selectează · OK redă · ← închide"
+                    },
+                    color = JarvisColors.textDim,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.5.sp,
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(JarvisColors.border),
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = if (seasonNumber != null) {
-                    "${channels.size} episoade · ↑↓ selectează · OK redă · ← închide"
-                } else {
-                    "${channels.size} canale · ↑↓ selectează · OK redă · ← închide"
-                },
-                color = JarvisColors.textDim,
-                fontFamily = JarvisFontFamily,
-                fontSize = 10.sp,
-                letterSpacing = 0.5.sp,
-            )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = 6.dp),
+            ) {
+                itemsIndexed(channels, key = { _, item -> item.id }) { index, item ->
+                    val selected = index == selectedIndex
+                    val current = item.id == currentChannelId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (selected) {
+                                    JarvisColors.accent.copy(alpha = 0.20f)
+                                } else {
+                                    Color.Transparent
+                                },
+                            )
+                            .border(
+                                1.dp,
+                                if (selected) JarvisColors.accent else Color.Transparent,
+                                RoundedCornerShape(6.dp),
+                            )
+                            .clickable { onSelect(item) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = (index + 1).toString().padStart(3, '0'),
+                            color = if (selected) JarvisColors.accent else JarvisColors.accentDim,
+                            fontFamily = JarvisFontFamily,
+                            fontSize = 10.sp,
+                            modifier = Modifier.width(38.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.name,
+                                color = if (selected) JarvisColors.accent else JarvisColors.text,
+                                fontFamily = JarvisFontFamily,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (item.episodeNumber != null) {
+                                    "SEZONUL ${item.seasonNumber ?: seasonNumber ?: 1} · EPISODUL ${item.episodeNumber}"
+                                } else {
+                                    item.group?.trim()?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED"
+                                },
+                                color = JarvisColors.textDim,
+                                fontFamily = JarvisFontFamily,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (current) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "ACUM",
+                                color = JarvisColors.amber,
+                                fontFamily = JarvisFontFamily,
+                                fontSize = 9.sp,
+                                letterSpacing = 1.sp,
+                            )
+                        }
+                    }
+                }
+            }
         }
-        Spacer(modifier = Modifier.height(8.dp))
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
+                .width(1.dp)
+                .fillMaxHeight()
                 .background(JarvisColors.border),
         )
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 6.dp),
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            itemsIndexed(channels, key = { _, item -> item.id }) { index, item ->
-                val selected = index == selectedIndex
-                val current = item.id == currentChannelId
+            Text(
+                text = if (seasonNumber != null) "EPISOD" else "PROGRAM",
+                color = JarvisColors.accent,
+                fontFamily = JarvisFontFamily,
+                fontSize = 13.sp,
+                letterSpacing = 1.5.sp,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(JarvisColors.bgElevated)
+                    .border(1.dp, JarvisColors.border, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = TvGuideState.formatClock(now),
+                        color = JarvisColors.accent,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 14.sp,
+                        letterSpacing = 1.sp,
+                    )
+                    Text(
+                        text = TvGuideState.formatGuideDate(now),
+                        color = JarvisColors.textDim,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = "LIVE",
+                    color = JarvisColors.amber,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.sp,
+                )
+            }
+            previewChannel?.let { item ->
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(
-                            if (selected) {
-                                JarvisColors.accent.copy(alpha = 0.20f)
-                            } else {
-                                Color.Transparent
-                            },
-                        )
-                        .border(
-                            1.dp,
-                            if (selected) JarvisColors.accent else Color.Transparent,
-                            RoundedCornerShape(6.dp),
-                        )
-                        .clickable { onSelect(item) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = (index + 1).toString().padStart(3, '0'),
-                        color = if (selected) JarvisColors.accent else JarvisColors.accentDim,
-                        fontFamily = JarvisFontFamily,
-                        fontSize = 10.sp,
-                        modifier = Modifier.width(38.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(JarvisColors.bg),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (!item.logo.isNullOrBlank()) {
+                            SubcomposeAsyncImage(
+                                model = item.logo,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(4.dp),
+                                loading = { TvGlyph(Modifier.size(20.dp)) },
+                                error = { TvGlyph(Modifier.size(20.dp)) },
+                            )
+                        } else {
+                            TvGlyph(Modifier.size(22.dp))
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = item.name,
-                            color = if (selected) JarvisColors.accent else JarvisColors.text,
+                            color = JarvisColors.text,
                             fontFamily = JarvisFontFamily,
-                            fontSize = 13.sp,
-                            maxLines = 1,
+                            fontSize = 12.sp,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
@@ -1534,22 +1679,49 @@ private fun ChannelPickerPanel(
                             },
                             color = JarvisColors.textDim,
                             fontFamily = JarvisFontFamily,
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
+                            letterSpacing = 0.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (current) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "ACUM",
-                            color = JarvisColors.amber,
-                            fontFamily = JarvisFontFamily,
-                            fontSize = 9.sp,
-                            letterSpacing = 1.sp,
-                        )
-                    }
                 }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(JarvisColors.border),
+                )
+                Text(
+                    text = "EPG",
+                    color = JarvisColors.accentDim,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.5.sp,
+                )
+                Text(
+                    text = TvGuideState.epgCellText(item),
+                    color = JarvisColors.text,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (item.id == currentChannelId) {
+                        "▶ ACUM · ÎN REDARE"
+                    } else {
+                        "Fără informații disponibile pentru acest canal."
+                    },
+                    color = if (item.id == currentChannelId) {
+                        JarvisColors.amber
+                    } else {
+                        JarvisColors.textMuted
+                    },
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 9.sp,
+                    lineHeight = 13.sp,
+                )
             }
         }
     }

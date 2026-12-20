@@ -47,3 +47,11 @@ Pe TV box (MiTV, Android 14), în fullscreen, primul `KEYCODE_BACK` apăsat cât
 - **OK / butonul din mijloc când controalele sunt ascunse**: afișează doar bara compactă de derulare (`PlayerSeekHud`, sus-centru, 3 s). Cu bara vizibilă: Stânga/Dreapta derulează ±10 s, Back o închide, iar **OK din nou** deschide panoul complet de controale. Tastele media rewind/fast-forward afișează și ele doar bara.
 - **Panoul complet mutat sus**: în fullscreen, bara de titlu și panoul cu seek + butoane sunt acum un singur `Column` aliniat `TopStart`; nimic nu mai acoperă zona de jos unde apar subtitrările (inclusiv cele arse în video). `PlayerOverlay`/`subtitleFraction`/`setBottomPaddingFraction` au fost eliminate.
 - **Banner scurt actualizat**: `← EPISOADE · ↑↓ EPISOD · OK BARĂ · OK×2 MENIU` (respectiv `CANALE`).
+
+## Build 53 — Ghid TV inspirat de iMPlayer (doar UI, fără modificări de streaming)
+
+- **Ghid TV fullscreen** (`TvGuideScreen`, ruta `guide` din tab-ul LIVE, buton `GHID`): antet cu titlu, contor canale, ceas permanent, grup activ; bară de timp cu `ACUM ÎN DIRECT` + 4 intervale de 30 min; rânduri mari de canal (număr, logo, nume, grup, celulă EPG `Fără informații · <canal>` cu grilă de 5 coloane, marcaj `▶ ACUM` pe canalul care redă); focus clar și memorie pe canal; OK redă canalul focalizat; Back iese.
+- **Drawer de grupuri în ghid** (Stânga): listă de grupuri live cu contor, navigare sus/jos, OK alege grupul și închide drawer-ul, Dreapta/Back închide; focusul revine în listă.
+- **Overlay canale în player** (`ChannelPickerPanel`): două coloane — stânga lista de canale/episoade cu index/ACUM, dreapta panou `PROGRAM`/`EPISOD` cu card oră+dată live, logo, nume, grup/sezon și celula EPG pentru canalul selectat; navigarea existentă rămâne neschimbată.
+- **Ceas permanent sus-dreapta** în player (overlay când controalele sunt ascunse, în bara de sus când sunt vizibile, și în header-ul modului NORMAL).
+- **Fără atingerea codului de streaming**: nu s-au modificat `data/remote/*`, `SourceRepository`, `JarvisViewModel` sau secțiunile ExoPlayer/rezolvare URL din `PlayerScreen`; toate schimbările sunt UI + `TvGuideState` pur testabil; tema verde existentă (`JarvisColors`) păstrată.

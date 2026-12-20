@@ -61,6 +61,7 @@ import com.jarvis.iptv.ui.channels.ChannelListScreen
 import com.jarvis.iptv.ui.channels.HistoryScreen
 import com.jarvis.iptv.ui.channels.SeriesEpisodesScreen
 import com.jarvis.iptv.ui.components.FocusableButton
+import com.jarvis.iptv.ui.guide.TvGuideScreen
 import com.jarvis.iptv.ui.player.PlayerChannels
 import com.jarvis.iptv.ui.player.PlayerScreen
 import com.jarvis.iptv.ui.sources.SourcesScreen
@@ -73,6 +74,7 @@ import kotlinx.coroutines.launch
 
 private const val ROUTE_TABS = "tabs"
 private const val ROUTE_SERIES = "series"
+private const val ROUTE_GUIDE = "guide"
 private const val ROUTE_PLAYER = "player"
 
 private class CenterPressTracker {
@@ -110,6 +112,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
     var selectedTabName by rememberSaveable { mutableStateOf(JarvisTab.LIVE.name) }
     val selectedTab = JarvisTab.entries.firstOrNull { it.name == selectedTabName } ?: JarvisTab.LIVE
     var activeGroup by rememberSaveable { mutableStateOf(ChannelFilters.ALL) }
+    var guideFocusId by rememberSaveable { mutableStateOf("") }
     var textInputFocused by remember { mutableStateOf(false) }
     val stateHolder = rememberSaveableStateHolder()
 
@@ -760,6 +763,11 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                             navController.navigate(ROUTE_SERIES)
                                         },
                                         onOpenMenu = { openPanel() },
+                                        onOpenGuide = if (selectedTab == JarvisTab.LIVE) {
+                                            { navController.navigate(ROUTE_GUIDE) }
+                                        } else {
+                                            null
+                                        },
                                         onSearchFocusChanged = { textInputFocused = it },
                                         modifier = Modifier.fillMaxSize(),
                                     )
@@ -785,6 +793,28 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                     onBack = { navController.popBackStack() },
                                 )
                             }
+                        }
+                        composable(ROUTE_GUIDE) {
+                            TvGuideScreen(
+                                channels = ui.source.channels,
+                                favorites = ui.source.favorites,
+                                providerGroups = ui.source.providerGroups,
+                                hiddenGroups = ui.source.hiddenGroups,
+                                activeGroup = activeGroup,
+                                activeChannelId = ui.activeChannel?.id,
+                                initialFocusId = guideFocusId,
+                                onGroupSelected = { group ->
+                                    activeGroup = group
+                                    JarvisLog.i("UI guide group=${JarvisLog.scrub(group)}")
+                                },
+                                onFocusChanged = { id -> guideFocusId = id },
+                                onPlay = { channel ->
+                                    viewModel.playChannel(channel)
+                                    navController.navigate(ROUTE_PLAYER)
+                                },
+                                onBack = { navController.popBackStack() },
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         }
                         composable(ROUTE_PLAYER) {
                             val channel = ui.activeChannel
