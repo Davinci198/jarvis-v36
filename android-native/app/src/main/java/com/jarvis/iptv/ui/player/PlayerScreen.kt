@@ -81,9 +81,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.jarvis.iptv.data.epg.EpgState
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.ui.JarvisViewModel
+import com.jarvis.iptv.ui.channels.ChannelHistory
 import com.jarvis.iptv.ui.channels.TvGlyph
 import com.jarvis.iptv.ui.components.ClockBadge
 import com.jarvis.iptv.ui.components.rememberClockMillis
@@ -287,10 +289,19 @@ private fun PlayerContent(
     var seekHudVisible by remember { mutableStateOf(false) }
     var seekHudTick by remember { mutableIntStateOf(0) }
     var channelListOpen by remember { mutableStateOf(false) }
+    var historyListOpen by remember { mutableStateOf(false) }
     var pickerIndex by remember { mutableStateOf(0) }
+    var historyIndex by remember { mutableIntStateOf(0) }
     var showChannelBanner by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableStateOf(0) }
     val pickerListState = rememberLazyListState()
+    val historyListState = rememberLazyListState()
+    val historyChannels = remember(uiState.source.history, uiState.source.channels) {
+        ChannelHistory.recentLive(uiState.source.history, uiState.source.channels)
+    }
+    val pickerPreview = zapChannels.getOrNull(
+        pickerIndex.coerceIn(0, (zapChannels.size - 1).coerceAtLeast(0)),
+    )
     val playFocus = remember { FocusRequester() }
     val rootFocus = remember { FocusRequester() }
     val activity = remember(context) { context.findActivity() }
@@ -489,6 +500,7 @@ private fun PlayerContent(
     LaunchedEffect(isInPip) {
         if (isInPip) {
             channelListOpen = false
+            historyListOpen = false
             controlsVisible = false
             seekHudVisible = false
         }
@@ -556,10 +568,27 @@ private fun PlayerContent(
             pickerListState.scrollToItem(target)
         }
     }
+    LaunchedEffect(channelListOpen, pickerPreview?.id) {
+        if (channelListOpen) pickerPreview?.let { viewModel.ensureEpg(it) }
+    }
+    LaunchedEffect(historyListOpen, historyIndex, historyChannels.size) {
+        if (historyListOpen && historyChannels.isNotEmpty()) {
+            val target = (historyIndex.coerceIn(0, historyChannels.lastIndex) - 2).coerceAtLeast(0)
+            historyListState.scrollToItem(target)
+        }
+    }
+    LaunchedEffect(channel.id) {
+        if (channel.kind == ChannelKind.LIVE) viewModel.ensureEpg(channel)
+    }
 
-    BackHandler(enabled = channelListOpen) {
-        JarvisLog.i("PLAYER channel list close")
-        channelListOpen = false
+    BackHandler(enabled = channelListOpen || historyListOpen) {
+        if (channelListOpen) {
+            JarvisLog.i("PLAYER channel list close")
+            channelListOpen = false
+        } else {
+            JarvisLog.i("PLAYER history close")
+            historyListOpen = false
+        }
     }
 
     fun saveCurrentPosition(reason: String) {
@@ -644,14 +673,34 @@ private fun PlayerContent(
         val currentIndex = zapChannels.indexOfFirst { it.id == channel.id }
         pickerIndex = if (currentIndex >= 0) currentIndex else 0
         controlsVisible = false
+        historyListOpen = false
         channelListOpen = true
         interactionTick += 1
         JarvisLog.i("PLAYER channel list open channels=${zapChannels.size} index=$pickerIndex")
     }
 
+    fun openHistoryList() {
+        if (channel.kind != ChannelKind.LIVE) return
+        val currentIndex = historyChannels.indexOfFirst { it.id == channel.id }
+        historyIndex = if (currentIndex >= 0) currentIndex else 0
+        channelListOpen = false
+        controlsVisible = false
+        seekHudVisible = false
+        historyListOpen = true
+        interactionTick += 1
+        JarvisLog.i("PLAYER history open channels=${historyChannels.size} index=$historyIndex")
+    }
+
+    fun closeHistoryList() {
+        if (!historyListOpen) return
+        historyListOpen = false
+        JarvisLog.i("PLAYER history close")
+    }
+
     fun selectChannel(target: Channel) {
         JarvisLog.i("PLAYER channel select id=${target.id} name=${target.name.take(80)}")
         channelListOpen = false
+        historyListOpen = false
         controlsVisible = false
         if (target.id != channel.id) {
             viewModel.playChannel(target)
@@ -717,6 +766,7 @@ private fun PlayerContent(
         if (entered) {
             isInPip = true
             channelListOpen = false
+            historyListOpen = false
             controlsVisible = false
         } else {
             externalNotice = "Picture-in-Picture nu este disponibil pe acest dispozitiv."
@@ -786,6 +836,43 @@ private fun PlayerContent(
                     return@onPreviewKeyEvent true
                 }
 
+                if (!isInPip && isFullscreen && historyListOpen) {
+                    if (action == KeyEvent.ACTION_DOWN) {
+                        when {
+                            isUp -> {
+                                if (historyChannels.isNotEmpty()) {
+                                    historyIndex = PlayerChannels.stepIndex(
+                                        historyIndex,
+                                        -1,
+                                        historyChannels.size,
+                                    )
+                                }
+                            }
+
+                            isDown -> {
+                                if (historyChannels.isNotEmpty()) {
+                                    historyIndex = PlayerChannels.stepIndex(
+                                        historyIndex,
+                                        1,
+                                        historyChannels.size,
+                                    )
+                                }
+                            }
+
+                            isCenterKey -> {
+                                if (native.repeatCount == 0) {
+                                    historyChannels.getOrNull(historyIndex)?.let { selectChannel(it) }
+                                }
+                            }
+
+                            isLeft || isRight -> closeHistoryList()
+                        }
+                    } else if (action == KeyEvent.ACTION_UP && isBackKey) {
+                        closeHistoryList()
+                    }
+                    return@onPreviewKeyEvent true
+                }
+
                 if (!isInPip && isFullscreen && !controlsVisible && seekHudVisible && isBackKey) {
                     if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
                         seekHudVisible = false
@@ -847,6 +934,11 @@ private fun PlayerContent(
                             if (native.repeatCount == 0) zapBy(1)
                             return@onPreviewKeyEvent true
                         }
+
+                        isRight -> {
+                            openHistoryList()
+                            return@onPreviewKeyEvent true
+                        }
                     }
                 }
                 val isRewindKey = keyCode == KeyEvent.KEYCODE_MEDIA_REWIND ||
@@ -888,8 +980,9 @@ private fun PlayerContent(
                     .matchParentSize()
                     .pointerInput(Unit) {
                         detectTapGestures(onTap = {
-                            if (channelListOpen) {
+                            if (channelListOpen || historyListOpen) {
                                 channelListOpen = false
+                                historyListOpen = false
                             } else {
                                 interactionTick += 1
                                 controlsVisible = !controlsVisible
@@ -916,7 +1009,7 @@ private fun PlayerContent(
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
-            if (seekHudVisible && !controlsVisible && !channelListOpen) {
+            if (seekHudVisible && !controlsVisible && !channelListOpen && !historyListOpen) {
                 PlayerSeekHud(
                     positionMs = positionMs,
                     durationMs = durationMs,
@@ -926,7 +1019,7 @@ private fun PlayerContent(
                         .padding(top = 20.dp),
                 )
             }
-            if (!controlsVisible && !channelListOpen) {
+            if (!controlsVisible && !channelListOpen && !historyListOpen) {
                 ClockBadge(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -934,7 +1027,7 @@ private fun PlayerContent(
                     color = JarvisColors.text,
                 )
             }
-            if (showChannelBanner && !controlsVisible && !channelListOpen && !seekHudVisible) {
+            if (showChannelBanner && !controlsVisible && !channelListOpen && !historyListOpen && !seekHudVisible) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -967,10 +1060,12 @@ private fun PlayerContent(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = if (isSeriesEpisode) {
-                            "← EPISOADE · ↑↓ EPISOD · OK BARĂ · OK×2 MENIU"
-                        } else {
-                            "← CANALE · ↑↓ CANAL · OK BARĂ · OK×2 MENIU"
+                        text = when {
+                            isSeriesEpisode -> "← EPISOADE · ↑↓ EPISOD · OK BARĂ · OK×2 MENIU"
+                            channel.kind == ChannelKind.LIVE ->
+                                "← CANALE · → ISTORIC · ↑↓ CANAL · OK BARĂ · OK×2 MENIU"
+
+                            else -> "← CANALE · ↑↓ CANAL · OK BARĂ · OK×2 MENIU"
                         },
                         color = JarvisColors.textDim,
                         fontFamily = JarvisFontFamily,
@@ -1119,8 +1214,24 @@ private fun PlayerContent(
                     currentChannelId = channel.id,
                     listState = pickerListState,
                     seasonNumber = channel.seasonNumber.takeIf { isSeriesEpisode },
+                    epg = uiState.epg,
                     onSelect = { selectChannel(it) },
                     modifier = Modifier.align(Alignment.CenterStart),
+                )
+            }
+            if (historyListOpen) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                )
+                HistoryPanel(
+                    channels = historyChannels,
+                    selectedIndex = historyIndex,
+                    currentChannelId = channel.id,
+                    listState = historyListState,
+                    onSelect = { selectChannel(it) },
+                    modifier = Modifier.align(Alignment.CenterEnd),
                 )
             }
             }
@@ -1458,12 +1569,15 @@ private fun ChannelPickerPanel(
     currentChannelId: String?,
     listState: LazyListState,
     seasonNumber: Int? = null,
+    epg: EpgState = EpgState(),
     onSelect: (Channel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val previewChannel = channels.getOrNull(
         selectedIndex.coerceIn(0, (channels.size - 1).coerceAtLeast(0)),
     )
+    val previewPrograms = epg.programsFor(previewChannel)
+    val previewLoading = epg.isLoadingFor(previewChannel)
     val now = rememberClockMillis()
     Row(
         modifier = modifier
@@ -1700,28 +1814,55 @@ private fun ChannelPickerPanel(
                     letterSpacing = 1.5.sp,
                 )
                 Text(
-                    text = TvGuideState.epgCellText(item),
+                    text = TvGuideState.epgCellText(item, previewPrograms, now, previewLoading),
                     color = JarvisColors.text,
                     fontFamily = JarvisFontFamily,
                     fontSize = 11.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = if (item.id == currentChannelId) {
-                        "▶ ACUM · ÎN REDARE"
-                    } else {
-                        "Fără informații disponibile pentru acest canal."
-                    },
-                    color = if (item.id == currentChannelId) {
-                        JarvisColors.amber
-                    } else {
-                        JarvisColors.textMuted
-                    },
-                    fontFamily = JarvisFontFamily,
-                    fontSize = 9.sp,
-                    lineHeight = 13.sp,
-                )
+                val currentDescription = TvGuideState.currentProgram(previewPrograms, now)
+                    ?.description
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                if (currentDescription != null) {
+                    Text(
+                        text = currentDescription,
+                        color = JarvisColors.textDim,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TvGuideState.epgNextText(previewPrograms, now)?.let { nextText ->
+                    Text(
+                        text = nextText,
+                        color = JarvisColors.accentDim,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (item.id == currentChannelId) {
+                    Text(
+                        text = "▶ ACUM · ÎN REDARE",
+                        color = JarvisColors.amber,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 9.sp,
+                        letterSpacing = 0.5.sp,
+                    )
+                } else if (previewPrograms.isEmpty() && !previewLoading) {
+                    Text(
+                        text = "Fără informații disponibile pentru acest canal.",
+                        color = JarvisColors.textMuted,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 9.sp,
+                        lineHeight = 13.sp,
+                    )
+                }
             }
         }
     }

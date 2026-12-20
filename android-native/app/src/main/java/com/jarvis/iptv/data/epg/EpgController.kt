@@ -1,0 +1,297 @@
+package com.jarvis.iptv.data.epg
+
+import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.data.remote.magHeadersFor
+import com.jarvis.iptv.util.JarvisLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class EpgController(
+    private val remote: EpgRemote,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val maxStalkerChannels: Int = 96,
+) {
+    private data class Active(
+        val sourceId: String,
+        val source: SourceConfig,
+        val liveChannels: List<Channel>,
+        val wantedTvgIds: Set<String>,
+    )
+
+    private val _state = MutableStateFlow(EpgState())
+    val state: StateFlow<EpgState> = _state.asStateFlow()
+
+    private val lock = Any()
+    private var active: Active? = null
+    private var generation = 0
+    private var bulkJob: Job? = null
+    private var bulkStarted = false
+    private val stalkerJobs = mutableMapOf<String, Job>()
+    private val stalkerAttempted = mutableSetOf<String>()
+    private val stalkerOrder = LinkedHashSet<String>()
+
+    fun prepare(source: SourceConfig?, channels: List<Channel>) {
+        val newActive = source?.let { src ->
+            val live = channels.filter { it.kind == ChannelKind.LIVE }
+            Active(
+                sourceId = src.sourceId,
+                source = src,
+                liveChannels = live,
+                wantedTvgIds = live.mapNotNull { EpgSourceUrls.normalizeTvgId(it.tvgId) }.toSet(),
+            )
+        }
+        val current: Active?
+        synchronized(lock) {
+            val old = active
+            if (old == null && newActive == null) return
+            if (old != null && newActive != null &&
+                old.sourceId == newActive.sourceId &&
+                old.liveChannels === newActive.liveChannels
+            ) {
+                return
+            }
+            generation += 1
+            bulkJob?.cancel()
+            bulkJob = null
+            stalkerJobs.values.forEach { it.cancel() }
+            stalkerJobs.clear()
+            stalkerAttempted.clear()
+            stalkerOrder.clear()
+            bulkStarted = false
+            active = newActive
+            current = newActive
+        }
+        _state.value = EpgState(sourceId = current?.sourceId, status = EpgStatus.IDLE)
+        if (current != null) {
+            JarvisLog.i(
+                "EPG prepare source=${current.source.javaClass.simpleName} " +
+                    "live=${current.liveChannels.size} tvgIds=${current.wantedTvgIds.size}"
+            )
+        } else {
+            JarvisLog.i("EPG prepare source=none")
+        }
+    }
+
+    fun request(channel: Channel?) {
+        val current = active ?: return
+        when (current.source) {
+            is SourceConfig.Stalker -> {
+                val target = channel ?: return
+                if (target.kind != ChannelKind.LIVE || !target.stalker) return
+                ensureStalker(current, target)
+            }
+
+            is SourceConfig.M3uUrl -> ensureBulk(current)
+            is SourceConfig.Xtream -> ensureBulk(current)
+            is SourceConfig.M3uFile -> ensureBulk(current)
+        }
+    }
+
+    private fun ensureBulk(current: Active) {
+        synchronized(lock) {
+            if (active?.sourceId != current.sourceId || bulkStarted) return
+            bulkStarted = true
+            _state.update { state ->
+                if (state.sourceId == current.sourceId) {
+                    state.copy(status = EpgStatus.LOADING)
+                } else {
+                    state
+                }
+            }
+            val gen = generation
+            bulkJob = scope.launch { loadBulk(current, gen) }
+        }
+    }
+
+    private suspend fun loadBulk(current: Active, gen: Int) {
+        try {
+            val urls = when (val source = current.source) {
+                is SourceConfig.M3uUrl -> remote.fetchPlaylistEpgUrls(source.url, source.mac)
+                is SourceConfig.Xtream -> listOf(
+                    EpgSourceUrls.xtreamXmltvUrl(source.host, source.username, source.password)
+                )
+
+                is SourceConfig.M3uFile -> emptyList()
+            }
+            if (urls.isEmpty()) {
+                markStatus(current.sourceId, EpgStatus.UNAVAILABLE)
+                JarvisLog.i("EPG unavailable reason=no-url")
+                return
+            }
+            if (current.wantedTvgIds.isEmpty()) {
+                markStatus(current.sourceId, EpgStatus.UNAVAILABLE)
+                JarvisLog.i("EPG unavailable reason=no-tvg-ids")
+                return
+            }
+            val now = clock()
+            val merged = linkedMapOf<String, List<EpgProgram>>()
+            var lastError: Exception? = null
+            for (url in urls.take(MAX_XMLTV_URLS)) {
+                try {
+                    val headers = xmltvHeaders(current.source, url)
+                    val parsed = remote.fetchXmltv(
+                        url = url,
+                        headers = headers,
+                        wantedTvgIds = current.wantedTvgIds,
+                        nowMs = now,
+                        windowMs = XmltvParser.DEFAULT_WINDOW_MS,
+                        maxPerChannel = XmltvParser.DEFAULT_MAX_PER_CHANNEL,
+                    )
+                    for ((tvgId, programs) in parsed) {
+                        val combined = (merged[tvgId].orEmpty() + programs)
+                            .distinctBy { it.startMs to it.title }
+                            .sortedBy { it.startMs }
+                            .take(XmltvParser.DEFAULT_MAX_PER_CHANNEL)
+                        if (combined.isNotEmpty()) merged[tvgId] = combined
+                    }
+                    if (merged.isNotEmpty()) break
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    lastError = error
+                    JarvisLog.w("EPG xmltv failed type=${error.javaClass.simpleName}")
+                }
+            }
+            if (merged.isEmpty() && lastError != null) {
+                markStatus(current.sourceId, EpgStatus.ERROR)
+                JarvisLog.w("EPG xmltv failed all sources")
+                return
+            }
+            val channelPrograms = LinkedHashMap<String, List<EpgProgram>>()
+            for (channel in current.liveChannels) {
+                val tvgId = EpgSourceUrls.normalizeTvgId(channel.tvgId) ?: continue
+                val programs = merged[tvgId] ?: continue
+                if (programs.isNotEmpty()) channelPrograms[channel.id] = programs
+            }
+            if (!isCurrent(current.sourceId, gen)) return
+            _state.value = EpgState(
+                sourceId = current.sourceId,
+                status = EpgStatus.READY,
+                channelPrograms = channelPrograms,
+                loadingChannelIds = emptySet(),
+                updatedAtMs = clock(),
+            )
+            JarvisLog.i(
+                "EPG xmltv ready channels=${channelPrograms.size} " +
+                    "programs=${channelPrograms.values.sumOf { it.size }}"
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (isCurrent(current.sourceId, gen)) {
+                markStatus(current.sourceId, EpgStatus.ERROR)
+                JarvisLog.w("EPG bulk failed type=${error.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun xmltvHeaders(source: SourceConfig, url: String): Map<String, String> {
+        if (source is SourceConfig.M3uUrl &&
+            !source.mac.isNullOrBlank() &&
+            EpgSourceUrls.sameOrigin(source.url, url)
+        ) {
+            return magHeadersFor(url, source.mac)
+        }
+        return emptyMap()
+    }
+
+    private fun ensureStalker(current: Active, target: Channel) {
+        synchronized(lock) {
+            if (active?.sourceId != current.sourceId) return
+            if (target.id in stalkerAttempted || stalkerJobs.containsKey(target.id)) return
+            stalkerAttempted += target.id
+            stalkerOrder.add(target.id)
+            val evicted = mutableListOf<String>()
+            while (stalkerOrder.size > maxStalkerChannels.coerceAtLeast(1)) {
+                val oldest = stalkerOrder.first()
+                stalkerOrder.remove(oldest)
+                if (oldest != target.id) {
+                    stalkerAttempted.remove(oldest)
+                    evicted += oldest
+                }
+            }
+            _state.update { state ->
+                if (state.sourceId != current.sourceId) {
+                    state
+                } else {
+                    val kept = state.channelPrograms.filterKeys { key -> key !in evicted }
+                    state.copy(
+                        channelPrograms = kept,
+                        loadingChannelIds = state.loadingChannelIds - evicted.toSet() + target.id,
+                    )
+                }
+            }
+            val gen = generation
+            stalkerJobs[target.id] = scope.launch { loadStalker(current, target, gen) }
+        }
+    }
+
+    private suspend fun loadStalker(current: Active, target: Channel, gen: Int) {
+        try {
+            val source = current.source as? SourceConfig.Stalker
+                ?: throw IllegalStateException("Not a Stalker source")
+            val programs = remote.fetchStalkerShortEpg(
+                portal = source.portal,
+                mac = source.mac,
+                channelId = target.id,
+                nowMs = clock(),
+            )
+            applyStalker(current.sourceId, target.id, programs, gen)
+            JarvisLog.i("EPG stalker ready channel=${target.id} programs=${programs.size}")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            applyStalker(current.sourceId, target.id, emptyList(), gen)
+            JarvisLog.w("EPG stalker failed channel=${target.id} type=${error.javaClass.simpleName}")
+        } finally {
+            synchronized(lock) { stalkerJobs.remove(target.id) }
+        }
+    }
+
+    private fun applyStalker(sourceId: String, channelId: String, programs: List<EpgProgram>, gen: Int) {
+        synchronized(lock) {
+            if (active?.sourceId != sourceId || generation != gen) return
+            _state.update { state ->
+                if (state.sourceId != sourceId) {
+                    state
+                } else {
+                    val next = LinkedHashMap<String, List<EpgProgram>>()
+                    for (id in stalkerOrder) {
+                        val value = if (id == channelId) programs else state.channelPrograms[id]
+                        if (value != null) next[id] = value
+                    }
+                    if (channelId !in next) next[channelId] = programs
+                    state.copy(
+                        channelPrograms = next,
+                        loadingChannelIds = state.loadingChannelIds - channelId,
+                        updatedAtMs = clock(),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun markStatus(sourceId: String, status: EpgStatus) {
+        _state.update { state ->
+            if (state.sourceId == sourceId) state.copy(status = status) else state
+        }
+    }
+
+    private fun isCurrent(sourceId: String, gen: Int): Boolean =
+        synchronized(lock) { active?.sourceId == sourceId && generation == gen }
+
+    companion object {
+        private const val MAX_XMLTV_URLS = 2
+    }
+}

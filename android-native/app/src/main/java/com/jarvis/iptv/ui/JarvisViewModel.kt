@@ -2,6 +2,7 @@ package com.jarvis.iptv.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.jarvis.iptv.data.epg.EpgController
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
@@ -28,6 +29,7 @@ import java.io.File
 class JarvisViewModel(
     private val repo: SourceRepository,
     private val updater: AppUpdater? = null,
+    private val epg: EpgController? = null,
 ) : ViewModel() {
     private enum class DraftField {
         MODE, M3U_URL, M3U_MAC, HOST, USERNAME, PASSWORD, PORTAL, MAC, LIST_NAME,
@@ -52,6 +54,15 @@ class JarvisViewModel(
         viewModelScope.launch {
             repo.state.collect { sourceState ->
                 _ui.update { it.copy(source = sourceState) }
+                epg?.prepare(sourceState.source, sourceState.channels)
+            }
+        }
+        val epgController = epg
+        if (epgController != null) {
+            viewModelScope.launch {
+                epgController.state.collect { epgState ->
+                    _ui.update { it.copy(epg = epgState) }
+                }
             }
         }
         viewModelScope.launch {
@@ -464,6 +475,10 @@ class JarvisViewModel(
         )
         _ui.update { it.copy(activeChannel = channel) }
         repo.recordWatch(channel)
+    }
+
+    fun ensureEpg(channel: Channel? = null) {
+        epg?.request(channel)
     }
 
     fun clearHistory() {

@@ -1,5 +1,6 @@
 package com.jarvis.iptv.ui.guide
 
+import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.ui.channels.ChannelFilters
 import java.text.SimpleDateFormat
@@ -71,4 +72,54 @@ internal object TvGuideState {
     }
 
     fun epgCellText(channel: Channel): String = "$EPG_EMPTY · ${channel.name}"
+
+    fun currentProgram(programs: List<EpgProgram>, nowMs: Long): EpgProgram? =
+        programs.firstOrNull { nowMs >= it.startMs && nowMs < it.endMs }
+
+    fun nextProgram(programs: List<EpgProgram>, nowMs: Long): EpgProgram? =
+        programs.filter { it.startMs > nowMs }.minByOrNull { it.startMs }
+
+    fun formatRange(
+        program: EpgProgram,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        locale: Locale = Locale.US,
+    ): String = "${formatClock(program.startMs, timeZone, locale)}–" +
+        formatClock(program.endMs, timeZone, locale)
+
+    fun epgCellText(
+        channel: Channel,
+        programs: List<EpgProgram>,
+        nowMs: Long,
+        loading: Boolean = false,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        locale: Locale = Locale.US,
+    ): String {
+        val current = currentProgram(programs, nowMs)
+        if (current != null) return "${current.title} · ${formatRange(current, timeZone, locale)}"
+        val next = nextProgram(programs, nowMs)
+        if (next != null) return "Următor: ${next.title} · ${formatClock(next.startMs, timeZone, locale)}"
+        if (loading) return "Se încarcă EPG..."
+        return epgCellText(channel)
+    }
+
+    fun epgSecondaryText(
+        programs: List<EpgProgram>,
+        nowMs: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        locale: Locale = Locale.US,
+    ): String? {
+        val current = currentProgram(programs, nowMs)
+        val description = current?.description?.trim()?.takeIf { it.isNotEmpty() }
+        if (description != null) return description
+        return epgNextText(programs, nowMs, timeZone, locale)
+    }
+
+    fun epgNextText(
+        programs: List<EpgProgram>,
+        nowMs: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        locale: Locale = Locale.US,
+    ): String? = nextProgram(programs, nowMs)?.let { next ->
+        "Următor: ${next.title} · ${formatRange(next, timeZone, locale)}"
+    }
 }

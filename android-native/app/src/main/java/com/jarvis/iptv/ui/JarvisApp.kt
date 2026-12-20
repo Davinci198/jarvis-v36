@@ -803,6 +803,9 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                 activeGroup = activeGroup,
                                 activeChannelId = ui.activeChannel?.id,
                                 initialFocusId = guideFocusId,
+                                history = ui.source.history,
+                                epg = ui.epg,
+                                onRequestEpg = viewModel::ensureEpg,
                                 onGroupSelected = { group ->
                                     activeGroup = group
                                     JarvisLog.i("UI guide group=${JarvisLog.scrub(group)}")

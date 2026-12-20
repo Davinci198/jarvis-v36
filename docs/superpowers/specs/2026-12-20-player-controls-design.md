@@ -55,3 +55,17 @@ Pe TV box (MiTV, Android 14), în fullscreen, primul `KEYCODE_BACK` apăsat cât
 - **Overlay canale în player** (`ChannelPickerPanel`): două coloane — stânga lista de canale/episoade cu index/ACUM, dreapta panou `PROGRAM`/`EPISOD` cu card oră+dată live, logo, nume, grup/sezon și celula EPG pentru canalul selectat; navigarea existentă rămâne neschimbată.
 - **Ceas permanent sus-dreapta** în player (overlay când controalele sunt ascunse, în bara de sus când sunt vizibile, și în header-ul modului NORMAL).
 - **Fără atingerea codului de streaming**: nu s-au modificat `data/remote/*`, `SourceRepository`, `JarvisViewModel` sau secțiunile ExoPlayer/rezolvare URL din `PlayerScreen`; toate schimbările sunt UI + `TvGuideState` pur testabil; tema verde existentă (`JarvisColors`) păstrată.
+
+## Build 54 — EPG original (streaming, RAM mic), istoric pe D-pad dreapta, panou setări în stil iMPlayer
+
+- **EPG original din listă**:
+  - **M3U URL**: citește doar antetul playlist-ului (`#EXTM3U url-tvg` / `x-tvg-url`, primele 64 KB) și descarcă XMLTV-ul indicat; trimite cookie-urile MAG doar dacă URL-ul EPG e pe același origin cu playlist-ul.
+  - **Xtream**: folosește endpointul standard `xmltv.php?username=…&password=…` construit din `SourceConfig.Xtream` (URL-urile sunt mascate în loguri).
+  - **Stalker (MAC)**: EPG se ia la cerere pentru canalul focalizat/selectat cu `type=itv&action=get_short_epg&ch_id=<id>&size=6`; autentificarea (handshake + profile) este într-un client EPG separat, doar citire, fără atingerea codului de rezolvare/transmisie a streamurilor. Cache LRU pentru 96 de canale (max 6 programe/canal).
+  - **RAM mic**: XMLTV-ul nu este încărcat niciodată întreg în memorie — parser SAX streaming (`XmltvParser`) ține doar canalele cu `tvg-id` din lista activă și doar programele care se suprapun cu fereastra `acum … +6h` (max 8/canal, titlu 200 caractere, descriere 400). Rezultatul e mapat pe `channel.id`; la Stalker, cache-ul per canal este de ordinul kilo-octeților. Logurile conțin doar numărători, niciodată MAC/token/URL cu credențiale.
+  - **UI**: antetul ghidului și celulele arată programul curent cu interval orar, descrierea și „Următor: …”; panoul din overlay-ul playerului arată EPG-ul real pentru canalul selectat, iar `TvGuideState` are helperi puri testabili (`currentProgram`, `nextProgram`, `epgCellText`, `epgSecondaryText`, `epgNextText`).
+- **Istoric canale pe D-pad dreapta**:
+  - În playerul fullscreen (LIVE, controalele ascunse), Dr**ei**pta deschide panoul `ISTORIC CANALE` în dreapta (canale LIVE din istoric, deduplicate, ordonate după ultima redare); Sus/Jos navighează, OK redă și închide panoul, Stânga/Dreapta/Back închide. Stânga rămâne lista de canale; cu bara de seek vizibilă, Dreapta derivulează ca înainte.
+  - În ghidul TV, Dreapta deschide același tip de panou de istoric în dreapta (Stânga = grupuri); `ChannelHistory.recentLive` este helper pur testabil.
+- **Panou setări/navigare în stil iMPlayer**: `CategoryPanel` (deschis cu Stânga/Meniu) primește antet-card cu iconiță, bară verticală accent și titlu contextual (`SETĂRI` / `OPȚIUNI GRUP` / `ASCUNDE GRUPURI`), secțiune `SECȚIUNI` cu chip-uri-carduri, rânduri-card cu indicator și chevron, respectiv card informativ; tema verde existentă este păstrată.
+- **Fără modificări de streaming**: rămân neatinse `data/remote/M3uClient`, `StalkerClient`, `XtreamClient`, `HttpFetcher`, `SourceRepository`, precum și secțiunile ExoPlayer/rezolvare URL din `PlayerScreen`.

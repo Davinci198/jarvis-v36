@@ -9,6 +9,8 @@ import com.jarvis.iptv.data.remote.StalkerClient
 import com.jarvis.iptv.data.remote.StalkerRemote
 import com.jarvis.iptv.data.remote.XtreamClient
 import com.jarvis.iptv.data.remote.XtreamRemote
+import com.jarvis.iptv.data.epg.EpgClient
+import com.jarvis.iptv.data.epg.EpgController
 import com.jarvis.iptv.data.repository.SourceRepository
 import com.jarvis.iptv.data.storage.EncryptedSourceStorage
 import com.jarvis.iptv.data.storage.KeystoreCrypto
@@ -31,6 +33,7 @@ class AppContainer(context: Context) {
     val xtream: XtreamRemote = XtreamClient(http)
     val stalker: StalkerRemote = StalkerClient(http)
     val repo: SourceRepository = SourceRepository(storage, m3u, xtream, stalker)
+    val epg: EpgController = EpgController(EpgClient())
     val updater: AppUpdater = AndroidAppUpdater(appContext)
 
     init {

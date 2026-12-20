@@ -49,10 +49,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
+import com.jarvis.iptv.data.epg.EpgProgram
+import com.jarvis.iptv.data.epg.EpgState
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ProviderGroups
+import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.ui.channels.ChannelFilters
+import com.jarvis.iptv.ui.channels.ChannelHistory
 import com.jarvis.iptv.ui.channels.TvGlyph
 import com.jarvis.iptv.ui.components.ClockBadge
 import com.jarvis.iptv.ui.components.rememberClockMillis
@@ -71,6 +75,9 @@ internal fun TvGuideScreen(
     activeGroup: String,
     activeChannelId: String?,
     initialFocusId: String?,
+    history: List<WatchHistoryEntry> = emptyList(),
+    epg: EpgState = EpgState(),
+    onRequestEpg: (Channel?) -> Unit = {},
     onGroupSelected: (String) -> Unit,
     onFocusChanged: (String) -> Unit,
     onPlay: (Channel) -> Unit,
@@ -80,6 +87,11 @@ internal fun TvGuideScreen(
     val rootFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val drawerListState = rememberLazyListState()
+    val historyListState = rememberLazyListState()
+    val now = rememberClockMillis()
+    val historyChannels = remember(history, channels) {
+        ChannelHistory.recentLive(history, channels)
+    }
 
     val liveChannels = remember(channels, favorites) {
         ChannelFilters.forTab(channels, ChannelKind.LIVE, favorites)
@@ -104,6 +116,8 @@ internal fun TvGuideScreen(
     }
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var drawerIndex by rememberSaveable { mutableIntStateOf(0) }
+    var historyOpen by rememberSaveable { mutableStateOf(false) }
+    var historyIndex by rememberSaveable { mutableIntStateOf(0) }
 
     val focusIndex = TvGuideState.resolveFocusIndex(
         channels = filtered,
@@ -111,7 +125,29 @@ internal fun TvGuideScreen(
         currentId = activeChannelId,
     )
     val focusedChannel = filtered.getOrNull(focusIndex)
+    val focusedPrograms = epg.programsFor(focusedChannel)
+    val focusedEpgText = if (focusedChannel != null) {
+        TvGuideState.epgCellText(
+            channel = focusedChannel,
+            programs = focusedPrograms,
+            nowMs = now,
+            loading = epg.isLoadingFor(focusedChannel),
+        )
+    } else {
+        TvGuideState.EPG_EMPTY
+    }
+    val focusedSecondaryText = if (focusedChannel != null) {
+        TvGuideState.epgSecondaryText(focusedPrograms, now)
+    } else {
+        null
+    }
 
+    LaunchedEffect(Unit) {
+        onRequestEpg(null)
+    }
+    LaunchedEffect(focusedChannel?.id) {
+        focusedChannel?.let { onRequestEpg(it) }
+    }
     LaunchedEffect(filtered, focusIndex) {
         if (focusIndex >= 0) {
             val id = filtered[focusIndex].id
@@ -131,8 +167,13 @@ internal fun TvGuideScreen(
             drawerListState.scrollToItem((drawerIndex - 2).coerceAtLeast(0))
         }
     }
-    LaunchedEffect(drawerOpen) {
-        if (!drawerOpen) {
+    LaunchedEffect(historyOpen, historyIndex, historyChannels.size) {
+        if (historyOpen && historyChannels.isNotEmpty()) {
+            historyListState.scrollToItem((historyIndex - 2).coerceAtLeast(0))
+        }
+    }
+    LaunchedEffect(drawerOpen, historyOpen) {
+        if (!drawerOpen && !historyOpen) {
             withFrameNanos { }
             runCatching { rootFocus.requestFocus() }
         }
@@ -151,8 +192,8 @@ internal fun TvGuideScreen(
                 "focus=$focusIndex"
         )
     }
-    LaunchedEffect(focusId, drawerOpen) {
-        if (!drawerOpen && focusId.isNotBlank()) {
+    LaunchedEffect(focusId, drawerOpen, historyOpen) {
+        if (!drawerOpen && !historyOpen && focusId.isNotBlank()) {
             JarvisLog.i("GUIDE focus id=$focusId index=$focusIndex")
         }
     }
@@ -182,6 +223,7 @@ internal fun TvGuideScreen(
         if (groups.isEmpty()) return
         val idx = groups.indexOf(selectedGroup)
         drawerIndex = if (idx >= 0) idx else 0
+        historyOpen = false
         drawerOpen = true
         JarvisLog.i("GUIDE drawer open groups=${groups.size} index=$drawerIndex")
     }
@@ -192,10 +234,36 @@ internal fun TvGuideScreen(
         JarvisLog.i("GUIDE drawer close")
     }
 
+    fun openHistory() {
+        if (historyOpen) return
+        if (drawerOpen) drawerOpen = false
+        val idx = historyChannels.indexOfFirst { it.id == activeChannelId }
+        historyIndex = if (idx >= 0) idx else 0
+        historyOpen = true
+        JarvisLog.i("GUIDE history open channels=${historyChannels.size} index=$historyIndex")
+    }
+
+    fun closeHistory() {
+        if (!historyOpen) return
+        historyOpen = false
+        JarvisLog.i("GUIDE history close")
+    }
+
+    fun playHistory() {
+        val target = historyChannels.getOrNull(historyIndex) ?: return
+        JarvisLog.i("GUIDE history play id=${target.id} name=${target.name.take(80)}")
+        historyOpen = false
+        onPlay(target)
+    }
+
     BackHandler {
-        if (drawerOpen) closeGroupDrawer() else {
-            JarvisLog.i("GUIDE back")
-            onBack()
+        when {
+            drawerOpen -> closeGroupDrawer()
+            historyOpen -> closeHistory()
+            else -> {
+                JarvisLog.i("GUIDE back")
+                onBack()
+            }
         }
     }
 
@@ -216,15 +284,23 @@ internal fun TvGuideScreen(
 
                 if (isCenter) {
                     if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
-                        if (drawerOpen) selectGroup() else playFocused()
+                        when {
+                            drawerOpen -> selectGroup()
+                            historyOpen -> playHistory()
+                            else -> playFocused()
+                        }
                     }
                     return@onPreviewKeyEvent true
                 }
                 if (isBack) {
                     if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
-                        if (drawerOpen) closeGroupDrawer() else {
-                            JarvisLog.i("GUIDE back")
-                            onBack()
+                        when {
+                            drawerOpen -> closeGroupDrawer()
+                            historyOpen -> closeHistory()
+                            else -> {
+                                JarvisLog.i("GUIDE back")
+                                onBack()
+                            }
                         }
                     }
                     return@onPreviewKeyEvent true
@@ -251,6 +327,26 @@ internal fun TvGuideScreen(
                     }
                     return@onPreviewKeyEvent false
                 }
+                if (historyOpen) {
+                    when (keyCode) {
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            if (historyIndex > 0) historyIndex -= 1
+                            return@onPreviewKeyEvent true
+                        }
+
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (historyIndex < historyChannels.lastIndex) historyIndex += 1
+                            return@onPreviewKeyEvent true
+                        }
+
+                        KeyEvent.KEYCODE_DPAD_LEFT,
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            closeHistory()
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                    return@onPreviewKeyEvent true
+                }
                 when (keyCode) {
                     KeyEvent.KEYCODE_DPAD_UP -> {
                         moveFocus(-1)
@@ -267,7 +363,11 @@ internal fun TvGuideScreen(
                         return@onPreviewKeyEvent true
                     }
 
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> return@onPreviewKeyEvent true
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        openHistory()
+                        return@onPreviewKeyEvent true
+                    }
+
                     else -> return@onPreviewKeyEvent false
                 }
             },
@@ -278,8 +378,10 @@ internal fun TvGuideScreen(
                 filteredCount = filtered.size,
                 selectedGroup = selectedGroup,
                 focusedChannel = focusedChannel,
+                epgText = focusedEpgText,
+                secondaryText = focusedSecondaryText,
             )
-            TimelineBar()
+            TimelineBar(now = now)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -328,6 +430,9 @@ internal fun TvGuideScreen(
                         GuideChannelRow(
                             index = index,
                             channel = item,
+                            programs = epg.programsFor(item),
+                            loading = epg.isLoadingFor(item),
+                            nowMs = now,
                             focused = index == focusIndex,
                             current = item.id == activeChannelId,
                             onTap = {
@@ -341,7 +446,7 @@ internal fun TvGuideScreen(
                 }
             }
             Text(
-                text = "← GRUPURI · ↑↓ CANALE · OK REDĂ · BACK IEȘI",
+                text = "← GRUPURI · → ISTORIC · ↑↓ CANALE · OK REDĂ · BACK IEȘI",
                 color = JarvisColors.textMuted,
                 fontFamily = JarvisFontFamily,
                 fontSize = 9.sp,
@@ -450,6 +555,26 @@ internal fun TvGuideScreen(
                 }
             }
         }
+
+        if (historyOpen) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color.Black.copy(alpha = 0.45f)),
+            )
+            GuideHistoryDrawer(
+                channels = historyChannels,
+                selectedIndex = historyIndex,
+                activeChannelId = activeChannelId,
+                listState = historyListState,
+                onSelect = { channel ->
+                    historyOpen = false
+                    JarvisLog.i("GUIDE history play id=${channel.id} name=${channel.name.take(80)}")
+                    onPlay(channel)
+                },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
+        }
     }
 }
 
@@ -459,6 +584,8 @@ private fun GuideHeader(
     filteredCount: Int,
     selectedGroup: String,
     focusedChannel: Channel?,
+    epgText: String,
+    secondaryText: String?,
 ) {
     Column(
         modifier = Modifier
@@ -525,19 +652,29 @@ private fun GuideHeader(
         }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = focusedChannel?.let { TvGuideState.epgCellText(it) } ?: TvGuideState.EPG_EMPTY,
-            color = JarvisColors.textDim,
+            text = epgText,
+            color = if (secondaryText != null) JarvisColors.text else JarvisColors.textDim,
             fontFamily = JarvisFontFamily,
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (secondaryText != null) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = secondaryText,
+                color = JarvisColors.textDim,
+                fontFamily = JarvisFontFamily,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
 @Composable
-private fun TimelineBar() {
-    val now = rememberClockMillis()
+private fun TimelineBar(now: Long) {
     val date = remember(now / 60_000L) { TvGuideState.formatGuideDate(now) }
     val slots = remember(now / 60_000L) { TvGuideState.timelineLabels(now) }
     Row(
@@ -585,6 +722,9 @@ private fun TimelineBar() {
 private fun GuideChannelRow(
     index: Int,
     channel: Channel,
+    programs: List<EpgProgram>,
+    loading: Boolean,
+    nowMs: Long,
     focused: Boolean,
     current: Boolean,
     onTap: () -> Unit,
@@ -706,7 +846,7 @@ private fun GuideChannelRow(
                 }
             }
             Text(
-                text = TvGuideState.epgCellText(channel),
+                text = TvGuideState.epgCellText(channel, programs, nowMs, loading),
                 color = if (focused) JarvisColors.text else JarvisColors.textDim,
                 fontFamily = JarvisFontFamily,
                 fontSize = 10.sp,
@@ -716,6 +856,172 @@ private fun GuideChannelRow(
                     .align(Alignment.CenterStart)
                     .padding(horizontal = 10.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun GuideHistoryDrawer(
+    channels: List<Channel>,
+    selectedIndex: Int,
+    activeChannelId: String?,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    onSelect: (Channel) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .widthIn(max = 420.dp)
+            .fillMaxWidth(0.46f)
+            .background(JarvisColors.bgPanel)
+            .border(1.dp, JarvisColors.accent.copy(alpha = 0.7f))
+            .padding(vertical = 12.dp),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+            Text(
+                text = "ISTORIC CANALE",
+                color = JarvisColors.accent,
+                fontFamily = JarvisFontFamily,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (channels.isEmpty()) {
+                    "Canalele redate recent apar aici · ←/Back închide"
+                } else {
+                    "${channels.size} canale recente · ↑↓ selectează · OK redă · ← închide"
+                },
+                color = JarvisColors.textDim,
+                fontFamily = JarvisFontFamily,
+                fontSize = 10.sp,
+                letterSpacing = 0.5.sp,
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(JarvisColors.border),
+        )
+        if (channels.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "NICIUN CANAL ÎN ISTORIC",
+                    color = JarvisColors.textDim,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = 6.dp),
+            ) {
+                itemsIndexed(channels, key = { _, item -> item.id }) { index, item ->
+                    val focused = index == selectedIndex
+                    val current = item.id == activeChannelId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                when {
+                                    focused -> JarvisColors.accent.copy(alpha = 0.20f)
+                                    current -> JarvisColors.accent.copy(alpha = 0.08f)
+                                    else -> Color.Transparent
+                                },
+                            )
+                            .border(
+                                if (focused) 2.dp else 1.dp,
+                                when {
+                                    focused -> JarvisColors.accent
+                                    current -> JarvisColors.accentDim.copy(alpha = 0.6f)
+                                    else -> Color.Transparent
+                                },
+                                RoundedCornerShape(6.dp),
+                            )
+                            .pointerInput(item.id) {
+                                detectTapGestures(onTap = { onSelect(item) })
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = (index + 1).toString().padStart(2, '0'),
+                            color = if (focused) JarvisColors.accent else JarvisColors.accentDim,
+                            fontFamily = JarvisFontFamily,
+                            fontSize = 10.sp,
+                            modifier = Modifier.width(28.dp),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(JarvisColors.bg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (!item.logo.isNullOrBlank()) {
+                                SubcomposeAsyncImage(
+                                    model = item.logo,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(3.dp),
+                                    loading = { TvGlyph(Modifier.size(16.dp)) },
+                                    error = { TvGlyph(Modifier.size(16.dp)) },
+                                )
+                            } else {
+                                TvGlyph(Modifier.size(18.dp))
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.name,
+                                color = if (focused) JarvisColors.accent else JarvisColors.text,
+                                fontFamily = JarvisFontFamily,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = channelGroupLabel(item).uppercase(),
+                                color = JarvisColors.textDim,
+                                fontFamily = JarvisFontFamily,
+                                fontSize = 9.sp,
+                                letterSpacing = 0.8.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (current) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "▶ ACUM",
+                                color = JarvisColors.amber,
+                                fontFamily = JarvisFontFamily,
+                                fontSize = 8.sp,
+                                letterSpacing = 0.5.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

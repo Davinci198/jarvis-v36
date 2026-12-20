@@ -148,33 +148,81 @@ internal fun CategoryPanel(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 14.dp, top = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(start = 12.dp, end = 12.dp, top = 12.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(JarvisColors.bgElevated)
+                .border(
+                    1.dp,
+                    JarvisColors.accent.copy(alpha = 0.45f),
+                    RoundedCornerShape(10.dp),
+                )
+                .padding(horizontal = 12.dp, vertical = 11.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(JarvisColors.accent),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = when (panelLevel) {
-                    PANEL_LEVEL_MENU -> "JARVIS // OPȚIUNI GRUP"
-                    PANEL_LEVEL_MANAGE -> "JARVIS // ASCUNDE GRUPURI"
-                    else -> "JARVIS // NAVIGARE"
-                },
-                color = JarvisColors.accent,
-                fontFamily = JarvisFontFamily,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.5.sp,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(JarvisColors.accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "⚙",
+                        color = JarvisColors.accent,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 17.sp,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .height(28.dp)
+                        .background(JarvisColors.accent),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when (panelLevel) {
+                            PANEL_LEVEL_MENU -> "OPȚIUNI GRUP"
+                            PANEL_LEVEL_MANAGE -> "ASCUNDE GRUPURI"
+                            else -> "SETĂRI"
+                        },
+                        color = JarvisColors.accent,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.5.sp,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = when (panelLevel) {
+                            PANEL_LEVEL_MENU -> "JARVIS // MENIU GRUP"
+                            PANEL_LEVEL_MANAGE -> "JARVIS // GESTIUNE GRUPURI"
+                            else -> "JARVIS // NAVIGARE & GRUPURI"
+                        },
+                        color = JarvisColors.textDim,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 9.sp,
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(10.dp))
+        Text(
+            text = "SECȚIUNI",
+            color = JarvisColors.textMuted,
+            fontFamily = JarvisFontFamily,
+            fontSize = 8.sp,
+            letterSpacing = 1.5.sp,
+            modifier = Modifier.padding(start = 16.dp, end = 12.dp, bottom = 6.dp),
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -426,16 +474,16 @@ private fun PanelTabChip(
     modifier: Modifier = Modifier,
 ) {
     val currentOnClick by rememberUpdatedState(onClick)
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(10.dp)
     val background = when {
         selected -> JarvisColors.accent.copy(alpha = 0.18f)
-        active -> JarvisColors.accent.copy(alpha = 0.07f)
-        else -> JarvisColors.bgPanel
+        active -> JarvisColors.bgElevated
+        else -> JarvisColors.bgElevated.copy(alpha = 0.65f)
     }
     val borderColor = when {
         selected -> JarvisColors.accent
         active -> JarvisColors.accentDim
-        else -> JarvisColors.border
+        else -> JarvisColors.border.copy(alpha = 0.7f)
     }
     val textColor = when {
         selected -> JarvisColors.accent
@@ -444,7 +492,7 @@ private fun PanelTabChip(
     }
     Box(
         modifier = modifier
-            .height(42.dp)
+            .height(46.dp)
             .clip(shape)
             .background(background)
             .border(if (selected) 2.dp else 1.dp, borderColor, shape)
@@ -457,8 +505,9 @@ private fun PanelTabChip(
             text = label,
             color = textColor,
             fontFamily = JarvisFontFamily,
-            fontSize = 9.sp,
-            letterSpacing = 0.5.sp,
+            fontSize = 8.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            letterSpacing = 0.4.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -481,7 +530,7 @@ private fun PanelRow(
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnLongClick by rememberUpdatedState(onLongClick)
     val hasLongClick = onLongClick != null
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(10.dp)
     val background = when {
         selected -> JarvisColors.accent.copy(alpha = 0.16f)
         active -> JarvisColors.bgElevated
@@ -490,7 +539,7 @@ private fun PanelRow(
     val borderColor = when {
         selected -> JarvisColors.accent
         active -> JarvisColors.accentDim
-        else -> JarvisColors.border
+        else -> JarvisColors.border.copy(alpha = 0.75f)
     }
     Row(
         modifier = Modifier
@@ -508,7 +557,7 @@ private fun PanelRow(
                     },
                 )
             }
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (checked != null) {
@@ -522,13 +571,13 @@ private fun PanelRow(
             Spacer(Modifier.width(8.dp))
         }
         if (active) {
-            Text(
-                text = "●",
-                color = if (selected) JarvisColors.accent else JarvisColors.accentDim,
-                fontFamily = JarvisFontFamily,
-                fontSize = 9.sp,
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) JarvisColors.accent else JarvisColors.accentDim),
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(8.dp))
         }
         Text(
             text = label,
@@ -564,6 +613,15 @@ private fun PanelRow(
                 fontFamily = JarvisFontFamily,
                 fontSize = 11.sp,
             )
+        } else if (badge == null && checked == null) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "›",
+                color = if (selected) JarvisColors.accent else JarvisColors.textMuted,
+                fontFamily = JarvisFontFamily,
+                fontSize = 16.sp,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -575,36 +633,51 @@ private fun PanelInfo(
     hint: String,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(20.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(12.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(JarvisColors.bgElevated)
+            .border(
+                1.dp,
+                JarvisColors.border.copy(alpha = 0.75f),
+                RoundedCornerShape(10.dp),
+            )
+            .padding(18.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = title,
-            color = JarvisColors.accent,
-            fontFamily = JarvisFontFamily,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.5.sp,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = detail,
-            color = JarvisColors.textDim,
-            fontFamily = JarvisFontFamily,
-            fontSize = 11.sp,
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = hint,
-            color = JarvisColors.textMuted,
-            fontFamily = JarvisFontFamily,
-            fontSize = 10.sp,
-            lineHeight = 15.sp,
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = title,
+                color = JarvisColors.accent,
+                fontFamily = JarvisFontFamily,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = detail,
+                color = JarvisColors.textDim,
+                fontFamily = JarvisFontFamily,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = hint,
+                color = JarvisColors.textMuted,
+                fontFamily = JarvisFontFamily,
+                fontSize = 10.sp,
+                lineHeight = 15.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
