@@ -76,3 +76,9 @@
   - GitHub Release `v39` publicat cu `jarvis-iptv-39.0.0.apk` (SHA-256 verificat de GitHub API).
   - Verificare pe telefon (`emulator-5554`) și TV box (`192.168.0.13:5555`, MiTV-AFKR0, Android 14): build 38 instalat, loguri `UPDATE check ok available=true latest=39` și `UI update check available=true latest=39`; descărcarea/instalarea urmează să fie confirmate din butonul `ACTUALIZEAZĂ ACUM` din SRC.
   - TV box: VLC 3.7.2 pornește direct `VideoPlayerActivity` din JARVIS; portalul activ `myvipmedia.com` răspunde HTTP 456 pentru linkurile play live/VOD (și cu headerele Stalker), deci VLC se închide după eroare. VLC pe TV box a redat corect un flux HLS public de test — problema rămasă este la provider/portal, nu la lansarea VLC.
+  - Ulterior utilizatorul a schimbat adresa MAC în sursa Stalker și redarea a început să funcționeze (portalul recunoștea MAC-ul vechi ca activ, dar serverul de streaming îl refuza cu 456).
+- **2026-12-20 — player fullscreen + audio unic la VLC (branch `feat/panou-lateral`):**
+  - CI run `50616987534` pe `0a4d1fd` (`versionCode 40`, `versionName 40.0.0`): **SUCCESS** (unit tests + APK).
+  - GitHub Release `v40` publicat cu `jarvis-iptv-40.0.0.apk` (SHA-256 `14091db8…` verificat de GitHub API).
+  - Build 40 instalat pe telefon (`emulator-5554`) și TV box (`192.168.0.13:5555`); pe TV box redarea pornește implicit pe ecran complet, controalele overlay se ascund automat după 6 s (verificat prin capturi ADB), iar la lansarea VLC playerul intern este pus pe pauză înainte de deschiderea playerului extern (elimină suprapunerea audio a două canale).
+  - Suricode: scanarea `d95077b8-02d9-4763-81da-1e05da583634` a revenit pe `main` neschimbat (`bdad68d`, 22 finding-uri) — confirmarea pe `main` rămâne după merge.
