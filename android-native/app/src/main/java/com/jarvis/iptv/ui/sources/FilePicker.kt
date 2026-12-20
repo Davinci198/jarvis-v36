@@ -1,0 +1,43 @@
+package com.jarvis.iptv.ui.sources
+
+import android.content.Context
+import android.net.Uri
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private const val MAX_M3U_BYTES = 25L * 1024L * 1024L
+
+/**
+ * Reads a local M3U playlist selected through SAF as UTF-8 text.
+ *
+ * @throws IllegalArgumentException when the file exceeds the 25 MB limit.
+ * @throws IOException when the URI cannot be opened or read.
+ */
+suspend fun readM3uUri(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
+    val input = try {
+        context.contentResolver.openInputStream(uri)
+    } catch (error: SecurityException) {
+        throw IOException("Nu am permisiunea de a citi fișierul selectat.", error)
+    } catch (error: IOException) {
+        throw IOException("Fișierul selectat nu poate fi deschis.", error)
+    } ?: throw IOException("Fișierul selectat nu poate fi deschis.")
+
+    input.use { stream ->
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            total += read
+            if (total > MAX_M3U_BYTES) {
+                throw IllegalArgumentException("Fișierul M3U depășește limita de 25 MB.")
+            }
+            output.write(buffer, 0, read)
+        }
+        String(output.toByteArray(), Charsets.UTF_8).removePrefix("\uFEFF")
+    }
+}
