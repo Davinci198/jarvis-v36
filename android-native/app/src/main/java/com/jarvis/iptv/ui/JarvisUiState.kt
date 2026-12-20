@@ -3,6 +3,7 @@ package com.jarvis.iptv.ui
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.repository.SourceState
+import com.jarvis.iptv.update.UpdateInfo
 
 data class DraftState(
     val mode: SourceMode = SourceMode.M3U_URL,
@@ -18,8 +19,21 @@ data class DraftState(
     val toast: String? = null,
 )
 
+data class UpdateState(
+    val currentVersionName: String = "",
+    val currentVersionCode: Long = 0L,
+    val checking: Boolean = false,
+    val downloading: Boolean = false,
+    val progress: Int = 0,
+    val info: UpdateInfo? = null,
+    val needsInstallPermission: Boolean = false,
+    val message: String? = null,
+    val error: String? = null,
+)
+
 data class JarvisUiState(
     val source: SourceState = SourceState(),
     val draft: DraftState = DraftState(),
     val activeChannel: Channel? = null,
+    val update: UpdateState = UpdateState(),
 )

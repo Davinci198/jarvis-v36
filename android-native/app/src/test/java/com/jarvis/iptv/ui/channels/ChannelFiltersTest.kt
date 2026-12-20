@@ -102,6 +102,14 @@ class ChannelFiltersTest {
                 hidden = setOf(" Movies ", "UNCATEGORIZED"),
             ),
         )
+        assertEquals(
+            listOf("ALL"),
+            ChannelFilters.groups(
+                channels,
+                providerOrder = listOf("Movies", "Romania", "News"),
+                hidden = setOf("Movies", "Romania", "News", "UNCATEGORIZED"),
+            ),
+        )
     }
 
     @Test

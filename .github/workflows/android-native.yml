@@ -64,3 +64,36 @@ jobs:
           name: jarvis-iptv-kotlin-apk
           path: android-native/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: android-native
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: jarvis-iptv-kotlin-apk
+          path: dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION_CODE=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' android-native/app/build.gradle.kts | head -1)
+          VERSION_NAME=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android-native/app/build.gradle.kts | head -1)
+          test -n "$VERSION_CODE"
+          test -n "$VERSION_NAME"
+          TAG="v$VERSION_CODE"
+          ASSET="dist/jarvis-iptv-$VERSION_NAME.apk"
+          cp dist/app-release.apk "$ASSET"
+          test -f "$ASSET"
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "$ASSET" -R "$GITHUB_REPOSITORY" \
+              --title "JARVIS IPTV $VERSION_NAME" \
+              --notes "JARVIS IPTV $VERSION_NAME (build $VERSION_CODE)"
+          fi

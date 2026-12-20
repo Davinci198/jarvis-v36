@@ -23,7 +23,7 @@ class MainActivity : ComponentActivity() {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 if (modelClass.isAssignableFrom(JarvisViewModel::class.java)) {
-                    return JarvisViewModel(app.container.repo) as T
+                    return JarvisViewModel(app.container.repo, app.container.updater) as T
                 }
                 throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
             }

@@ -62,6 +62,7 @@ import com.jarvis.iptv.data.repository.SourceState
 import com.jarvis.iptv.ui.DraftState
 import com.jarvis.iptv.ui.JarvisUiState
 import com.jarvis.iptv.ui.JarvisViewModel
+import com.jarvis.iptv.ui.UpdateState
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
 import com.jarvis.iptv.util.JarvisLog
@@ -150,6 +151,13 @@ fun SourcesScreen(
                 )
             }
             item {
+                UpdatePanel(
+                    update = ui.update,
+                    onCheck = viewModel::checkForUpdate,
+                    onUpdate = viewModel::downloadAndInstallUpdate,
+                )
+            }
+            item {
                 ListNameField(
                     value = ui.draft.listName,
                     onValueChange = viewModel::onListNameChange,
@@ -227,6 +235,152 @@ fun SourcesScreen(
                 message = shownToast,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+        }
+    }
+}
+
+@Composable
+private fun UpdatePanel(
+    update: UpdateState,
+    onCheck: () -> Unit,
+    onUpdate: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(PanelShape)
+            .background(JarvisColors.bgPanel)
+            .border(1.dp, JarvisColors.border, PanelShape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "ACTUALIZARE APLICAȚIE",
+            color = JarvisColors.accent,
+            fontFamily = JarvisFontFamily,
+            fontSize = 10.sp,
+            letterSpacing = 2.sp,
+        )
+        val versionLabel = buildString {
+            append(update.currentVersionName.ifEmpty { "?" })
+            if (update.currentVersionCode > 0L) {
+                append(" (").append(update.currentVersionCode).append(")")
+            }
+        }
+        Text(
+            text = "Versiune instalată: $versionLabel",
+            color = JarvisColors.textDim,
+            fontFamily = JarvisFontFamily,
+            fontSize = 10.sp,
+        )
+        val info = update.info
+        if (info != null) {
+            Text(
+                text = "Actualizare disponibilă: v${info.versionName} (${info.versionCode})",
+                color = JarvisColors.accent,
+                fontFamily = JarvisFontFamily,
+                fontSize = 12.sp,
+                letterSpacing = 0.5.sp,
+            )
+            info.notes?.let { notes ->
+                Text(
+                    text = notes.take(300),
+                    color = JarvisColors.textDim,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 10.sp,
+                    lineHeight = 15.sp,
+                    maxLines = 5,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (update.needsInstallPermission) {
+                FormHint(
+                    "Instalarea cere permisiunea „Instalarea aplicațiilor necunoscute” pentru JARVIS."
+                )
+            }
+            if (update.downloading) {
+                Text(
+                    text = "SE DESCARCĂ... ${update.progress}%",
+                    color = JarvisColors.accent,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.sp,
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(FieldShape)
+                        .background(JarvisColors.bg),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(update.progress.coerceIn(0, 100) / 100f)
+                            .height(6.dp)
+                            .background(JarvisColors.accent),
+                    )
+                }
+            } else {
+                FocusableHudButton(
+                    onClick = onUpdate,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    enabled = !update.checking && !update.downloading,
+                    filled = true,
+                ) {
+                    Text(
+                        text = "ACTUALIZEAZĂ ACUM",
+                        color = JarvisColors.bg,
+                        fontFamily = JarvisFontFamily,
+                        fontSize = 11.sp,
+                        letterSpacing = 1.2.sp,
+                    )
+                }
+            }
+        }
+        FocusableHudButton(
+            onClick = onCheck,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp),
+            enabled = !update.checking && !update.downloading,
+        ) {
+            if (update.checking) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    color = JarvisColors.accent,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "SE VERIFICĂ...",
+                    color = JarvisColors.accent,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.sp,
+                )
+            } else {
+                Text(
+                    text = "VERIFICĂ ACTUALIZĂRI",
+                    color = JarvisColors.accent,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.sp,
+                )
+            }
+        }
+        update.message?.let { message ->
+            Text(
+                text = message,
+                color = JarvisColors.textDim,
+                fontFamily = JarvisFontFamily,
+                fontSize = 10.sp,
+                lineHeight = 15.sp,
+            )
+        }
+        update.error?.let { message ->
+            ValidationError(message)
         }
     }
 }

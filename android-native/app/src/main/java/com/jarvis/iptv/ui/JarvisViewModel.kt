@@ -9,6 +9,9 @@ import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.data.repository.SourceRepository
+import com.jarvis.iptv.update.AppUpdater
+import com.jarvis.iptv.update.InstallPermissionRequiredException
+import com.jarvis.iptv.update.UpdateInfo
 import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -18,16 +21,28 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 
-class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
+class JarvisViewModel(
+    private val repo: SourceRepository,
+    private val updater: AppUpdater? = null,
+) : ViewModel() {
     private enum class DraftField {
         MODE, M3U_URL, M3U_MAC, HOST, USERNAME, PASSWORD, PORTAL, MAC, LIST_NAME,
     }
 
-    private val _ui = MutableStateFlow(JarvisUiState())
+    private val _ui = MutableStateFlow(
+        JarvisUiState(
+            update = UpdateState(
+                currentVersionName = updater?.currentVersionName.orEmpty(),
+                currentVersionCode = updater?.currentVersionCode ?: 0L,
+            ),
+        ),
+    )
     val ui: StateFlow<JarvisUiState> = _ui.asStateFlow()
 
     private var draftSaveJob: Job? = null
+    private var downloadedUpdate: Pair<Int, File>? = null
     private val touchedBeforeHydration = mutableSetOf<DraftField>()
 
     init {
@@ -44,6 +59,9 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
                 "UI init ready formReady=${_ui.value.draft.formReady} " +
                     "channels=${_ui.value.source.channels.size} favorites=${_ui.value.source.favorites.size}"
             )
+        }
+        if (updater != null) {
+            checkForUpdateInternal(silent = true)
         }
     }
 
@@ -257,6 +275,180 @@ class JarvisViewModel(private val repo: SourceRepository) : ViewModel() {
     fun setHiddenGroups(kind: ChannelKind, groups: List<String>) {
         JarvisLog.i("UI setHiddenGroups kind=${kind.name} count=${groups.size}")
         repo.setHiddenGroups(kind, groups)
+    }
+
+    fun checkForUpdate() {
+        checkForUpdateInternal(silent = false)
+    }
+
+    private fun checkForUpdateInternal(silent: Boolean) {
+        val updater = updater ?: return
+        val update = _ui.value.update
+        if (update.checking || update.downloading) return
+        _ui.update { state ->
+            state.copy(
+                update = state.update.copy(
+                    checking = true,
+                    error = null,
+                    message = null,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val result = updater.checkForUpdate()
+            result.onSuccess { info ->
+                val needsPermission = info != null && !updater.canInstallPackages()
+                _ui.update { state ->
+                    state.copy(
+                        update = state.update.copy(
+                            checking = false,
+                            info = info,
+                            needsInstallPermission = needsPermission,
+                            error = null,
+                            message = if (info == null && !silent) {
+                                "Ai deja ultima versiune."
+                            } else {
+                                null
+                            },
+                        ),
+                    )
+                }
+                JarvisLog.i(
+                    "UI update check available=${info != null} latest=${info?.versionCode ?: 0}"
+                )
+            }.onFailure { error ->
+                _ui.update { state ->
+                    state.copy(
+                        update = state.update.copy(
+                            checking = false,
+                            error = if (silent) {
+                                null
+                            } else {
+                                error.message ?: "Verificarea actualizărilor a eșuat."
+                            },
+                        ),
+                    )
+                }
+                JarvisLog.e("UI update check failed", error)
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val updater = updater ?: return
+        val update = _ui.value.update
+        val info = update.info ?: return
+        if (update.checking || update.downloading) return
+        if (!updater.canInstallPackages()) {
+            _ui.update { state ->
+                state.copy(
+                    update = state.update.copy(
+                        needsInstallPermission = true,
+                        error = null,
+                        message = "Permite instalarea aplicațiilor necunoscute pentru JARVIS, " +
+                            "apoi apasă din nou ACTUALIZEAZĂ.",
+                    ),
+                )
+            }
+            updater.openInstallPermissionSettings()
+            return
+        }
+        val cached = downloadedUpdate
+        if (cached != null && cached.first == info.versionCode && cached.second.exists()) {
+            _ui.update { state ->
+                state.copy(
+                    update = state.update.copy(
+                        needsInstallPermission = false,
+                        error = null,
+                    ),
+                )
+            }
+            installDownloadedUpdate(updater, info, cached.second)
+            return
+        }
+        _ui.update { state ->
+            state.copy(
+                update = state.update.copy(
+                    downloading = true,
+                    progress = 0,
+                    needsInstallPermission = false,
+                    error = null,
+                    message = null,
+                ),
+            )
+        }
+        JarvisLog.i("UI update download requested version=${info.versionCode}")
+        viewModelScope.launch {
+            val result = updater.downloadUpdate(info) { percent ->
+                _ui.update { state ->
+                    state.copy(
+                        update = state.update.copy(progress = percent.coerceIn(0, 100)),
+                    )
+                }
+            }
+            result.onSuccess { file ->
+                downloadedUpdate = info.versionCode to file
+                _ui.update { state ->
+                    state.copy(
+                        update = state.update.copy(
+                            downloading = false,
+                            progress = 100,
+                        ),
+                    )
+                }
+                installDownloadedUpdate(updater, info, file)
+            }.onFailure { error ->
+                _ui.update { state ->
+                    state.copy(
+                        update = state.update.copy(
+                            downloading = false,
+                            error = error.message ?: "Descărcarea actualizării a eșuat.",
+                        ),
+                    )
+                }
+                JarvisLog.e("UI update download failed", error)
+            }
+        }
+    }
+
+    private fun installDownloadedUpdate(updater: AppUpdater, info: UpdateInfo, file: File) {
+        updater.installUpdate(file, info.versionCode).onSuccess {
+            _ui.update { state ->
+                state.copy(
+                    update = state.update.copy(
+                        message = "Instalatorul Android a fost deschis. Confirmă actualizarea.",
+                        error = null,
+                        needsInstallPermission = false,
+                    ),
+                )
+            }
+            JarvisLog.i("UI update install requested version=${info.versionCode}")
+        }.onFailure { error ->
+            val needsPermission =
+                error is InstallPermissionRequiredException || !updater.canInstallPackages()
+            if (needsPermission) {
+                _ui.update { state ->
+                    state.copy(
+                        update = state.update.copy(
+                            needsInstallPermission = true,
+                            error = null,
+                            message = "Permite instalarea aplicațiilor necunoscute pentru JARVIS, " +
+                                "apoi apasă din nou ACTUALIZEAZĂ.",
+                        ),
+                    )
+                }
+                updater.openInstallPermissionSettings()
+            } else {
+                _ui.update { state ->
+                    state.copy(
+                        update = state.update.copy(
+                            error = error.message ?: "Instalarea actualizării a eșuat.",
+                        ),
+                    )
+                }
+            }
+            JarvisLog.e("UI update install failed", error)
+        }
     }
 
     fun consumeToast() {

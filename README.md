@@ -13,13 +13,15 @@ IPTV HUD player pentru Android TV / Xiaomi TV Box și telefon: playlist-uri **M3
 
 ## Android nativ (Kotlin) — build curent
 
-Aplicația Android este acum nativă în **Kotlin + Jetpack Compose** (telefon + Android TV), în `android-native/`, cu același pachet `com.jarvis.iptv`, nume „JARVIS IPTV”, `versionName 37.0.0` / `versionCode 37`. Înlocuiește frontend-ul Expo/React Native (păstrat deocamdată în `frontend/` și `backend/` ca istoric, până la decizia de ștergere).
+Aplicația Android este acum nativă în **Kotlin + Jetpack Compose** (telefon + Android TV), în `android-native/`, cu același pachet `com.jarvis.iptv`, nume „JARVIS IPTV”, `versionName 38.0.0` / `versionCode 38`. Înlocuiește frontend-ul Expo/React Native (păstrat deocamdată în `frontend/` și `backend/` ca istoric, până la decizia de ștergere).
 
 - Sursele M3U / Xtream / Stalker rulează direct pe dispozitiv (OkHttp); fără server.
-- Persistență criptată AES-GCM cu cheie Android Keystore: sursa activă, cache-ul de canale (`channels.enc` atomic), favoritele și draftul formularului SRC (inclusiv MAC/portal tastat chiar dacă încărcarea eșuează).
+- Persistență criptată AES-GCM cu cheie Android Keystore: sursa activă, cache-ul de canale (`channels.enc` atomic), favoritele, grupurile ascunse și draftul formularului SRC (inclusiv MAC/portal tastat chiar dacă încărcarea eșuează).
 - Player intern Media3 ExoPlayer (HLS incl.) + VLC / chooser; navigare D-pad pentru Android TV.
+- Panou lateral cu grupe în ordinea providerului, ascundere grupe pe LIVE/VOD/SERIES și selecție multiplă (OK = meniu grup, ține apăsat OK = selecție multiplă).
+- Actualizare direct din aplicație (SRC → ACTUALIZARE APLICAȚIE): verifică ultimul GitHub Release, descarcă APK-ul semnat și deschide instalatorul Android.
 
-Build APK se face **doar în CI** prin `.github/workflows/android-native.yml` (push pe `main`/`feat/**`/`fix/**`, PR sau `workflow_dispatch`), care rulează `testDebugUnitTest` + `assembleRelease` și încarcă artifactul **`jarvis-iptv-kotlin-apk`** (`app-release.apk`).
+Build APK se face **doar în CI** prin `.github/workflows/android-native.yml` (push pe `main`/`feat/**`/`fix/**`, PR sau `workflow_dispatch`), care rulează `testDebugUnitTest` + `assembleRelease` și încarcă artifactul **`jarvis-iptv-kotlin-apk`** (`app-release.apk`). Pe push în `main`, jobul `release` publică automat release-ul GitHub `v<versionCode>` cu APK-ul folosit de actualizarea din aplicație.
 
 Semnarea release folosește patru secrete GitHub Actions:
 

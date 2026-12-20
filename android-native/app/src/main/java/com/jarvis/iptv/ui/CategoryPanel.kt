@@ -42,7 +42,28 @@ import com.jarvis.iptv.ui.theme.JarvisFontFamily
 
 internal const val PANEL_LEVEL_TABS = 0
 internal const val PANEL_LEVEL_GROUPS = 1
-internal const val PANEL_LEVEL_MANAGE = 2
+internal const val PANEL_LEVEL_MENU = 2
+internal const val PANEL_LEVEL_MANAGE = 3
+
+internal const val PANEL_MANAGE_ACTION_COUNT = 5
+
+internal enum class PanelMenuAction {
+    OPEN,
+    TOGGLE_HIDDEN,
+    MULTI_SELECT,
+    HIDE_ALL,
+    SHOW_ALL,
+    CANCEL,
+}
+
+internal fun panelMenuActions(group: String): List<PanelMenuAction> = buildList {
+    add(PanelMenuAction.OPEN)
+    if (group != ChannelFilters.ALL) add(PanelMenuAction.TOGGLE_HIDDEN)
+    add(PanelMenuAction.MULTI_SELECT)
+    add(PanelMenuAction.HIDE_ALL)
+    add(PanelMenuAction.SHOW_ALL)
+    add(PanelMenuAction.CANCEL)
+}
 
 @Composable
 internal fun CategoryPanel(
@@ -55,13 +76,19 @@ internal fun CategoryPanel(
     favorites: Set<String>,
     providerGroups: ProviderGroups,
     hiddenGroups: ProviderGroups,
+    menuGroup: String,
+    manageSelection: Set<String>,
     onTabClick: (Int) -> Unit,
-    onGroupClick: (String) -> Unit,
+    onGroupMenuClick: (String) -> Unit,
+    onGroupLongClick: (String) -> Unit,
     onManageClick: () -> Unit,
     onExitManage: () -> Unit,
-    onToggleGroupHidden: (String) -> Unit,
+    onToggleManageSelection: (String) -> Unit,
+    onHideSelected: () -> Unit,
+    onShowSelected: () -> Unit,
     onHideAllGroups: () -> Unit,
     onShowAllGroups: () -> Unit,
+    onMenuAction: (PanelMenuAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val panelTab = JarvisTab.entries.getOrNull(panelTabIndex) ?: JarvisTab.LIVE
@@ -94,19 +121,27 @@ internal fun CategoryPanel(
         }
     }
     val counts = remember(base) { ChannelFilters.groupCounts(base) }
+    val menuActions = remember(menuGroup) { panelMenuActions(menuGroup) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(panelTabIndex) {
         listState.scrollToItem(0)
     }
-    LaunchedEffect(panelLevel, panelIndex, groups.size, allGroups.size) {
+    LaunchedEffect(panelLevel, panelIndex, panelTabIndex, groups.size, allGroups.size, menuGroup) {
         when (panelLevel) {
             PANEL_LEVEL_GROUPS -> {
-                val target = if (panelIndex < 0) 0 else panelIndex + 1
-                listState.animateScrollToItem(target.coerceAtLeast(0))
+                val last = groups.size
+                val target = if (panelIndex < 0) 0 else (panelIndex + 1).coerceIn(0, last)
+                listState.animateScrollToItem(target)
+            }
+            PANEL_LEVEL_MENU -> {
+                val last = menuActions.size
+                val target = (panelIndex + 1).coerceIn(0, last)
+                listState.animateScrollToItem(target)
             }
             PANEL_LEVEL_MANAGE -> {
-                listState.animateScrollToItem(panelIndex.coerceAtLeast(0))
+                val last = (PANEL_MANAGE_ACTION_COUNT + allGroups.size - 1).coerceAtLeast(0)
+                listState.animateScrollToItem(panelIndex.coerceIn(0, last))
             }
         }
     }
@@ -126,7 +161,11 @@ internal fun CategoryPanel(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "JARVIS // NAVIGARE",
+                text = when (panelLevel) {
+                    PANEL_LEVEL_MENU -> "JARVIS // OPȚIUNI GRUP"
+                    PANEL_LEVEL_MANAGE -> "JARVIS // ASCUNDE GRUPURI"
+                    else -> "JARVIS // NAVIGARE"
+                },
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
                 fontSize = 13.sp,
@@ -159,15 +198,60 @@ internal fun CategoryPanel(
                 .background(JarvisColors.border),
         )
         when {
-            kind != null -> LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (panelLevel == PANEL_LEVEL_MANAGE) {
+            kind != null -> when (panelLevel) {
+                PANEL_LEVEL_MENU -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    item(key = "menu-header") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = "GRUP SELECTAT",
+                                color = JarvisColors.textMuted,
+                                fontFamily = JarvisFontFamily,
+                                fontSize = 8.sp,
+                                letterSpacing = 1.sp,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = groupLabel(menuGroup),
+                                color = JarvisColors.accent,
+                                fontFamily = JarvisFontFamily,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    itemsIndexed(menuActions) { index, action ->
+                        PanelRow(
+                            label = menuActionLabel(action, menuGroup, hidden),
+                            count = null,
+                            selected = panelIndex == index,
+                            active = false,
+                            accentLabel = action == PanelMenuAction.OPEN,
+                            onClick = { onMenuAction(action) },
+                        )
+                    }
+                }
+
+                PANEL_LEVEL_MANAGE -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     item(key = "manage-done") {
                         PanelRow(
                             label = "✓ GATA",
@@ -178,11 +262,31 @@ internal fun CategoryPanel(
                             onClick = onExitManage,
                         )
                     }
+                    item(key = "manage-hide-selected") {
+                        PanelRow(
+                            label = "⊘ ASCUNDE SELECȚIA (${manageSelection.size})",
+                            count = null,
+                            selected = panelIndex == 1,
+                            active = false,
+                            dimmed = manageSelection.isEmpty(),
+                            onClick = onHideSelected,
+                        )
+                    }
+                    item(key = "manage-show-selected") {
+                        PanelRow(
+                            label = "✓ ARATĂ SELECȚIA (${manageSelection.size})",
+                            count = null,
+                            selected = panelIndex == 2,
+                            active = false,
+                            dimmed = manageSelection.isEmpty(),
+                            onClick = onShowSelected,
+                        )
+                    }
                     item(key = "manage-hide-all") {
                         PanelRow(
                             label = "⊘ ASCUNDE TOATE",
                             count = null,
-                            selected = panelIndex == 1,
+                            selected = panelIndex == 3,
                             active = false,
                             onClick = onHideAllGroups,
                         )
@@ -191,7 +295,7 @@ internal fun CategoryPanel(
                         PanelRow(
                             label = "✓ ARATĂ TOATE",
                             count = null,
-                            selected = panelIndex == 2,
+                            selected = panelIndex == 4,
                             active = false,
                             onClick = onShowAllGroups,
                         )
@@ -201,20 +305,30 @@ internal fun CategoryPanel(
                         PanelRow(
                             label = groupLabel(group),
                             count = counts[group] ?: 0,
-                            selected = panelIndex == index + 3,
+                            selected = panelIndex == PANEL_MANAGE_ACTION_COUNT + index,
                             active = false,
+                            checked = group in manageSelection,
                             badge = if (hiddenGroup) "ASCUNS" else "VIZIBIL",
                             dimmed = hiddenGroup,
-                            onClick = { onToggleGroupHidden(group) },
+                            onClick = { onToggleManageSelection(group) },
                         )
                     }
-                } else {
+                }
+
+                else -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     item(key = "manage-entry") {
                         PanelRow(
                             label = if (hidden.isNotEmpty()) {
-                                "⚙ GESTIONEAZĂ GRUPURI · ${hidden.size} ascunse"
+                                "☑ GESTIONEAZĂ GRUPURI · ${hidden.size} ascunse"
                             } else {
-                                "⚙ ASCUNDE / ARATĂ GRUPURI"
+                                "☑ GESTIONEAZĂ GRUPURI"
                             },
                             count = null,
                             selected = panelLevel == PANEL_LEVEL_GROUPS && panelIndex == -1,
@@ -228,7 +342,12 @@ internal fun CategoryPanel(
                             count = if (group == ChannelFilters.ALL) base.size else counts[group] ?: 0,
                             selected = panelLevel == PANEL_LEVEL_GROUPS && panelIndex == index,
                             active = group == activeGroup,
-                            onClick = { onGroupClick(group) },
+                            onClick = { onGroupMenuClick(group) },
+                            onLongClick = if (group != ChannelFilters.ALL) {
+                                { onGroupLongClick(group) }
+                            } else {
+                                null
+                            },
                         )
                     }
                 }
@@ -255,10 +374,10 @@ internal fun CategoryPanel(
                 .background(JarvisColors.border),
         )
         Text(
-            text = if (panelLevel == PANEL_LEVEL_MANAGE) {
-                "OK ASCUNDE/ARATĂ · ↑↓ NAVIGHEZĂ · BACK GATA"
-            } else {
-                "←→ SECȚIUNI · ↑↓ GRUPE · OK ALEGE · BACK ÎNCHIDE"
+            text = when (panelLevel) {
+                PANEL_LEVEL_MENU -> "↑↓ NAVIGHEAZĂ · OK ALEGE · BACK ÎNAPOI"
+                PANEL_LEVEL_MANAGE -> "OK BIFEAZĂ · ↑↓ NAVIGHEAZĂ · BACK GATA"
+                else -> "←→ SECȚIUNI · ↑↓ GRUPE · OK MENIU · ȚINE APĂSAT = SELECȚIE MULTIPLĂ"
             },
             modifier = Modifier
                 .fillMaxWidth()
@@ -271,6 +390,23 @@ internal fun CategoryPanel(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+private fun menuActionLabel(
+    action: PanelMenuAction,
+    group: String,
+    hidden: Set<String>,
+): String = when (action) {
+    PanelMenuAction.OPEN -> "▶ DESCHIDE GRUPUL"
+    PanelMenuAction.TOGGLE_HIDDEN -> if (group.trim() in hidden) {
+        "✓ ARATĂ GRUPUL"
+    } else {
+        "⊘ ASCUNDE GRUPUL"
+    }
+    PanelMenuAction.MULTI_SELECT -> "☑ ASCUNDE MAI MULTE..."
+    PanelMenuAction.HIDE_ALL -> "⊘ ASCUNDE TOATE GRUPURILE"
+    PanelMenuAction.SHOW_ALL -> "✓ ARATĂ TOATE GRUPURILE"
+    PanelMenuAction.CANCEL -> "✕ ANULEAZĂ"
 }
 
 @Composable
@@ -328,11 +464,15 @@ private fun PanelRow(
     selected: Boolean,
     active: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     badge: String? = null,
+    checked: Boolean? = null,
     accentLabel: Boolean = false,
     dimmed: Boolean = false,
 ) {
     val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnLongClick by rememberUpdatedState(onLongClick)
+    val hasLongClick = onLongClick != null
     val shape = RoundedCornerShape(8.dp)
     val background = when {
         selected -> JarvisColors.accent.copy(alpha = 0.16f)
@@ -351,11 +491,28 @@ private fun PanelRow(
             .background(background)
             .border(if (selected) 2.dp else 1.dp, borderColor, shape)
             .pointerInput(Unit) {
-                detectTapGestures(onTap = { currentOnClick() })
+                detectTapGestures(
+                    onTap = { currentOnClick() },
+                    onLongPress = if (hasLongClick) {
+                        { currentOnLongClick?.invoke() }
+                    } else {
+                        null
+                    },
+                )
             }
             .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (checked != null) {
+            Text(
+                text = if (checked) "[✓]" else "[ ]",
+                color = if (checked) JarvisColors.accent else JarvisColors.textMuted,
+                fontFamily = JarvisFontFamily,
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(8.dp))
+        }
         if (active) {
             Text(
                 text = "●",

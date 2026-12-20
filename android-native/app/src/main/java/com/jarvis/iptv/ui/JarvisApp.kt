@@ -64,10 +64,25 @@ import com.jarvis.iptv.ui.sources.SourcesScreen
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
 import com.jarvis.iptv.util.JarvisLog
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val ROUTE_TABS = "tabs"
 private const val ROUTE_PLAYER = "player"
+
+private class CenterPressTracker {
+    var held: Boolean = false
+    var longFired: Boolean = false
+    var longJob: Job? = null
+
+    fun cancel() {
+        longJob?.cancel()
+        longJob = null
+        held = false
+        longFired = false
+    }
+}
 
 internal enum class JarvisTab(
     val label: String,
@@ -100,6 +115,9 @@ fun JarvisApp(viewModel: JarvisViewModel) {
     var panelTabIndex by rememberSaveable { mutableStateOf(0) }
     var panelLevel by rememberSaveable { mutableStateOf(PANEL_LEVEL_TABS) }
     var panelIndex by rememberSaveable { mutableStateOf(0) }
+    var panelMenuGroup by rememberSaveable { mutableStateOf("") }
+    var manageSelection by remember { mutableStateOf(emptySet<String>()) }
+    val centerTracker = remember { CenterPressTracker() }
 
     val tabsRoute = currentRoute == null || currentRoute == ROUTE_TABS
     val panelOpen = tabsRoute && drawerState.targetValue == DrawerValue.Open
@@ -151,11 +169,15 @@ fun JarvisApp(viewModel: JarvisViewModel) {
         panelTabIndex = selectedTab.ordinal
         panelLevel = PANEL_LEVEL_TABS
         panelIndex = 0
+        panelMenuGroup = ""
+        manageSelection = emptySet()
         JarvisLog.i("UI panel open tab=${selectedTab.name}")
         scope.launch { drawerState.open() }
     }
 
     fun closePanel() {
+        centerTracker.cancel()
+        manageSelection = emptySet()
         scope.launch { drawerState.close() }
     }
 
@@ -165,6 +187,8 @@ fun JarvisApp(viewModel: JarvisViewModel) {
         panelTabIndex = clamped
         panelLevel = PANEL_LEVEL_TABS
         panelIndex = 0
+        panelMenuGroup = ""
+        manageSelection = emptySet()
         if (tab.kind != null) {
             selectedTabName = tab.name
             activeGroup = ChannelFilters.ALL
@@ -182,6 +206,8 @@ fun JarvisApp(viewModel: JarvisViewModel) {
             panelTabIndex = index
             panelLevel = PANEL_LEVEL_TABS
             panelIndex = 0
+            panelMenuGroup = ""
+            manageSelection = emptySet()
             selectedTabName = tab.name
             activeGroup = ChannelFilters.ALL
             JarvisLog.i("UI panel tab=${tab.name}")
@@ -194,6 +220,8 @@ fun JarvisApp(viewModel: JarvisViewModel) {
         if (tab.kind == null) return
         selectedTabName = tab.name
         activeGroup = group
+        panelMenuGroup = ""
+        manageSelection = emptySet()
         JarvisLog.i("UI panel group tab=${tab.name} group=${JarvisLog.scrub(group)}")
         closePanel()
     }
@@ -212,30 +240,110 @@ fun JarvisApp(viewModel: JarvisViewModel) {
         panelLevel = PANEL_LEVEL_GROUPS
         val idx = panelGroups.indexOf(activeGroup)
         panelIndex = if (idx >= 0) idx else 0
+        panelMenuGroup = ""
+        manageSelection = emptySet()
         JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
     }
 
-    fun enterPanelManage() {
+    fun openPanelGroupMenu(group: String) {
+        val idx = panelGroups.indexOf(group)
+        if (idx < 0) return
+        panelMenuGroup = group
+        panelLevel = PANEL_LEVEL_MENU
+        panelIndex = 0
+        manageSelection = emptySet()
+        JarvisLog.i("UI panel menu open group=${JarvisLog.scrub(group)}")
+    }
+
+    fun cancelPanelMenu() {
+        val group = panelMenuGroup
+        panelLevel = PANEL_LEVEL_GROUPS
+        val idx = panelGroups.indexOf(group)
+        panelIndex = if (idx >= 0) idx else -1
+        panelMenuGroup = ""
+        JarvisLog.i("UI panel menu close index=$panelIndex")
+    }
+
+    fun enterPanelManage(group: String? = null) {
+        if (panelTabKind == null) return
         panelLevel = PANEL_LEVEL_MANAGE
-        panelIndex = if (panelAllGroups.isEmpty()) 0 else 3
+        panelMenuGroup = ""
+        val selected = group?.trim().orEmpty()
+        manageSelection = if (selected.isNotEmpty() && selected != ChannelFilters.ALL) {
+            setOf(selected)
+        } else {
+            emptySet()
+        }
+        val groupIdx = if (selected.isNotEmpty()) panelAllGroups.indexOf(selected) else -1
+        panelIndex = when {
+            groupIdx >= 0 -> PANEL_MANAGE_ACTION_COUNT + groupIdx
+            panelAllGroups.isNotEmpty() -> PANEL_MANAGE_ACTION_COUNT
+            else -> 0
+        }
         JarvisLog.i(
-            "UI panel manage open hidden=${panelHiddenGroups.size} groups=${panelAllGroups.size}"
+            "UI panel manage open hidden=${panelHiddenGroups.size} groups=${panelAllGroups.size} " +
+                "selected=${manageSelection.size} index=$panelIndex"
         )
     }
 
     fun exitPanelManage() {
         panelLevel = PANEL_LEVEL_GROUPS
         panelIndex = -1
+        manageSelection = emptySet()
         JarvisLog.i("UI panel manage exit")
+    }
+
+    fun toggleManageSelection(group: String) {
+        val name = group.trim()
+        if (name.isEmpty()) return
+        manageSelection = if (name in manageSelection) {
+            manageSelection - name
+        } else {
+            manageSelection + name
+        }
+        JarvisLog.i("UI panel manage selection count=${manageSelection.size}")
+    }
+
+    fun hideSelectedPanelGroups() {
+        val kind = panelTabKind ?: return
+        if (manageSelection.isEmpty()) return
+        val count = manageSelection.size
+        val names = (panelHiddenGroups + manageSelection).toList()
+        viewModel.setHiddenGroups(kind, names)
+        if (activeGroup.trim() in manageSelection) {
+            activeGroup = ChannelFilters.ALL
+        }
+        manageSelection = emptySet()
+        panelLevel = PANEL_LEVEL_GROUPS
+        panelIndex = -1
+        JarvisLog.i("UI panel hide selected count=$count")
+    }
+
+    fun showSelectedPanelGroups() {
+        val kind = panelTabKind ?: return
+        if (manageSelection.isEmpty()) return
+        val count = manageSelection.size
+        val names = (panelHiddenGroups - manageSelection).toList()
+        viewModel.setHiddenGroups(kind, names)
+        manageSelection = emptySet()
+        panelLevel = PANEL_LEVEL_GROUPS
+        panelIndex = -1
+        JarvisLog.i("UI panel show selected count=$count")
     }
 
     fun togglePanelGroupHidden(group: String) {
         val kind = panelTabKind ?: return
-        val wasHidden = group.trim() in panelHiddenGroups
+        val name = group.trim()
+        if (name.isEmpty() || name == ChannelFilters.ALL) return
+        val wasHidden = name in panelHiddenGroups
         viewModel.toggleGroupHidden(kind, group)
-        if (!wasHidden && activeGroup == group) {
+        if (!wasHidden && activeGroup.trim() == name) {
             activeGroup = ChannelFilters.ALL
         }
+        panelLevel = PANEL_LEVEL_GROUPS
+        panelIndex = -1
+        panelMenuGroup = ""
+        manageSelection = emptySet()
         JarvisLog.i(
             "UI panel group visibility tab=${JarvisTab.entries[panelTabIndex].name} " +
                 "hidden=${!wasHidden} group=${JarvisLog.scrub(group)}"
@@ -246,17 +354,123 @@ fun JarvisApp(viewModel: JarvisViewModel) {
         val kind = panelTabKind ?: return
         viewModel.setHiddenGroups(kind, panelAllGroups)
         activeGroup = ChannelFilters.ALL
+        manageSelection = emptySet()
+        panelLevel = PANEL_LEVEL_GROUPS
+        panelIndex = -1
+        panelMenuGroup = ""
         JarvisLog.i("UI panel hide all groups count=${panelAllGroups.size}")
     }
 
     fun showAllPanelGroups() {
         val kind = panelTabKind ?: return
         viewModel.setHiddenGroups(kind, emptyList())
+        manageSelection = emptySet()
+        panelLevel = PANEL_LEVEL_GROUPS
+        panelIndex = -1
+        panelMenuGroup = ""
         JarvisLog.i("UI panel show all groups")
+    }
+
+    fun handlePanelMenuAction(action: PanelMenuAction) {
+        val group = panelMenuGroup
+        when (action) {
+            PanelMenuAction.OPEN -> selectPanelGroup(group)
+            PanelMenuAction.TOGGLE_HIDDEN -> togglePanelGroupHidden(group)
+            PanelMenuAction.MULTI_SELECT -> enterPanelManage(group)
+            PanelMenuAction.HIDE_ALL -> hideAllPanelGroups()
+            PanelMenuAction.SHOW_ALL -> showAllPanelGroups()
+            PanelMenuAction.CANCEL -> cancelPanelMenu()
+        }
+    }
+
+    fun onPanelCenterPress() {
+        when (panelLevel) {
+            PANEL_LEVEL_TABS -> {
+                val tab = JarvisTab.entries.getOrNull(panelTabIndex) ?: return
+                if (tab.kind == null) {
+                    activatePanelTab(panelTabIndex)
+                } else if (panelGroups.isNotEmpty()) {
+                    enterPanelGroups()
+                }
+            }
+            PANEL_LEVEL_GROUPS -> {
+                if (panelIndex == -1) {
+                    enterPanelManage()
+                } else {
+                    val group = panelGroups.getOrNull(panelIndex)
+                    if (group != null) openPanelGroupMenu(group)
+                }
+            }
+            PANEL_LEVEL_MENU -> {
+                val actions = panelMenuActions(panelMenuGroup)
+                val action = actions.getOrNull(panelIndex)
+                if (action != null) handlePanelMenuAction(action)
+            }
+            PANEL_LEVEL_MANAGE -> {
+                when (panelIndex) {
+                    0 -> exitPanelManage()
+                    1 -> hideSelectedPanelGroups()
+                    2 -> showSelectedPanelGroups()
+                    3 -> hideAllPanelGroups()
+                    4 -> showAllPanelGroups()
+                    else -> {
+                        val group = panelAllGroups.getOrNull(panelIndex - PANEL_MANAGE_ACTION_COUNT)
+                        if (group != null) toggleManageSelection(group)
+                    }
+                }
+            }
+        }
+    }
+
+    fun onPanelCenterLongPress() {
+        when (panelLevel) {
+            PANEL_LEVEL_GROUPS -> {
+                val group = panelGroups.getOrNull(panelIndex)
+                if (group != null && group != ChannelFilters.ALL) {
+                    enterPanelManage(group)
+                }
+            }
+            PANEL_LEVEL_MANAGE -> {
+                val group = panelAllGroups.getOrNull(panelIndex - PANEL_MANAGE_ACTION_COUNT)
+                if (group != null) toggleManageSelection(group)
+            }
+        }
     }
 
     fun handleKey(event: KeyEvent): Boolean {
         if (panelOpen) {
+            val centerKey = event.key == Key.DirectionCenter || event.key == Key.Enter
+            if (centerKey) {
+                when (event.type) {
+                    KeyEventType.KeyDown -> {
+                        if (!centerTracker.held) {
+                            centerTracker.held = true
+                            centerTracker.longFired = false
+                            centerTracker.longJob?.cancel()
+                            centerTracker.longJob = scope.launch {
+                                delay(500)
+                                if (centerTracker.held && !centerTracker.longFired) {
+                                    centerTracker.longFired = true
+                                    onPanelCenterLongPress()
+                                }
+                            }
+                        }
+                        return true
+                    }
+
+                    KeyEventType.KeyUp -> {
+                        val fired = centerTracker.longFired
+                        centerTracker.longJob?.cancel()
+                        centerTracker.longJob = null
+                        centerTracker.held = false
+                        centerTracker.longFired = false
+                        if (!fired) onPanelCenterPress()
+                        return true
+                    }
+
+                    else -> return true
+                }
+            }
             if (event.type != KeyEventType.KeyDown) return true
             when (event.key) {
                 Key.DirectionLeft -> {
@@ -281,8 +495,13 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                 }
                                 JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
                             }
+                            PANEL_LEVEL_MENU -> {
+                                val last = panelMenuActions(panelMenuGroup).lastIndex
+                                if (panelIndex < last) panelIndex += 1
+                                JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
+                            }
                             PANEL_LEVEL_MANAGE -> {
-                                val last = 2 + panelAllGroups.size
+                                val last = PANEL_MANAGE_ACTION_COUNT + panelAllGroups.size - 1
                                 if (panelIndex < last) panelIndex += 1
                                 JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
                             }
@@ -302,6 +521,10 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                 }
                                 JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
                             }
+                            PANEL_LEVEL_MENU -> {
+                                if (panelIndex > 0) panelIndex -= 1
+                                JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
+                            }
                             PANEL_LEVEL_MANAGE -> {
                                 if (panelIndex > 0) panelIndex -= 1
                                 JarvisLog.i("UI panel focus level=$panelLevel index=$panelIndex")
@@ -311,46 +534,11 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                     return true
                 }
 
-                Key.DirectionCenter, Key.Enter -> {
-                    when (panelLevel) {
-                        PANEL_LEVEL_GROUPS -> {
-                            if (panelIndex == -1) {
-                                enterPanelManage()
-                            } else {
-                                val group = panelGroups.getOrNull(panelIndex)
-                                if (group != null) selectPanelGroup(group)
-                            }
-                        }
-                        PANEL_LEVEL_MANAGE -> {
-                            when (panelIndex) {
-                                0 -> exitPanelManage()
-                                1 -> hideAllPanelGroups()
-                                2 -> showAllPanelGroups()
-                                else -> {
-                                    val group = panelAllGroups.getOrNull(panelIndex - 3)
-                                    if (group != null) togglePanelGroupHidden(group)
-                                }
-                            }
-                        }
-                        else -> {
-                            val tab = JarvisTab.entries.getOrNull(panelTabIndex)
-                            if (tab != null) {
-                                if (tab.kind == null) {
-                                    activatePanelTab(panelTabIndex)
-                                } else if (panelGroups.isNotEmpty()) {
-                                    enterPanelGroups()
-                                }
-                            }
-                        }
-                    }
-                    return true
-                }
-
                 Key.Back, Key.Escape -> {
-                    if (panelLevel == PANEL_LEVEL_MANAGE) {
-                        exitPanelManage()
-                    } else {
-                        closePanel()
+                    when (panelLevel) {
+                        PANEL_LEVEL_MENU -> cancelPanelMenu()
+                        PANEL_LEVEL_MANAGE -> exitPanelManage()
+                        else -> closePanel()
                     }
                     return true
                 }
@@ -404,6 +592,8 @@ fun JarvisApp(viewModel: JarvisViewModel) {
             panelTabIndex = selectedTab.ordinal
             panelLevel = PANEL_LEVEL_TABS
             panelIndex = 0
+            panelMenuGroup = ""
+            manageSelection = emptySet()
             val tabKind = selectedTab.kind
             if (tabKind != null) {
                 val base = ChannelFilters.forTab(ui.source.channels, tabKind, ui.source.favorites)
@@ -422,12 +612,17 @@ fun JarvisApp(viewModel: JarvisViewModel) {
             withFrameNanos { }
             runCatching { panelFocusRequester.requestFocus() }
         } else {
+            centerTracker.cancel()
             runCatching { rootFocusRequester.requestFocus() }
         }
     }
 
     BackHandler(enabled = panelOpen) {
-        closePanel()
+        when (panelLevel) {
+            PANEL_LEVEL_MENU -> cancelPanelMenu()
+            PANEL_LEVEL_MANAGE -> exitPanelManage()
+            else -> closePanel()
+        }
     }
 
     JarvisSurface {
@@ -459,13 +654,19 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                             favorites = ui.source.favorites,
                             providerGroups = ui.source.providerGroups,
                             hiddenGroups = ui.source.hiddenGroups,
+                            menuGroup = panelMenuGroup,
+                            manageSelection = manageSelection,
                             onTabClick = { index -> onPanelTabClick(index) },
-                            onGroupClick = { group -> selectPanelGroup(group) },
+                            onGroupMenuClick = { group -> openPanelGroupMenu(group) },
+                            onGroupLongClick = { group -> enterPanelManage(group) },
                             onManageClick = { enterPanelManage() },
                             onExitManage = { exitPanelManage() },
-                            onToggleGroupHidden = { group -> togglePanelGroupHidden(group) },
+                            onToggleManageSelection = { group -> toggleManageSelection(group) },
+                            onHideSelected = { hideSelectedPanelGroups() },
+                            onShowSelected = { showSelectedPanelGroups() },
                             onHideAllGroups = { hideAllPanelGroups() },
                             onShowAllGroups = { showAllPanelGroups() },
+                            onMenuAction = { action -> handlePanelMenuAction(action) },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .focusRequester(panelFocusRequester)
