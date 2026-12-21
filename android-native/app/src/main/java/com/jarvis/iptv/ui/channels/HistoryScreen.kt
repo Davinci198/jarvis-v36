@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
@@ -42,17 +43,19 @@ import com.jarvis.iptv.ui.components.FocusableButton
 import com.jarvis.iptv.ui.components.FocusableCard
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
+import com.jarvis.iptv.R
+import com.jarvis.iptv.util.AppMessages
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal fun formatHistoryTime(watchedAt: Long, now: Long): String {
     val diffMinutes = ((now - watchedAt).coerceAtLeast(0L)) / 60_000L
     return when {
-        diffMinutes < 1 -> "ACUM"
-        diffMinutes < 60 -> "ACUM $diffMinutes MIN"
-        diffMinutes < 24 * 60 -> "ACUM ${diffMinutes / 60} H"
-        diffMinutes < 48 * 60 -> "IERI"
-        else -> "ACUM ${diffMinutes / (24 * 60)} ZILE"
+        diffMinutes < 1 -> AppMessages.t("NOW", "ACUM")
+        diffMinutes < 60 -> "${AppMessages.t("NOW", "ACUM")} $diffMinutes MIN"
+        diffMinutes < 24 * 60 -> "${AppMessages.t("NOW", "ACUM")} ${diffMinutes / 60} H"
+        diffMinutes < 48 * 60 -> AppMessages.t("YESTERDAY", "IERI")
+        else -> "${AppMessages.t("NOW", "ACUM")} ${diffMinutes / (24 * 60)} ${AppMessages.t("DAYS", "ZILE")}"
     }
 }
 
@@ -106,7 +109,7 @@ fun HistoryScreen(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "JARVIS // ISTORIC",
+                    text = stringResource(R.string.guide_history_header),
                     modifier = Modifier.weight(1f),
                     color = JarvisColors.accent,
                     fontFamily = JarvisFontFamily,
@@ -122,7 +125,7 @@ fun HistoryScreen(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     ) {
                         Text(
-                            text = "ȘTERGE",
+                            text = stringResource(R.string.guide_history_clear),
                             color = JarvisColors.amber,
                             fontFamily = JarvisFontFamily,
                             fontSize = 10.sp,
@@ -141,7 +144,7 @@ fun HistoryScreen(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "CANALE VIZUALIZATE RECENT",
+                text = stringResource(R.string.guide_history_recent),
                 color = JarvisColors.textDim,
                 fontFamily = JarvisFontFamily,
                 fontSize = 11.sp,
@@ -193,7 +196,7 @@ fun HistoryScreen(
                     )
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        text = "ISTORIC GOL",
+                        text = stringResource(R.string.guide_history_empty_title),
                         color = JarvisColors.accentDim,
                         fontFamily = JarvisFontFamily,
                         fontSize = 15.sp,
@@ -202,7 +205,7 @@ fun HistoryScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Canalele pe care le pornești apar aici, cele mai recente primele.",
+                        text = stringResource(R.string.guide_history_empty_subtitle),
                         color = JarvisColors.textDim,
                         fontFamily = JarvisFontFamily,
                         fontSize = 12.sp,
@@ -219,6 +222,14 @@ fun HistoryScreen(
                 itemsIndexed(entries, key = { _, entry -> entry.channelId }) { index, entry ->
                     val channel = channelsById[entry.channelId]
                     val resolvable = channel == null && canResolveEpisode(entry)
+                    val unavailableMessage = stringResource(
+                        R.string.guide_history_unavailable,
+                        entry.name.take(60),
+                    )
+                    val missingMessage = stringResource(
+                        R.string.guide_history_missing,
+                        entry.name.take(60),
+                    )
                     HistoryCard(
                         index = index,
                         entry = entry,
@@ -244,13 +255,13 @@ fun HistoryScreen(
                                             if (resolved != null) {
                                                 onPlay(resolved)
                                             } else {
-                                                notice = "„${entry.name.take(60)}” nu mai este disponibil în lista curentă."
+                                                notice = unavailableMessage
                                             }
                                         }
                                     }
                                 }
 
-                                else -> notice = "„${entry.name.take(60)}” nu mai există în lista curentă."
+                                else -> notice = missingMessage
                             }
                         },
                     )
@@ -324,14 +335,19 @@ private fun HistoryCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
-                val group = entry.group?.trim()?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED"
+                val group = entry.group?.trim()?.takeIf { it.isNotBlank() } ?: ChannelFilters.UNCATEGORIZED
                 val kindLabel = when (entry.kind) {
-                    ChannelKind.LIVE -> "LIVE"
-                    ChannelKind.VOD -> "VOD"
-                    ChannelKind.SERIES -> "SERIES"
+                    ChannelKind.LIVE -> stringResource(R.string.guide_kind_live)
+                    ChannelKind.VOD -> stringResource(R.string.guide_kind_vod)
+                    ChannelKind.SERIES -> stringResource(R.string.guide_kind_series)
+                }
+                val groupLabel = if (group == ChannelFilters.UNCATEGORIZED) {
+                    stringResource(R.string.guide_uncategorized)
+                } else {
+                    group
                 }
                 Text(
-                    text = "$group · $kindLabel",
+                    text = "$groupLabel · $kindLabel",
                     color = JarvisColors.textDim,
                     fontFamily = JarvisFontFamily,
                     fontSize = 11.sp,
@@ -352,7 +368,7 @@ private fun HistoryCard(
                 if (resolving) {
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "SE ÎNCARCĂ",
+                        text = stringResource(R.string.guide_history_loading),
                         color = JarvisColors.accentDim,
                         fontFamily = JarvisFontFamily,
                         fontSize = 9.sp,
@@ -362,7 +378,7 @@ private fun HistoryCard(
                 } else if (!available) {
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "INDISPONIBIL",
+                        text = stringResource(R.string.guide_history_unavailable_status),
                         color = JarvisColors.amber,
                         fontFamily = JarvisFontFamily,
                         fontSize = 9.sp,

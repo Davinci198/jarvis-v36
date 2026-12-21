@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guide_channel_no_valid_stream">“%1$s” has no valid stream.</string>
+    <string name="guide_status_syncing_title">SYNCING STREAM CACHE</string>
+    <string name="guide_status_syncing_subtitle">Loading channel list...</string>
+    <string name="guide_status_signal_error_title">SIGNAL ERROR</string>
+    <string name="guide_status_no_data_title">NO DATA STREAM</string>
+    <string name="guide_status_no_data_favorites">Press the star on a channel to pin it here.</string>
+    <string name="guide_status_no_data_source">Go to the SRC tab and load an M3U, Xtream, or Stalker (MAC) source.</string>
+    <string name="guide_status_no_match_title">NO MATCH</string>
+    <string name="guide_status_no_match_subtitle">Change search or category.</string>
+    <string name="guide_guide_button">GUIDE</string>
+    <string name="guide_source_m3u_url">M3U_URL · ACTIVE CACHE</string>
+    <string name="guide_source_m3u_file">M3U_FILE · ACTIVE CACHE</string>
+    <string name="guide_source_xtream">XTREAM · ACTIVE CACHE</string>
+    <string name="guide_source_stalker">STALKER · ACTIVE CACHE</string>
+    <string name="guide_source_none">NO SOURCE — LOAD M3U / XTREAM / STALKER IN SRC</string>
+    <string name="guide_search_placeholder">REAL-TIME FILTER...</string>
+    <string name="guide_clear_search">Clear search</string>
+    <string name="guide_uncategorized">UNCATEGORIZED</string>
+    <string name="guide_remove_favorite">Remove favorite</string>
+    <string name="guide_add_favorite">Add favorite</string>
+
+    <string name="guide_history_header">JARVIS // HISTORY</string>
+    <string name="guide_history_clear">CLEAR</string>
+    <string name="guide_history_recent">RECENTLY WATCHED CHANNELS</string>
+    <string name="guide_history_empty_title">HISTORY EMPTY</string>
+    <string name="guide_history_empty_subtitle">Channels you play appear here, most recent first.</string>
+    <string name="guide_history_unavailable">“%1$s” is no longer available in the current list.</string>
+    <string name="guide_history_missing">“%1$s” no longer exists in the current list.</string>
+    <string name="guide_history_loading">LOADING</string>
+    <string name="guide_history_unavailable_status">UNAVAILABLE</string>
+    <string name="guide_kind_live">LIVE</string>
+    <string name="guide_kind_vod">VOD</string>
+    <string name="guide_kind_series">SERIES</string>
+
+    <string name="guide_series_error_load">Could not load episodes.</string>
+    <string name="guide_series_header">JARVIS // SERIES</string>
+    <string name="guide_series_back_seasons">SEASONS</string>
+    <string name="guide_series_back_back">BACK</string>
+    <string name="guide_series_episodes_title">EPISODES</string>
+    <string name="guide_series_choose_season">CHOOSE A SEASON · %1$d SEASONS</string>
+    <string name="guide_series_season_episodes">SEASON %1$d · %2$d EPISODES</string>
+    <string name="guide_series_loading">LOADING EPISODES...</string>
+    <string name="guide_series_empty_title">SERIES WITHOUT EPISODES</string>
+    <string name="guide_series_empty_subtitle">No episodes found for this series.</string>
+    <string name="guide_series_error_title">EPISODES UNAVAILABLE</string>
+    <string name="guide_series_retry">RETRY</string>
+    <string name="guide_series_season_header">SEASON %1$d</string>
+    <string name="guide_series_episodes_count">%1$d EPISODES</string>
+    <string name="guide_series_episode_fallback">EPISODE %1$d</string>
+    <string name="guide_series_episode_meta">SEASON %1$d · EPISODE %2$d</string>
+
+    <string name="guide_tv_list_empty_title">NO LIVE LIST</string>
+    <string name="guide_tv_list_empty_subtitle">Load an M3U, Xtream, or Stalker (MAC) source from the SRC tab.</string>
+    <string name="guide_tv_controls_hint">← GROUPS · → HISTORY · ↑↓ CHANNELS · OK PLAY · BACK EXIT</string>
+    <string name="guide_tv_groups_title">GROUPS</string>
+    <string name="guide_tv_groups_hint">%1$d groups · ↑↓ select · OK choose · →/Back close</string>
+    <string name="guide_tv_header_title">JARVIS // TV GUIDE</string>
+    <string name="guide_tv_no_channels">NO CHANNELS</string>
+    <string name="guide_tv_now">▶ NOW</string>
+    <string name="guide_tv_history_title">CHANNEL HISTORY</string>
+    <string name="guide_tv_history_empty_hint">Recently played channels appear here · ←/Back close</string>
+    <string name="guide_tv_history_hint">%1$d recent channels · ↑↓ select · OK play · ← close</string>
+    <string name="guide_tv_history_empty">NO CHANNEL IN HISTORY</string>
+    <string name="guide_tv_all_groups">ALL GROUPS</string>
+    <string name="guide_tv_live">LIVE</string>
+</resources>

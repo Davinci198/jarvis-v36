@@ -3,6 +3,7 @@ package com.jarvis.iptv.ui.guide
 import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.ui.channels.ChannelFilters
+import com.jarvis.iptv.util.AppMessages
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -10,8 +11,10 @@ import java.util.Locale
 import java.util.TimeZone
 
 internal object TvGuideState {
-    const val NOW_LABEL = "ACUM ÎN DIRECT"
-    const val EPG_EMPTY = "Fără informații"
+    val NOW_LABEL: String
+        get() = AppMessages.t("NOW LIVE", "ACUM ÎN DIRECT")
+    val EPG_EMPTY: String
+        get() = AppMessages.t("No information", "Fără informații")
     const val SLOT_MINUTES = 30
     const val VISIBLE_SLOTS = 4
 
@@ -97,8 +100,8 @@ internal object TvGuideState {
         val current = currentProgram(programs, nowMs)
         if (current != null) return "${current.title} · ${formatRange(current, timeZone, locale)}"
         val next = nextProgram(programs, nowMs)
-        if (next != null) return "Următor: ${next.title} · ${formatClock(next.startMs, timeZone, locale)}"
-        if (loading) return "Se încarcă EPG..."
+        if (next != null) return AppMessages.t("Next: ", "Următor: ") + "${next.title} · ${formatClock(next.startMs, timeZone, locale)}"
+        if (loading) return AppMessages.t("Loading EPG...", "Se încarcă EPG...")
         return epgCellText(channel)
     }
 
@@ -120,6 +123,6 @@ internal object TvGuideState {
         timeZone: TimeZone = TimeZone.getDefault(),
         locale: Locale = Locale.US,
     ): String? = nextProgram(programs, nowMs)?.let { next ->
-        "Următor: ${next.title} · ${formatRange(next, timeZone, locale)}"
+        AppMessages.t("Next: ", "Următor: ") + "${next.title} · ${formatRange(next, timeZone, locale)}"
     }
 }

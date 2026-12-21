@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -62,6 +63,7 @@ import com.jarvis.iptv.ui.components.ClockBadge
 import com.jarvis.iptv.ui.components.rememberClockMillis
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
+import com.jarvis.iptv.R
 import com.jarvis.iptv.util.JarvisLog
 
 private const val SLOT_COUNT = 5
@@ -384,7 +386,7 @@ internal fun TvGuideScreen(
                         TvGlyph(modifier = Modifier.size(42.dp), color = JarvisColors.accentDim)
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "NICIO LISTĂ LIVE",
+                            text = stringResource(R.string.guide_tv_list_empty_title),
                             color = JarvisColors.accentDim,
                             fontFamily = JarvisFontFamily,
                             fontSize = 14.sp,
@@ -393,7 +395,7 @@ internal fun TvGuideScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Încarcă o sursă M3U, Xtream sau Stalker (MAC) din tab-ul SRC.",
+                            text = stringResource(R.string.guide_tv_list_empty_subtitle),
                             color = JarvisColors.textDim,
                             fontFamily = JarvisFontFamily,
                             fontSize = 11.sp,
@@ -429,7 +431,7 @@ internal fun TvGuideScreen(
                 }
             }
             Text(
-                text = "← GRUPURI · → ISTORIC · ↑↓ CANALE · OK REDĂ · BACK IEȘI",
+                text = stringResource(R.string.guide_tv_controls_hint),
                 color = JarvisColors.textMuted,
                 fontFamily = JarvisFontFamily,
                 fontSize = 9.sp,
@@ -459,7 +461,7 @@ internal fun TvGuideScreen(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp)) {
                     Text(
-                        text = "GRUPURI",
+                        text = stringResource(R.string.guide_tv_groups_title),
                         color = JarvisColors.accent,
                         fontFamily = JarvisFontFamily,
                         fontSize = 16.sp,
@@ -467,7 +469,7 @@ internal fun TvGuideScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "${groups.size} grupuri · ↑↓ selectează · OK alege · →/Back închide",
+                        text = stringResource(R.string.guide_tv_groups_hint, groups.size),
                         color = JarvisColors.textDim,
                         fontFamily = JarvisFontFamily,
                         fontSize = 10.sp,
@@ -594,7 +596,7 @@ private fun GuideHeader(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "JARVIS // GHID TV",
+                text = stringResource(R.string.guide_tv_header_title),
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
                 fontSize = 16.sp,
@@ -616,7 +618,7 @@ private fun GuideHeader(
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "${groupLabel(selectedGroup)} · LIVE",
+            text = "${groupLabel(selectedGroup)} · ${stringResource(R.string.guide_tv_live)}",
             color = JarvisColors.textDim,
             fontFamily = JarvisFontFamily,
             fontSize = 10.sp,
@@ -627,7 +629,7 @@ private fun GuideHeader(
         Spacer(modifier = Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = focusedChannel?.name ?: "FĂRĂ CANALE",
+                text = focusedChannel?.name ?: stringResource(R.string.guide_tv_no_channels),
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
                 fontSize = 14.sp,
@@ -806,7 +808,7 @@ private fun GuideChannelRow(
                     if (current) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "▶ ACUM",
+                            text = stringResource(R.string.guide_tv_now),
                             color = JarvisColors.amber,
                             fontFamily = JarvisFontFamily,
                             fontSize = 8.sp,
@@ -880,7 +882,7 @@ private fun GuideHistoryDrawer(
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp)) {
             Text(
-                text = "ISTORIC CANALE",
+                text = stringResource(R.string.guide_tv_history_title),
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
                 fontSize = 16.sp,
@@ -890,9 +892,9 @@ private fun GuideHistoryDrawer(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = if (channels.isEmpty()) {
-                    "Canalele redate recent apar aici · ←/Back închide"
+                    stringResource(R.string.guide_tv_history_empty_hint)
                 } else {
-                    "${channels.size} canale recente · ↑↓ selectează · OK redă · ← închide"
+                    stringResource(R.string.guide_tv_history_hint, channels.size)
                 },
                 color = JarvisColors.textDim,
                 fontFamily = JarvisFontFamily,
@@ -915,7 +917,7 @@ private fun GuideHistoryDrawer(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "NICIUN CANAL ÎN ISTORIC",
+                    text = stringResource(R.string.guide_tv_history_empty),
                     color = JarvisColors.textDim,
                     fontFamily = JarvisFontFamily,
                     fontSize = 11.sp,
@@ -1011,7 +1013,7 @@ private fun GuideHistoryDrawer(
                         if (current) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "▶ ACUM",
+                                text = stringResource(R.string.guide_tv_now),
                                 color = JarvisColors.amber,
                                 fontFamily = JarvisFontFamily,
                                 fontSize = 8.sp,
@@ -1026,11 +1028,13 @@ private fun GuideHistoryDrawer(
     }
 }
 
+@Composable
 private fun channelGroupLabel(channel: Channel): String =
-    channel.group?.trim()?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED"
+    channel.group?.trim()?.takeIf { it.isNotBlank() } ?: stringResource(R.string.guide_uncategorized)
 
+@Composable
 private fun groupLabel(group: String): String = when (group) {
-    ChannelFilters.ALL -> "TOATE GRUPURILE"
+    ChannelFilters.ALL -> stringResource(R.string.guide_tv_all_groups)
     else -> group
 }
 

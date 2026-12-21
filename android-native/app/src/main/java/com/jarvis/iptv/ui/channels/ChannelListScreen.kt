@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +65,7 @@ import com.jarvis.iptv.ui.components.FocusableButton
 import com.jarvis.iptv.ui.components.FocusableCard
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
+import com.jarvis.iptv.R
 import kotlinx.coroutines.delay
 
 @Composable
@@ -156,25 +158,6 @@ fun ChannelListScreen(
         }
     }
 
-    val handlePlay: (Channel) -> Unit = { channel ->
-        when {
-            channel.kind == ChannelKind.SERIES &&
-                channel.url.isBlank() &&
-                channel.cmd.isNullOrBlank() -> {
-                notice = null
-                onOpenSeries(channel)
-            }
-
-            channel.url.isBlank() && channel.cmd.isNullOrBlank() -> {
-                notice = "„${channel.name}” nu are un stream valid."
-            }
-
-            else -> {
-                notice = null
-                onPlay(channel)
-            }
-        }
-    }
 
     Column(
         modifier = modifier
@@ -232,29 +215,29 @@ fun ChannelListScreen(
         }
         when {
             base.isEmpty() && loading -> StatusState(
-                title = "SYNCING STREAM CACHE",
-                subtitle = "Se încarcă lista de canale...",
+                title = stringResource(R.string.guide_status_syncing_title),
+                subtitle = stringResource(R.string.guide_status_syncing_subtitle),
                 showSpinner = true,
             )
 
             base.isEmpty() && error != null -> StatusState(
-                title = "SIGNAL ERROR",
+                title = stringResource(R.string.guide_status_signal_error_title),
                 subtitle = error,
                 accentColor = JarvisColors.red,
             )
 
             base.isEmpty() -> StatusState(
-                title = "NO DATA STREAM",
+                title = stringResource(R.string.guide_status_no_data_title),
                 subtitle = if (kind == null) {
-                    "Apasă steaua pe un canal ca să-l fixezi aici."
+                    stringResource(R.string.guide_status_no_data_favorites)
                 } else {
-                    "Mergi în tab-ul SRC și încarcă o sursă M3U, Xtream sau Stalker (MAC)."
+                    stringResource(R.string.guide_status_no_data_source)
                 },
             )
 
             filtered.isEmpty() -> StatusState(
-                title = "NO MATCH",
-                subtitle = "Schimbă căutarea sau categoria.",
+                title = stringResource(R.string.guide_status_no_match_title),
+                subtitle = stringResource(R.string.guide_status_no_match_subtitle),
             )
 
             else -> LazyColumn(
@@ -268,12 +251,31 @@ fun ChannelListScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 itemsIndexed(filtered, key = { _, channel -> channel.id }) { index, channel ->
+                    val noStreamMessage = stringResource(R.string.guide_channel_no_valid_stream, channel.name)
                     ChannelCard(
                         index = index,
                         channel = channel,
                         favorite = channel.id in favorites,
                         onToggleFavorite = { onToggleFavorite(channel.id) },
-                        onPlay = { handlePlay(channel) },
+                        onPlay = {
+                            when {
+                                channel.kind == ChannelKind.SERIES &&
+                                    channel.url.isBlank() &&
+                                    channel.cmd.isNullOrBlank() -> {
+                                    notice = null
+                                    onOpenSeries(channel)
+                                }
+
+                                channel.url.isBlank() && channel.cmd.isNullOrBlank() -> {
+                                    notice = noStreamMessage
+                                }
+
+                                else -> {
+                                    notice = null
+                                    onPlay(channel)
+                                }
+                            }
+                        },
                     )
                 }
             }
@@ -359,7 +361,7 @@ private fun ChannelHeader(
                     ),
                 ) {
                     Text(
-                        text = "GHID",
+                        text = stringResource(R.string.guide_guide_button),
                         color = JarvisColors.accent,
                         fontFamily = JarvisFontFamily,
                         fontSize = 12.sp,
@@ -370,11 +372,23 @@ private fun ChannelHeader(
             }
         }
         Spacer(Modifier.height(4.dp))
+        val sourceSubtitleText = when (source) {
+            is SourceConfig.M3uUrl -> stringResource(R.string.guide_source_m3u_url)
+            is SourceConfig.M3uFile -> stringResource(R.string.guide_source_m3u_file)
+            is SourceConfig.Xtream -> stringResource(R.string.guide_source_xtream)
+            is SourceConfig.Stalker -> stringResource(R.string.guide_source_stalker)
+            null -> stringResource(R.string.guide_source_none)
+        }
+        val activeGroupLabel = if (activeGroup == ChannelFilters.UNCATEGORIZED) {
+            stringResource(R.string.guide_uncategorized)
+        } else {
+            activeGroup
+        }
         val subtitle = buildString {
-            append(sourceSubtitle(source))
+            append(sourceSubtitleText)
             if (activeGroup != ChannelFilters.ALL) {
                 append(" · ")
-                append(if (activeGroup == ChannelFilters.UNCATEGORIZED) "UNCATEGORIZED" else activeGroup)
+                append(activeGroupLabel)
             }
         }
         Text(
@@ -394,14 +408,6 @@ private fun ChannelHeader(
                 .background(JarvisColors.border),
         )
     }
-}
-
-private fun sourceSubtitle(source: SourceConfig?): String = when (source) {
-    is SourceConfig.M3uUrl -> "M3U_URL · ACTIVE CACHE"
-    is SourceConfig.M3uFile -> "M3U_FILE · ACTIVE CACHE"
-    is SourceConfig.Xtream -> "XTREAM · ACTIVE CACHE"
-    is SourceConfig.Stalker -> "STALKER · ACTIVE CACHE"
-    null -> "NO SOURCE — LOAD M3U / XTREAM / STALKER IN SRC"
 }
 
 @Composable
@@ -452,7 +458,7 @@ private fun SearchField(
                 Box(modifier = Modifier.weight(1f)) {
                     if (value.isEmpty()) {
                         Text(
-                            text = "REAL-TIME FILTER...",
+                            text = stringResource(R.string.guide_search_placeholder),
                             color = JarvisColors.textMuted,
                             fontFamily = JarvisFontFamily,
                             fontSize = 13.sp,
@@ -468,7 +474,7 @@ private fun SearchField(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
-                            contentDescription = "Clear search",
+                            contentDescription = stringResource(R.string.guide_clear_search),
                             tint = JarvisColors.textDim,
                             modifier = Modifier.size(16.dp),
                         )
@@ -542,9 +548,13 @@ private fun ChannelCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
-                val group = channel.group?.trim()?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED"
+                val group = channel.group?.trim()?.takeIf { it.isNotBlank() } ?: ChannelFilters.UNCATEGORIZED
                 Text(
-                    text = group,
+                    text = if (group == ChannelFilters.UNCATEGORIZED) {
+                        stringResource(R.string.guide_uncategorized)
+                    } else {
+                        group
+                    },
                     color = JarvisColors.textDim,
                     fontFamily = JarvisFontFamily,
                     fontSize = 11.sp,
@@ -560,7 +570,11 @@ private fun ChannelCard(
             ) {
                 Icon(
                     imageVector = if (favorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                    contentDescription = if (favorite) "Remove favorite" else "Add favorite",
+                    contentDescription = if (favorite) {
+                        stringResource(R.string.guide_remove_favorite)
+                    } else {
+                        stringResource(R.string.guide_add_favorite)
+                    },
                     tint = if (favorite) JarvisColors.amber else JarvisColors.textDim,
                     modifier = Modifier.size(22.dp),
                 )
