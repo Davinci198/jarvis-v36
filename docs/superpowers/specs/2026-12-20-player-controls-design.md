@@ -48,7 +48,7 @@ Pe TV box (MiTV, Android 14), în fullscreen, primul `KEYCODE_BACK` apăsat cât
 - **Panoul complet mutat sus**: în fullscreen, bara de titlu și panoul cu seek + butoane sunt acum un singur `Column` aliniat `TopStart`; nimic nu mai acoperă zona de jos unde apar subtitrările (inclusiv cele arse în video). `PlayerOverlay`/`subtitleFraction`/`setBottomPaddingFraction` au fost eliminate.
 - **Banner scurt actualizat**: `← EPISOADE · ↑↓ EPISOD · OK BARĂ · OK×2 MENIU` (respectiv `CANALE`).
 
-## Build 53 — Ghid TV inspirat de iMPlayer (doar UI, fără modificări de streaming)
+## Build 53 — Ghid TV în stil modern (doar UI, fără modificări de streaming)
 
 - **Ghid TV fullscreen** (`TvGuideScreen`, ruta `guide` din tab-ul LIVE, buton `GHID`): antet cu titlu, contor canale, ceas permanent, grup activ; bară de timp cu `ACUM ÎN DIRECT` + 4 intervale de 30 min; rânduri mari de canal (număr, logo, nume, grup, celulă EPG `Fără informații · <canal>` cu grilă de 5 coloane, marcaj `▶ ACUM` pe canalul care redă); focus clar și memorie pe canal; OK redă canalul focalizat; Back iese.
 - **Drawer de grupuri în ghid** (Stânga): listă de grupuri live cu contor, navigare sus/jos, OK alege grupul și închide drawer-ul, Dreapta/Back închide; focusul revine în listă.
@@ -56,7 +56,7 @@ Pe TV box (MiTV, Android 14), în fullscreen, primul `KEYCODE_BACK` apăsat cât
 - **Ceas permanent sus-dreapta** în player (overlay când controalele sunt ascunse, în bara de sus când sunt vizibile, și în header-ul modului NORMAL).
 - **Fără atingerea codului de streaming**: nu s-au modificat `data/remote/*`, `SourceRepository`, `JarvisViewModel` sau secțiunile ExoPlayer/rezolvare URL din `PlayerScreen`; toate schimbările sunt UI + `TvGuideState` pur testabil; tema verde existentă (`JarvisColors`) păstrată.
 
-## Build 54 — EPG original (streaming, RAM mic), istoric pe D-pad dreapta, panou setări în stil iMPlayer
+## Build 54 — EPG original (streaming, RAM mic), istoric pe D-pad dreapta, panou setări în stil modern
 
 - **EPG original din listă**:
   - **M3U URL**: citește doar antetul playlist-ului (`#EXTM3U url-tvg` / `x-tvg-url`, primele 64 KB) și descarcă XMLTV-ul indicat; trimite cookie-urile MAG doar dacă URL-ul EPG e pe același origin cu playlist-ul.
@@ -67,7 +67,7 @@ Pe TV box (MiTV, Android 14), în fullscreen, primul `KEYCODE_BACK` apăsat cât
 - **Istoric canale pe D-pad dreapta**:
   - În playerul fullscreen (LIVE, controalele ascunse), Dreapta deschide panoul `ISTORIC CANALE` în dreapta (canale LIVE din istoric, deduplicate, ordonate după ultima redare); Sus/Jos navighează, OK redă și închide panoul, Stânga/Dreapta/Back închide. Stânga rămâne lista de canale; cu bara de seek vizibilă, Dreapta derivulează ca înainte.
   - În ghidul TV, Dreapta deschide același tip de panou de istoric în dreapta (Stânga = grupuri); `ChannelHistory.recentLive` este helper pur testabil.
-- **Panou setări/navigare în stil iMPlayer**: `CategoryPanel` (deschis cu Stânga/Meniu) primește antet-card cu iconiță, bară verticală accent și titlu contextual (`SETĂRI` / `OPȚIUNI GRUP` / `ASCUNDE GRUPURI`), secțiune `SECȚIUNI` cu chip-uri-carduri, rânduri-card cu indicator și chevron, respectiv card informativ; tema verde existentă este păstrată.
+- **Panou setări/navigare în stil modern**: `CategoryPanel` (deschis cu Stânga/Meniu) primește antet-card cu iconiță, bară verticală accent și titlu contextual (`SETĂRI` / `OPȚIUNI GRUP` / `ASCUNDE GRUPURI`), secțiune `SECȚIUNI` cu chip-uri-carduri, rânduri-card cu indicator și chevron, respectiv card informativ; tema verde existentă este păstrată.
 - **Fără modificări de streaming**: rămân neatinse `data/remote/M3uClient`, `StalkerClient`, `XtreamClient`, `HttpFetcher`, `SourceRepository`, precum și secțiunile ExoPlayer/rezolvare URL din `PlayerScreen`.
 
 ## Build 55 — acces clar la SETĂRI + EPG prepare idempotent

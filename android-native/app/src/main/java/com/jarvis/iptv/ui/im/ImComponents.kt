@@ -129,7 +129,7 @@ fun rememberImNow(periodMs: Long = 30_000L): State<Long> =
         }
     }
 
-/** Rounded iMPlayer side-menu / topbar button. */
+/** Rounded side-menu / topbar button. */
 @Composable
 fun ImIconButton(
     iconRes: Int,
@@ -394,7 +394,7 @@ fun ImFieldLabel(text: String, modifier: Modifier = Modifier, error: Boolean = f
     )
 }
 
-/** iMPlayer style OutlinedTextField (native Compose focus / IME). */
+/** Modern style OutlinedTextField (native Compose focus / IME). */
 @Composable
 fun ImTextField(
     value: String,
@@ -552,7 +552,7 @@ fun ImNativeButton(
     }
 }
 
-/** Manual-focus capsule button (implayer new_button_selector). */
+/** Manual-focus capsule button. */
 @Composable
 fun ImActionButton(
     label: String,

@@ -21,7 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Palette extracted from the iMPlayer APK resources (colors.xml / drawables). */
+/** Palette extracted from the reference UI resources (colors.xml / drawables). */
 object ImColors {
     val Bg = Color(0xFF0F0F0F)
     val Panel = Color(0xFF13161B)
@@ -91,7 +91,7 @@ fun ImTheme(content: @Composable () -> Unit) {
     )
 }
 
-/** iMPlayer style title: sans-serif, medium weight, white. */
+/** Modern style title: sans-serif, medium weight, white. */
 @Composable
 fun imTitle(size: Int = 16, color: Color = ImColors.Text, bold: Boolean = true): TextStyle =
     TextStyle(
