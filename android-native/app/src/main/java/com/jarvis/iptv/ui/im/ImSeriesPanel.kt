@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.SeasonEpisodes
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.seasonsForEpisodes
 import com.jarvis.iptv.util.JarvisLog
@@ -522,6 +523,247 @@ internal fun ImSeriesSeasonsPanel(
                         }
                     }
                     episodesContent(Modifier.fillMaxWidth().weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Persistent TV side pane for the Series grid: shows the focused series' seasons and episodes
+ * side by side. Key navigation is handled by the parent browse screen.
+ */
+@Composable
+internal fun ImSeriesSidePane(
+    series: Channel?,
+    seasons: List<SeasonEpisodes>,
+    episodes: List<SeriesEpisode>,
+    seasonIndex: Int,
+    episodeIndex: Int,
+    loading: Boolean,
+    error: String?,
+    seasonsFocused: Boolean,
+    episodesFocused: Boolean,
+    onRetry: () -> Unit,
+    onSeasonTap: (Int) -> Unit,
+    onEpisodeTap: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val seasonsState = rememberLazyListState()
+    val episodesState = rememberLazyListState()
+    val seasonsLabel = stringResource(R.string.im_series_seasons)
+    val episodesLabel = stringResource(R.string.guide_series_episodes_title)
+    val episodeFallback = stringResource(R.string.im_series_episode)
+    val hintSeasonsFormat = stringResource(R.string.im_series_pane_hint_seasons)
+    val hintEpisodes = stringResource(R.string.im_series_pane_hint_episodes)
+    val hintSeasons = String.format(hintSeasonsFormat, seasons.size)
+
+    LaunchedEffect(series?.id, seasonIndex, seasons.size) {
+        if (seasons.isNotEmpty()) seasonsState.scrollToItem((seasonIndex - 2).coerceAtLeast(0))
+    }
+    LaunchedEffect(series?.id, seasonIndex, episodeIndex, episodes.size) {
+        if (episodes.isNotEmpty()) episodesState.scrollToItem((episodeIndex - 2).coerceAtLeast(0))
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(ImDimens.CardRadius))
+            .background(ImColors.Panel)
+            .border(1.dp, ImColors.Outline.copy(alpha = 0.6f), RoundedCornerShape(ImDimens.CardRadius))
+            .padding(12.dp),
+    ) {
+        if (series == null) {
+            ImStatusView(
+                iconRes = null,
+                title = stringResource(R.string.guide_status_no_match_title),
+                subtitle = stringResource(R.string.guide_status_no_match_subtitle),
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = series.name,
+                color = ImColors.Text,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val group = series.group?.trim().orEmpty()
+            if (group.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = group,
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (episodesFocused) hintEpisodes else hintSeasons,
+                color = ImColors.TextDim,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+            when {
+                loading && seasons.isEmpty() -> ImStatusView(
+                    iconRes = null,
+                    title = stringResource(R.string.im_series_loading),
+                    subtitle = "",
+                    loading = true,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+                error != null && seasons.isEmpty() -> ImStatusView(
+                    iconRes = null,
+                    title = stringResource(R.string.guide_series_error_title),
+                    subtitle = error,
+                    actionLabel = stringResource(R.string.im_series_retry),
+                    onAction = onRetry,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+                seasons.isEmpty() -> ImStatusView(
+                    iconRes = null,
+                    title = stringResource(R.string.guide_series_empty_title),
+                    subtitle = stringResource(R.string.guide_series_empty_subtitle),
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+                else -> Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    Column(modifier = Modifier.weight(0.8f).fillMaxHeight()) {
+                        Text(
+                            text = seasonsLabel,
+                            color = ImColors.Accent,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 11.sp,
+                            letterSpacing = 1.5.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                        LazyColumn(
+                            state = seasonsState,
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentPadding = PaddingValues(vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            itemsIndexed(seasons, key = { _, s -> s.seasonNumber }) { index, season ->
+                                val focused = seasonsFocused && index == seasonIndex
+                                val active = index == seasonIndex
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            when {
+                                                focused -> ImColors.Accent
+                                                active -> ImColors.Card
+                                                else -> ImColors.Menu
+                                            },
+                                        )
+                                        .then(
+                                            if (focused) {
+                                                Modifier.border(1.5.dp, ImColors.Text, RoundedCornerShape(12.dp))
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .imTap { onSeasonTap(index) }
+                                        .padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.im_series_season_label, season.seasonNumber),
+                                        color = ImColors.Text,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (focused || active) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = season.episodes.size.toString(),
+                                        color = if (focused) ImColors.Text else ImColors.TextDim,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1.2f).fillMaxHeight()) {
+                        Text(
+                            text = episodesLabel,
+                            color = ImColors.Accent,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 11.sp,
+                            letterSpacing = 1.5.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                        LazyColumn(
+                            state = episodesState,
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentPadding = PaddingValues(vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            itemsIndexed(
+                                episodes,
+                                key = { _, ep -> "${ep.seasonNumber}-${ep.episodeNumber}-${ep.channel.id}" },
+                            ) { index, ep ->
+                                val focused = episodesFocused && index == episodeIndex
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (focused) ImColors.Accent else ImColors.Menu)
+                                        .then(
+                                            if (focused) {
+                                                Modifier.border(1.5.dp, ImColors.Text, RoundedCornerShape(12.dp))
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .imTap { onEpisodeTap(index) }
+                                        .padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = String.format("%02d", ep.episodeNumber),
+                                        color = if (focused) ImColors.Text else ImColors.Accent,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.width(26.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ep.title?.takeIf { it.isNotBlank() }
+                                                ?: String.format(episodeFallback, ep.episodeNumber),
+                                            color = ImColors.Text,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "S${ep.seasonNumber.toString().padStart(2, '0')}E${ep.episodeNumber.toString().padStart(2, '0')}",
+                                            color = if (focused) ImColors.Text else ImColors.TextDim,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

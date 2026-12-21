@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -31,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,10 +59,13 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.SeriesEpisode
+import com.jarvis.iptv.data.model.seasonsForEpisodes
 import com.jarvis.iptv.ui.JarvisUiState
 import com.jarvis.iptv.ui.channels.ChannelFilters
+import kotlinx.coroutines.delay
 
-private enum class BrowseZone { TOP, GRID }
+private enum class BrowseZone { TOP, GRID, PANE_SEASONS, PANE_EPISODES }
 
 private const val TOP_MENU = 0
 private const val TOP_TAB_LIVE = 1
@@ -83,6 +89,7 @@ internal fun ImBrowseScreen(
     onPlay: (Channel) -> Unit,
     onOpenRoute: (ImRoute) -> Unit,
     onOpenSeriesSeasons: (Channel) -> Unit = {},
+    loadEpisodes: (suspend (Channel) -> Result<List<SeriesEpisode>>)? = null,
     overlayOpen: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -173,8 +180,54 @@ internal fun ImBrowseScreen(
     }
 
     val widthDp = LocalConfiguration.current.screenWidthDp.toFloat()
-    val columns = remember(widthDp) { gridColumnsFor(widthDp) }
     val isTv = widthDp >= 720f
+    val showSeriesPane = isTv && kind == ChannelKind.SERIES && loadEpisodes != null
+    val columns = remember(widthDp, showSeriesPane) {
+        gridColumnsFor(widthDp * if (showSeriesPane) 0.54f else 1f)
+    }
+
+    val paneSeries = if (showSeriesPane) focusedItem else null
+    val episodeCache = remember { mutableStateMapOf<String, List<SeriesEpisode>>() }
+    var paneLoading by remember { mutableStateOf(false) }
+    var paneError by remember { mutableStateOf<String?>(null) }
+    var paneAttempt by remember { mutableIntStateOf(0) }
+    var paneSeasonIndex by remember { mutableIntStateOf(0) }
+    var paneEpisodeIndex by remember { mutableIntStateOf(0) }
+    val paneLoadErrorFallback = stringResource(R.string.guide_series_error_load)
+    LaunchedEffect(paneSeries?.id, paneAttempt) {
+        val series = paneSeries
+        if (series == null) {
+            paneLoading = false
+            return@LaunchedEffect
+        }
+        paneSeasonIndex = 0
+        paneEpisodeIndex = 0
+        paneError = null
+        if (episodeCache.containsKey(series.id)) {
+            paneLoading = false
+            return@LaunchedEffect
+        }
+        paneLoading = true
+        delay(220)
+        val result = loadEpisodes?.invoke(series)
+        if (result != null) {
+            result.fold(
+                onSuccess = { episodeCache[series.id] = it },
+                onFailure = { paneError = it.message ?: paneLoadErrorFallback },
+            )
+        }
+        paneLoading = false
+    }
+    val paneEpisodes = if (showSeriesPane && paneSeries != null) {
+        episodeCache[paneSeries.id].orEmpty()
+    } else {
+        emptyList()
+    }
+    val paneSeasons = remember(paneEpisodes) { seasonsForEpisodes(paneEpisodes) }
+    val safePaneSeasonIndex = paneSeasonIndex.coerceIn(0, (paneSeasons.size - 1).coerceAtLeast(0))
+    val paneSeason = paneSeasons.getOrNull(safePaneSeasonIndex)
+    val paneSeasonEpisodes = paneSeason?.episodes.orEmpty()
+    val safePaneEpisodeIndex = paneEpisodeIndex.coerceIn(0, (paneSeasonEpisodes.size - 1).coerceAtLeast(0))
 
     LaunchedEffect(gridIndex, columns, filtered.size) {
         if (filtered.isEmpty()) return@LaunchedEffect
@@ -198,6 +251,19 @@ internal fun ImBrowseScreen(
                 val native = event.nativeKeyEvent
                 val action = native.action
                 val key = native.keyCode
+                if (key == KeyEvent.KEYCODE_BACK) {
+                    when (focusZone) {
+                        BrowseZone.PANE_EPISODES -> {
+                            if (action == KeyEvent.ACTION_UP) focusZone = BrowseZone.PANE_SEASONS
+                            return@onPreviewKeyEvent true
+                        }
+                        BrowseZone.PANE_SEASONS -> {
+                            if (action == KeyEvent.ACTION_UP) focusZone = BrowseZone.GRID
+                            return@onPreviewKeyEvent true
+                        }
+                        else -> Unit
+                    }
+                }
                 if (key == KeyEvent.KEYCODE_MENU && action == KeyEvent.ACTION_DOWN) {
                     onOpenMenu(); return@onPreviewKeyEvent true
                 }
@@ -236,6 +302,21 @@ internal fun ImBrowseScreen(
                                     }
                                 }
                             }
+                            BrowseZone.PANE_SEASONS -> {
+                                when {
+                                    paneSeasonEpisodes.isNotEmpty() -> {
+                                        focusZone = BrowseZone.PANE_EPISODES
+                                        paneEpisodeIndex = 0
+                                    }
+                                    paneError != null -> paneAttempt += 1
+                                }
+                            }
+                            BrowseZone.PANE_EPISODES -> {
+                                when {
+                                    paneError != null && paneSeasonEpisodes.isEmpty() -> paneAttempt += 1
+                                    else -> paneSeasonEpisodes.getOrNull(safePaneEpisodeIndex)?.let { onPlay(it.channel) }
+                                }
+                            }
                         }
                     }
                     return@onPreviewKeyEvent true
@@ -271,10 +352,43 @@ internal fun ImBrowseScreen(
                             val next = gridIndex + 1
                             if (gridIndex % columns != columns - 1 && next <= filtered.lastIndex) {
                                 gridIndex = next
+                            } else if (showSeriesPane) {
+                                focusZone = BrowseZone.PANE_SEASONS
                             } else if (kind == ChannelKind.SERIES && !overlayOpen) {
                                 filtered.getOrNull(gridIndex)?.let { onOpenSeriesSeasons(it) }
                             }
                         }
+                    }
+                    BrowseZone.PANE_SEASONS -> when (key) {
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            if (safePaneSeasonIndex > 0) {
+                                paneSeasonIndex = safePaneSeasonIndex - 1
+                                paneEpisodeIndex = 0
+                            }
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (safePaneSeasonIndex < paneSeasons.lastIndex) {
+                                paneSeasonIndex = safePaneSeasonIndex + 1
+                                paneEpisodeIndex = 0
+                            }
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (paneSeasonEpisodes.isNotEmpty()) {
+                                focusZone = BrowseZone.PANE_EPISODES
+                                paneEpisodeIndex = 0
+                            }
+                        }
+                        KeyEvent.KEYCODE_DPAD_LEFT -> focusZone = BrowseZone.GRID
+                    }
+                    BrowseZone.PANE_EPISODES -> when (key) {
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            if (safePaneEpisodeIndex > 0) paneEpisodeIndex = safePaneEpisodeIndex - 1
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (safePaneEpisodeIndex < paneSeasonEpisodes.lastIndex) paneEpisodeIndex = safePaneEpisodeIndex + 1
+                        }
+                        KeyEvent.KEYCODE_DPAD_LEFT -> focusZone = BrowseZone.PANE_SEASONS
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> Unit
                     }
                 }
                 true
@@ -391,82 +505,84 @@ internal fun ImBrowseScreen(
                 }
             }
 
-            if (isTv && focusedItem != null) {
-                BrowseInfoPanel(
-                    item = focusedItem,
-                    count = filtered.size,
-                )
-            }
-
-            when {
-                base.isEmpty() && ui.source.loading -> ImStatusView(
-                    iconRes = null,
-                    title = stringResource(R.string.guide_status_syncing_title),
-                    subtitle = stringResource(R.string.guide_status_syncing_subtitle),
-                    loading = true,
-                    modifier = Modifier.weight(1f).wrapCenter(),
-                )
-                base.isEmpty() && ui.source.error != null -> ImStatusView(
-                    iconRes = R.drawable.ic_live_tv,
-                    title = stringResource(R.string.guide_status_signal_error_title),
-                    subtitle = ui.source.error,
-                    modifier = Modifier.weight(1f).wrapCenter(),
-                )
-                base.isEmpty() -> ImStatusView(
-                    iconRes = if (kind == null) R.drawable.ic_star_menu else R.drawable.ic_movie,
-                    title = stringResource(if (kind == null) R.string.im_menu_favorites else R.string.guide_status_no_data_title),
-                    subtitle = if (kind == null) stringResource(R.string.im_browse_empty_favorites)
-                    else stringResource(R.string.guide_status_no_data_source),
-                    actionLabel = if (kind != null) stringResource(R.string.im_add_playlist_cta) else null,
-                    onAction = if (kind != null) onOpenPlaylists else null,
-                    actionFocused = focusZone == BrowseZone.TOP,
-                    modifier = Modifier.weight(1f).wrapCenter(),
-                )
-                filtered.isEmpty() -> ImStatusView(
-                    iconRes = if (kind == null) R.drawable.ic_star_menu else R.drawable.ic_movie,
-                    title = stringResource(R.string.guide_status_no_match_title),
-                    subtitle = stringResource(R.string.guide_status_no_match_subtitle),
-                    modifier = Modifier.weight(1f).wrapCenter(),
-                )
-                else -> LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    state = gridState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = if (isTv) {
-                        androidx.compose.foundation.layout.PaddingValues(
-                            start = 14.dp,
-                            end = 14.dp,
-                            top = 6.dp,
-                            bottom = 22.dp,
-                        )
-                    } else {
-                        androidx.compose.foundation.layout.PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = 6.dp,
-                            bottom = 22.dp,
-                        )
-                    },
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    itemsIndexed(filtered, key = { _, c -> c.id }) { index, channel ->
-                        val focused = focusZone == BrowseZone.GRID && index == gridIndex
-                        BrowsePosterCard(
-                            channel = channel,
-                            focused = focused,
-                            onClick = {
-                                rootFocus.requestFocus()
-                                when {
-                                    kind == null && channel.kind == ChannelKind.LIVE -> onPlay(channel)
-                                    else -> onOpenDetails(channel)
-                                }
-                            },
-                        )
-                    }
+            val contentModifier = Modifier.fillMaxWidth().weight(1f)
+            if (showSeriesPane) {
+                Row(modifier = contentModifier) {
+                    BrowseContentArea(
+                        ui = ui,
+                        kind = kind,
+                        baseEmpty = base.isEmpty(),
+                        filtered = filtered,
+                        columns = columns,
+                        isTv = isTv,
+                        gridState = gridState,
+                        gridFocused = focusZone == BrowseZone.GRID,
+                        topFocused = focusZone == BrowseZone.TOP,
+                        gridIndex = gridIndex,
+                        onOpenPlaylists = onOpenPlaylists,
+                        onGridClick = { channel ->
+                            rootFocus.requestFocus()
+                            when {
+                                kind == null && channel.kind == ChannelKind.LIVE -> onPlay(channel)
+                                else -> onOpenDetails(channel)
+                            }
+                        },
+                        modifier = Modifier.weight(0.54f).fillMaxHeight(),
+                    )
+                    ImSeriesSidePane(
+                        series = focusedItem,
+                        seasons = paneSeasons,
+                        episodes = paneSeasonEpisodes,
+                        seasonIndex = safePaneSeasonIndex,
+                        episodeIndex = safePaneEpisodeIndex,
+                        loading = paneLoading,
+                        error = paneError,
+                        seasonsFocused = focusZone == BrowseZone.PANE_SEASONS,
+                        episodesFocused = focusZone == BrowseZone.PANE_EPISODES,
+                        onRetry = { paneAttempt += 1 },
+                        onSeasonTap = { index ->
+                            paneSeasonIndex = index
+                            paneEpisodeIndex = 0
+                            focusZone = BrowseZone.PANE_SEASONS
+                        },
+                        onEpisodeTap = { index ->
+                            paneEpisodeIndex = index
+                            paneSeasonEpisodes.getOrNull(index)?.let { onPlay(it.channel) }
+                        },
+                        modifier = Modifier
+                            .weight(0.46f)
+                            .fillMaxHeight()
+                            .padding(start = 8.dp, end = 12.dp, bottom = 10.dp),
+                    )
                 }
+            } else {
+                if (isTv && focusedItem != null) {
+                    BrowseInfoPanel(
+                        item = focusedItem,
+                        count = filtered.size,
+                    )
+                }
+                BrowseContentArea(
+                    ui = ui,
+                    kind = kind,
+                    baseEmpty = base.isEmpty(),
+                    filtered = filtered,
+                    columns = columns,
+                    isTv = isTv,
+                    gridState = gridState,
+                    gridFocused = focusZone == BrowseZone.GRID,
+                    topFocused = focusZone == BrowseZone.TOP,
+                    gridIndex = gridIndex,
+                    onOpenPlaylists = onOpenPlaylists,
+                    onGridClick = { channel ->
+                        rootFocus.requestFocus()
+                        when {
+                            kind == null && channel.kind == ChannelKind.LIVE -> onPlay(channel)
+                            else -> onOpenDetails(channel)
+                        }
+                    },
+                    modifier = contentModifier,
+                )
             }
         }
 
@@ -498,7 +614,85 @@ internal fun ImBrowseScreen(
 private fun gridColumnsFor(widthDp: Float): Int =
     (widthDp / 165f).toInt().coerceIn(2, 6)
 
-private fun Modifier.wrapCenter(): Modifier = this.fillMaxWidth()
+@Composable
+private fun BrowseContentArea(
+    ui: JarvisUiState,
+    kind: ChannelKind?,
+    baseEmpty: Boolean,
+    filtered: List<Channel>,
+    columns: Int,
+    isTv: Boolean,
+    gridState: LazyGridState,
+    gridFocused: Boolean,
+    topFocused: Boolean,
+    gridIndex: Int,
+    onOpenPlaylists: () -> Unit,
+    onGridClick: (Channel) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when {
+        baseEmpty && ui.source.loading -> ImStatusView(
+            iconRes = null,
+            title = stringResource(R.string.guide_status_syncing_title),
+            subtitle = stringResource(R.string.guide_status_syncing_subtitle),
+            loading = true,
+            modifier = modifier.fillMaxSize(),
+        )
+        baseEmpty && ui.source.error != null -> ImStatusView(
+            iconRes = R.drawable.ic_live_tv,
+            title = stringResource(R.string.guide_status_signal_error_title),
+            subtitle = ui.source.error,
+            modifier = modifier.fillMaxSize(),
+        )
+        baseEmpty -> ImStatusView(
+            iconRes = if (kind == null) R.drawable.ic_star_menu else R.drawable.ic_movie,
+            title = stringResource(if (kind == null) R.string.im_menu_favorites else R.string.guide_status_no_data_title),
+            subtitle = if (kind == null) stringResource(R.string.im_browse_empty_favorites)
+            else stringResource(R.string.guide_status_no_data_source),
+            actionLabel = if (kind != null) stringResource(R.string.im_add_playlist_cta) else null,
+            onAction = if (kind != null) onOpenPlaylists else null,
+            actionFocused = topFocused,
+            modifier = modifier.fillMaxSize(),
+        )
+        filtered.isEmpty() -> ImStatusView(
+            iconRes = if (kind == null) R.drawable.ic_star_menu else R.drawable.ic_movie,
+            title = stringResource(R.string.guide_status_no_match_title),
+            subtitle = stringResource(R.string.guide_status_no_match_subtitle),
+            modifier = modifier.fillMaxSize(),
+        )
+        else -> LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            state = gridState,
+            modifier = modifier.fillMaxSize(),
+            contentPadding = if (isTv) {
+                androidx.compose.foundation.layout.PaddingValues(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = 6.dp,
+                    bottom = 22.dp,
+                )
+            } else {
+                androidx.compose.foundation.layout.PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 6.dp,
+                    bottom = 22.dp,
+                )
+            },
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            itemsIndexed(filtered, key = { _, c -> c.id }) { index, channel ->
+                val focused = gridFocused && index == gridIndex
+                BrowsePosterCard(
+                    channel = channel,
+                    focused = focused,
+                    onClick = { onGridClick(channel) },
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun BrowseInfoPanel(item: Channel, count: Int) {

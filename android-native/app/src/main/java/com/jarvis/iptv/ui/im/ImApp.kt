@@ -246,6 +246,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onPlay = { channel -> play(channel) },
                 onOpenRoute = { target -> switchRoute(target) },
                 onOpenSeriesSeasons = { channel -> quickSeries = channel },
+                loadEpisodes = viewModel::loadEpisodes,
                 overlayOpen = quickSeries != null,
                 modifier = Modifier.fillMaxSize(),
             )
