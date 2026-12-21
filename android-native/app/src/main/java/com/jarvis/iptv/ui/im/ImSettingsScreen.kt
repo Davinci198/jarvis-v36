@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -145,21 +147,22 @@ internal fun ImSettingsScreen(
                 }
             }
         } else {
+            val groupsTabLabel = stringResource(R.string.im_settings_groups_tab)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 sections.forEach { (id, _, label) ->
                     ImNativeButton(
-                        label = label,
+                        label = if (id == SECTION_GROUPS) groupsTabLabel else label,
                         onClick = { section = id },
                         selected = section == id,
                         height = 38.dp,
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 14.dp),
                     )
                 }
             }

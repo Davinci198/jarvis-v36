@@ -95,6 +95,7 @@ import com.jarvis.iptv.data.epg.EpgState
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.ui.JarvisViewModel
+import com.jarvis.iptv.ui.channels.ChannelFilters
 import com.jarvis.iptv.ui.channels.ChannelHistory
 import com.jarvis.iptv.ui.channels.TvGlyph
 import com.jarvis.iptv.ui.components.rememberClockMillis
@@ -336,6 +337,9 @@ private fun PlayerContent(
     var channelListOpen by remember { mutableStateOf(false) }
     var historyListOpen by remember { mutableStateOf(false) }
     var pickerIndex by remember { mutableStateOf(0) }
+    var pickerGroup by remember { mutableStateOf<String?>(null) }
+    var pickerGroupsOpen by remember { mutableStateOf(false) }
+    var pickerGroupIndex by remember { mutableIntStateOf(0) }
     var historyIndex by remember { mutableIntStateOf(0) }
     var showChannelBanner by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableStateOf(0) }
@@ -344,8 +348,38 @@ private fun PlayerContent(
     val historyChannels = remember(uiState.source.history, uiState.source.channels) {
         ChannelHistory.recentLive(uiState.source.history, uiState.source.channels)
     }
-    val pickerPreview = zapChannels.getOrNull(
-        pickerIndex.coerceIn(0, (zapChannels.size - 1).coerceAtLeast(0)),
+    val pickerLiveChannels = remember(uiState.source.channels) {
+        ChannelFilters.forTab(uiState.source.channels, ChannelKind.LIVE, emptySet())
+    }
+    val pickerProviderGroups = remember(pickerLiveChannels, uiState.source.providerGroups, uiState.source.hiddenGroups) {
+        val hidden = uiState.source.hiddenGroups.live
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        ChannelFilters.groups(pickerLiveChannels, uiState.source.providerGroups.live, hidden)
+    }
+    val pickerGroupCounts = remember(pickerLiveChannels, pickerProviderGroups) {
+        val counts = ChannelFilters.groupCounts(pickerLiveChannels)
+        val withAll = LinkedHashMap<String, Int>()
+        withAll[ChannelFilters.ALL] = pickerLiveChannels.size
+        withAll.putAll(counts)
+        withAll
+    }
+    val canBrowsePickerGroups = channel.kind == ChannelKind.LIVE && pickerProviderGroups.size > 1
+    val pickerChannels = remember(zapChannels, pickerGroup, pickerLiveChannels, channel.kind) {
+        val group = pickerGroup
+        if (group != null && channel.kind == ChannelKind.LIVE && pickerLiveChannels.isNotEmpty()) {
+            if (group == ChannelFilters.ALL) {
+                pickerLiveChannels
+            } else {
+                ChannelFilters.filter(pickerLiveChannels, "", group).ifEmpty { pickerLiveChannels }
+            }
+        } else {
+            zapChannels
+        }
+    }
+    val pickerPreview = pickerChannels.getOrNull(
+        pickerIndex.coerceIn(0, (pickerChannels.size - 1).coerceAtLeast(0)),
     )
     val playFocus = remember { FocusRequester() }
     val rootFocus = remember { FocusRequester() }
@@ -620,9 +654,9 @@ private fun PlayerContent(
         showChannelBanner = false
     }
 
-    LaunchedEffect(channelListOpen, pickerIndex) {
-        if (channelListOpen && zapChannels.isNotEmpty()) {
-            val target = (pickerIndex.coerceIn(0, zapChannels.lastIndex) - 2).coerceAtLeast(0)
+    LaunchedEffect(channelListOpen, pickerIndex, pickerGroup, pickerChannels.size) {
+        if (channelListOpen && pickerChannels.isNotEmpty()) {
+            val target = (pickerIndex.coerceIn(0, pickerChannels.lastIndex) - 2).coerceAtLeast(0)
             pickerListState.scrollToItem(target)
         }
     }
@@ -641,8 +675,12 @@ private fun PlayerContent(
 
     BackHandler(enabled = channelListOpen || historyListOpen) {
         if (channelListOpen) {
-            JarvisLog.i("PLAYER channel list close")
-            channelListOpen = false
+            if (pickerGroupsOpen) {
+                pickerGroupsOpen = false
+            } else {
+                JarvisLog.i("PLAYER channel list close")
+                channelListOpen = false
+            }
         } else {
             JarvisLog.i("PLAYER history close")
             historyListOpen = false
@@ -727,14 +765,44 @@ private fun PlayerContent(
     }
 
     fun openChannelList() {
-        if (zapChannels.isEmpty()) return
-        val currentIndex = zapChannels.indexOfFirst { it.id == channel.id }
+        if (pickerChannels.isEmpty()) return
+        val currentIndex = pickerChannels.indexOfFirst { it.id == channel.id }
         pickerIndex = if (currentIndex >= 0) currentIndex else 0
+        pickerGroupsOpen = false
         controlsVisible = false
         historyListOpen = false
         channelListOpen = true
         interactionTick += 1
-        JarvisLog.i("PLAYER channel list open channels=${zapChannels.size} index=$pickerIndex")
+        JarvisLog.i("PLAYER channel list open channels=${pickerChannels.size} index=$pickerIndex group=${pickerGroup ?: "SCOPE"}")
+    }
+
+    fun openPickerGroups() {
+        if (!canBrowsePickerGroups) return
+        val currentGroup = pickerGroup
+        val previewGroup = pickerPreview?.group?.trim().orEmpty()
+        val mappedPreview = if (previewGroup.isEmpty()) ChannelFilters.UNCATEGORIZED else previewGroup
+        pickerGroupIndex = when {
+            currentGroup != null && pickerProviderGroups.indexOf(currentGroup) >= 0 ->
+                pickerProviderGroups.indexOf(currentGroup)
+            else -> pickerProviderGroups.indexOf(mappedPreview).coerceAtLeast(0)
+        }
+        pickerGroupsOpen = true
+        interactionTick += 1
+        JarvisLog.i("PLAYER channel list groups open groups=${pickerProviderGroups.size} index=$pickerGroupIndex")
+    }
+
+    fun choosePickerGroup(group: String) {
+        pickerGroup = group
+        val next = if (group == ChannelFilters.ALL) {
+            pickerLiveChannels
+        } else {
+            ChannelFilters.filter(pickerLiveChannels, "", group).ifEmpty { pickerLiveChannels }
+        }
+        val currentIndex = next.indexOfFirst { it.id == channel.id }
+        pickerIndex = if (currentIndex >= 0) currentIndex else 0
+        pickerGroupsOpen = false
+        interactionTick += 1
+        JarvisLog.i("PLAYER channel list group=${group.take(80)} channels=${next.size} index=$pickerIndex")
     }
 
     fun openHistoryList() {
@@ -758,6 +826,7 @@ private fun PlayerContent(
     fun selectChannel(target: Channel) {
         JarvisLog.i("PLAYER channel select id=${target.id} name=${target.name.take(80)}")
         channelListOpen = false
+        pickerGroupsOpen = false
         historyListOpen = false
         controlsVisible = false
         if (target.id != channel.id) {
@@ -853,43 +922,101 @@ private fun PlayerContent(
 
                 if (!isInPip && isFullscreen && channelListOpen) {
                     if (action == KeyEvent.ACTION_DOWN) {
-                        when {
-                            isUp -> {
-                                if (zapChannels.isNotEmpty()) {
-                                    pickerIndex = PlayerChannels.stepIndex(
-                                        pickerIndex,
-                                        -1,
-                                        zapChannels.size,
-                                    )
-                                    interactionTick += 1
+                        if (pickerGroupsOpen) {
+                            when {
+                                isUp -> {
+                                    if (pickerProviderGroups.isNotEmpty()) {
+                                        pickerGroupIndex = PlayerChannels.stepIndex(
+                                            pickerGroupIndex,
+                                            -1,
+                                            pickerProviderGroups.size,
+                                        )
+                                        interactionTick += 1
+                                    }
+                                }
+
+                                isDown -> {
+                                    if (pickerProviderGroups.isNotEmpty()) {
+                                        pickerGroupIndex = PlayerChannels.stepIndex(
+                                            pickerGroupIndex,
+                                            1,
+                                            pickerProviderGroups.size,
+                                        )
+                                        interactionTick += 1
+                                    }
+                                }
+
+                                isCenterKey -> {
+                                    if (native.repeatCount == 0) {
+                                        pickerProviderGroups.getOrNull(pickerGroupIndex)
+                                            ?.let { choosePickerGroup(it) }
+                                    }
+                                }
+
+                                isRight -> {
+                                    pickerGroupsOpen = false
+                                }
+
+                                isLeft -> {
+                                    if (native.repeatCount == 0) {
+                                        JarvisLog.i("PLAYER channel list close")
+                                        pickerGroupsOpen = false
+                                        channelListOpen = false
+                                    }
                                 }
                             }
-
-                            isDown -> {
-                                if (zapChannels.isNotEmpty()) {
-                                    pickerIndex = PlayerChannels.stepIndex(
-                                        pickerIndex,
-                                        1,
-                                        zapChannels.size,
-                                    )
-                                    interactionTick += 1
+                        } else {
+                            when {
+                                isUp -> {
+                                    if (pickerChannels.isNotEmpty()) {
+                                        pickerIndex = PlayerChannels.stepIndex(
+                                            pickerIndex,
+                                            -1,
+                                            pickerChannels.size,
+                                        )
+                                        interactionTick += 1
+                                    }
                                 }
-                            }
 
-                            isCenterKey -> {
-                                if (native.repeatCount == 0) {
-                                    zapChannels.getOrNull(pickerIndex)?.let { selectChannel(it) }
+                                isDown -> {
+                                    if (pickerChannels.isNotEmpty()) {
+                                        pickerIndex = PlayerChannels.stepIndex(
+                                            pickerIndex,
+                                            1,
+                                            pickerChannels.size,
+                                        )
+                                        interactionTick += 1
+                                    }
                                 }
-                            }
 
-                            isLeft || isRight -> {
-                                JarvisLog.i("PLAYER channel list close")
-                                channelListOpen = false
+                                isCenterKey -> {
+                                    if (native.repeatCount == 0) {
+                                        pickerChannels.getOrNull(pickerIndex)?.let { selectChannel(it) }
+                                    }
+                                }
+
+                                isLeft -> {
+                                    if (canBrowsePickerGroups) {
+                                        openPickerGroups()
+                                    } else {
+                                        JarvisLog.i("PLAYER channel list close")
+                                        channelListOpen = false
+                                    }
+                                }
+
+                                isRight -> {
+                                    JarvisLog.i("PLAYER channel list close")
+                                    channelListOpen = false
+                                }
                             }
                         }
                     } else if (action == KeyEvent.ACTION_UP && isBackKey) {
-                        JarvisLog.i("PLAYER channel list close")
-                        channelListOpen = false
+                        if (pickerGroupsOpen) {
+                            pickerGroupsOpen = false
+                        } else {
+                            JarvisLog.i("PLAYER channel list close")
+                            channelListOpen = false
+                        }
                     }
                     return@onPreviewKeyEvent true
                 }
@@ -1442,12 +1569,17 @@ private fun PlayerContent(
                         .background(Color.Black.copy(alpha = 0.55f)),
                 )
                 ChannelPickerPanel(
-                    channels = zapChannels,
+                    channels = pickerChannels,
                     selectedIndex = pickerIndex,
                     currentChannelId = channel.id,
                     listState = pickerListState,
                     seasonNumber = channel.seasonNumber.takeIf { isSeriesEpisode },
                     epg = uiState.epg,
+                    groups = if (canBrowsePickerGroups) pickerProviderGroups else emptyList(),
+                    groupCounts = pickerGroupCounts,
+                    activeGroup = pickerGroup,
+                    groupsOpen = pickerGroupsOpen,
+                    focusedGroupIndex = pickerGroupIndex,
                     onSelect = { selectChannel(it) },
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
@@ -1804,6 +1936,11 @@ private fun ChannelPickerPanel(
     listState: LazyListState,
     seasonNumber: Int? = null,
     epg: EpgState = EpgState(),
+    groups: List<String> = emptyList(),
+    groupCounts: Map<String, Int> = emptyMap(),
+    activeGroup: String? = null,
+    groupsOpen: Boolean = false,
+    focusedGroupIndex: Int = 0,
     onSelect: (Channel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1818,14 +1955,129 @@ private fun ChannelPickerPanel(
     val seasonEpisodeFormat = stringResource(R.string.player_season_episode)
     val nowPlayingFullLabel = stringResource(R.string.player_now_playing_full)
     val noEpgInfoLabel = stringResource(R.string.player_no_epg_info)
+    val allGroupsLabel = stringResource(R.string.im_group_all)
+    val uncategorizedGroupLabel = stringResource(R.string.guide_uncategorized)
+    val groupsLabel = stringResource(R.string.player_groups_label)
+    val groupsHintFormat = stringResource(R.string.player_picker_groups_hint)
+    val channelsGroupsHintFormat = stringResource(R.string.player_picker_channels_hint_groups)
+    val widePanel = LocalConfiguration.current.screenWidthDp >= 720
+    val showGroupsColumn = groupsOpen && groups.isNotEmpty()
+    val groupListState = rememberLazyListState()
+    LaunchedEffect(showGroupsColumn, focusedGroupIndex, groups.size) {
+        if (showGroupsColumn && groups.isNotEmpty()) {
+            val target = (focusedGroupIndex.coerceIn(0, groups.lastIndex) - 2).coerceAtLeast(0)
+            groupListState.scrollToItem(target)
+        }
+    }
     Row(
         modifier = modifier
             .fillMaxHeight()
-            .widthIn(max = 860.dp)
-            .fillMaxWidth(0.94f)
+            .widthIn(max = if (showGroupsColumn) 1180.dp else 860.dp)
+            .fillMaxWidth(if (showGroupsColumn) 0.98f else 0.94f)
             .background(ImColors.Panel)
             .border(1.dp, ImColors.Accent.copy(alpha = 0.7f)),
     ) {
+        if (showGroupsColumn) {
+            Column(
+                modifier = Modifier
+                    .weight(if (widePanel) 0.62f else 1f)
+                    .fillMaxHeight()
+                    .background(ImColors.Bg.copy(alpha = 0.55f))
+                    .padding(vertical = 12.dp),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+                    Text(
+                        text = groupsLabel,
+                        color = ImColors.Accent,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 16.sp,
+                        letterSpacing = 2.sp,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = String.format(groupsHintFormat, groups.size),
+                        color = ImColors.TextDim,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.5.sp,
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(ImColors.Outline),
+                )
+                LazyColumn(
+                    state = groupListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 6.dp),
+                ) {
+                    itemsIndexed(groups, key = { _, group -> group }) { index, group ->
+                        val focused = index == focusedGroupIndex
+                        val selected = activeGroup != null && group == activeGroup
+                        val label = when (group) {
+                            ChannelFilters.ALL -> allGroupsLabel
+                            ChannelFilters.UNCATEGORIZED -> uncategorizedGroupLabel
+                            else -> group
+                        }
+                        val count = groupCounts[group]
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    when {
+                                        focused -> ImColors.Accent.copy(alpha = 0.85f)
+                                        selected -> ImColors.Accent.copy(alpha = 0.20f)
+                                        else -> Color.Transparent
+                                    },
+                                )
+                                .border(
+                                    1.dp,
+                                    when {
+                                        focused -> ImColors.Text
+                                        selected -> ImColors.Accent
+                                        else -> Color.Transparent
+                                    },
+                                    RoundedCornerShape(6.dp),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = label,
+                                color = ImColors.Text,
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 12.sp,
+                                fontWeight = if (focused) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (count != null) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = count.toString(),
+                                    color = if (focused) ImColors.Text else ImColors.TextDim,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 10.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(ImColors.Outline),
+            )
+        }
+        if (!showGroupsColumn || widePanel) {
         Column(
             modifier = Modifier
                 .weight(1.45f)
@@ -1842,10 +2094,10 @@ private fun ChannelPickerPanel(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (seasonNumber != null) {
-                        stringResource(R.string.player_picker_episodes_hint, channels.size)
-                    } else {
-                        stringResource(R.string.player_picker_channels_hint, channels.size)
+                    text = when {
+                        seasonNumber != null -> stringResource(R.string.player_picker_episodes_hint, channels.size)
+                        groups.isNotEmpty() -> String.format(channelsGroupsHintFormat, channels.size)
+                        else -> stringResource(R.string.player_picker_channels_hint, channels.size)
                     },
                     color = ImColors.TextDim,
                     fontFamily = FontFamily.SansSerif,
@@ -2103,6 +2355,7 @@ private fun ChannelPickerPanel(
                     )
                 }
             }
+        }
         }
     }
 }

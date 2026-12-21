@@ -33,6 +33,9 @@
     <string name="player_engine_error">ERROR</string>
     <string name="player_engine_unknown">UNKNOWN</string>
     <string name="player_season_number">SEASON %1$d</string>
+    <string name="player_groups_label">GROUPS</string>
+    <string name="player_picker_groups_hint">%1$d groups · ↑↓ select · OK filter · → channels</string>
+    <string name="player_picker_channels_hint_groups">%1$d channels · ↑↓ select · OK play · ← groups · → close</string>
     <string name="player_picker_episodes_hint">%1$d episodes · ↑↓ select · OK play · ← close</string>
     <string name="player_picker_channels_hint">%1$d channels · ↑↓ select · OK play · ← close</string>
     <string name="player_season_episode">SEASON %1$d · EPISODE %2$d</string>

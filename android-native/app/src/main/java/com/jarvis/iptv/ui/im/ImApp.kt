@@ -42,6 +42,7 @@ fun ImApp(viewModel: JarvisViewModel) {
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var detailChannel by remember { mutableStateOf<Channel?>(null) }
     var seriesDetail by remember { mutableStateOf<Channel?>(null) }
+    var quickSeries by remember { mutableStateOf<Channel?>(null) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
 
     val showingPlayer = playerOpen && ui.activeChannel != null
@@ -94,8 +95,17 @@ fun ImApp(viewModel: JarvisViewModel) {
     }
 
     fun play(channel: Channel) {
+        quickSeries = null
         viewModel.playChannel(channel)
         playerOpen = true
+    }
+
+    fun switchRoute(target: ImRoute) {
+        quickSeries = null
+        if (target != route) {
+            activeGroup = ChannelFilters.ALL
+            routeName = target.name
+        }
     }
 
     fun openMenu() {
@@ -104,11 +114,12 @@ fun ImApp(viewModel: JarvisViewModel) {
 
     BackHandler(
         enabled = menuOpen || showingPlayer || detailChannel != null ||
-            seriesDetail != null || route != ImRoute.LIVE,
+            seriesDetail != null || quickSeries != null || route != ImRoute.LIVE,
     ) {
         when {
             menuOpen -> menuOpen = false
             showingPlayer -> playerOpen = false
+            quickSeries != null -> quickSeries = null
             detailChannel != null -> detailChannel = null
             seriesDetail != null -> seriesDetail = null
             route != ImRoute.LIVE -> {
@@ -196,6 +207,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onOpenMenu = { openMenu() },
                 onOpenSearch = { routeName = ImRoute.SEARCH.name },
                 onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
+                onOpenRoute = { target -> switchRoute(target) },
                 onRequestEpg = { channel -> viewModel.ensureEpg(channel) },
                 onToggleFavorite = viewModel::toggleFavorite,
                 onToggleGroupHidden = viewModel::toggleGroupHidden,
@@ -216,6 +228,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onSetHiddenGroups = viewModel::setHiddenGroups,
                 onOpenDetails = { channel -> openDetails(channel) },
                 onPlay = { channel -> play(channel) },
+                onOpenRoute = { target -> switchRoute(target) },
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -231,6 +244,9 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onSetHiddenGroups = viewModel::setHiddenGroups,
                 onOpenDetails = { channel -> openDetails(channel) },
                 onPlay = { channel -> play(channel) },
+                onOpenRoute = { target -> switchRoute(target) },
+                onOpenSeriesSeasons = { channel -> quickSeries = channel },
+                overlayOpen = quickSeries != null,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -246,6 +262,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onSetHiddenGroups = viewModel::setHiddenGroups,
                 onOpenDetails = { channel -> openDetails(channel) },
                 onPlay = { channel -> play(channel) },
+                onOpenRoute = { target -> switchRoute(target) },
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -282,6 +299,17 @@ fun ImApp(viewModel: JarvisViewModel) {
         }
         }
 
+        val quick = quickSeries
+        if (quick != null && route == ImRoute.SERIES && !showingPlayer && seriesDetail == null && detailChannel == null) {
+            ImSeriesSeasonsPanel(
+                series = quick,
+                loadEpisodes = viewModel::loadEpisodes,
+                onPlay = { channel -> play(channel) },
+                onDismiss = { quickSeries = null },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
         if (menuOpen) {
             ImSideMenu(
                 currentRoute = route,
@@ -290,6 +318,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                     menuOpen = false
                     detailChannel = null
                     seriesDetail = null
+                    quickSeries = null
                     if (selected != route) {
                         activeGroup = ChannelFilters.ALL
                         routeName = selected.name

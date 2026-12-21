@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,7 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -44,6 +49,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -113,10 +119,21 @@ internal fun ImSideMenu(
         Triple(-3, R.drawable.ic_settings_menu, stringResource(R.string.im_menu_settings)),
     )
     val total = entries.size + actionItems.size
+    val compact = LocalConfiguration.current.screenHeightDp < 640
+    val rowHeight = if (compact) 42.dp else 54.dp
+    val rowSpacing = if (compact) 2.dp else 2.5.dp
+    val menuScroll = rememberScrollState()
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
         runCatching { rootFocus.requestFocus() }
+    }
+    LaunchedEffect(focusIndex, compact) {
+        if (compact) {
+            val approxRow = (rowHeight + rowSpacing * 2).value
+            val target = (focusIndex * approxRow).toInt()
+            menuScroll.animateScrollTo(target.coerceIn(0, menuScroll.maxValue))
+        }
     }
 
     fun activate(index: Int) {
@@ -159,17 +176,18 @@ internal fun ImSideMenu(
                         .fillMaxHeight()
                         .width(ImDimens.SidebarWidth)
                         .background(ImColors.Panel)
-                        .padding(horizontal = 10.dp, vertical = 14.dp),
+                        .windowInsetsPadding(WindowInsets.systemBars)
+                        .padding(horizontal = 10.dp, vertical = if (compact) 8.dp else 14.dp),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                            .padding(horizontal = 6.dp, vertical = if (compact) 2.dp else 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(if (compact) 36.dp else 44.dp)
                                 .clip(CircleShape)
                                 .background(ImColors.Accent),
                             contentAlignment = Alignment.Center,
@@ -178,72 +196,93 @@ internal fun ImSideMenu(
                                 painter = painterResource(R.drawable.ic_live_tv),
                                 contentDescription = null,
                                 tint = ImColors.Text,
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(if (compact) 20.dp else 24.dp),
                             )
                         }
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(if (compact) 10.dp else 12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = stringResource(R.string.im_app_name),
                                 color = ImColors.Text,
                                 fontFamily = FontFamily.SansSerif,
-                                fontSize = 20.sp,
+                                fontSize = if (compact) 17.sp else 20.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                             )
-                            Text(
-                                text = stringResource(R.string.im_menu_active_playlist),
-                                color = ImColors.TextDim,
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 11.sp,
+                            if (compact) {
+                                Text(
+                                    text = playlistName,
+                                    color = ImColors.TextDim,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.im_menu_active_playlist),
+                                    color = ImColors.TextDim,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 11.sp,
+                                )
+                                Text(
+                                    text = playlistName,
+                                    color = ImColors.Text,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(menuScroll),
+                    ) {
+                        entries.forEachIndexed { index, entry ->
+                            ImMenuRow(
+                                iconRes = entry.second,
+                                title = entry.third,
+                                focused = focusIndex == index,
+                                selected = currentRoute == entry.first,
+                                onClick = { activate(index) },
+                                height = rowHeight,
+                                modifier = Modifier.padding(vertical = rowSpacing),
                             )
-                            Text(
-                                text = playlistName,
-                                color = ImColors.Text,
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        }
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp, vertical = if (compact) 3.dp else 8.dp)
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(ImColors.Outline),
+                        )
+                        actionItems.forEachIndexed { offset, entry ->
+                            val index = entries.size + offset
+                            ImMenuRow(
+                                iconRes = entry.second,
+                                title = entry.third,
+                                focused = focusIndex == index,
+                                onClick = { activate(index) },
+                                height = rowHeight,
+                                modifier = Modifier.padding(vertical = rowSpacing),
                             )
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    entries.forEachIndexed { index, entry ->
-                        ImMenuRow(
-                            iconRes = entry.second,
-                            title = entry.third,
-                            focused = focusIndex == index,
-                            selected = currentRoute == entry.first,
-                            onClick = { activate(index) },
-                            modifier = Modifier.padding(vertical = 2.5.dp),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 8.dp, vertical = 8.dp)
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(ImColors.Outline),
-                    )
-                    actionItems.forEachIndexed { offset, entry ->
-                        val index = entries.size + offset
-                        ImMenuRow(
-                            iconRes = entry.second,
-                            title = entry.third,
-                            focused = focusIndex == index,
-                            onClick = { activate(index) },
-                            modifier = Modifier.padding(vertical = 2.5.dp),
-                        )
-                    }
                     Spacer(Modifier.weight(1f))
-                    Text(
-                        text = "v57",
-                        color = ImColors.TextMuted,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
-                    )
+                    if (!compact) {
+                        Text(
+                            text = "v57",
+                            color = ImColors.TextMuted,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+                        )
+                    }
                 }
                 Spacer(
                     modifier = Modifier

@@ -61,6 +61,13 @@ import com.jarvis.iptv.ui.channels.ChannelFilters
 
 private enum class BrowseZone { TOP, GRID }
 
+private const val TOP_MENU = 0
+private const val TOP_TAB_LIVE = 1
+private const val TOP_TAB_MOVIES = 2
+private const val TOP_TAB_SERIES = 3
+private const val TOP_GROUP = 4
+private const val TOP_SEARCH = 5
+
 @Composable
 internal fun ImBrowseScreen(
     kind: ChannelKind?,
@@ -74,6 +81,9 @@ internal fun ImBrowseScreen(
     onSetHiddenGroups: (ChannelKind, List<String>) -> Unit,
     onOpenDetails: (Channel) -> Unit,
     onPlay: (Channel) -> Unit,
+    onOpenRoute: (ImRoute) -> Unit,
+    onOpenSeriesSeasons: (Channel) -> Unit = {},
+    overlayOpen: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val base = remember(ui.source.channels, kind, ui.source.favorites) {
@@ -104,14 +114,24 @@ internal fun ImBrowseScreen(
         ChannelKind.SERIES -> R.string.im_menu_series
         ChannelKind.LIVE -> R.string.im_menu_live
     }
-    val topCount = if (kind == null) 2 else 3
     val hasGroupPill = kind != null
-    val topMenu = 0
-    val topGroup = 1
-    val topSearch = if (hasGroupPill) 2 else 1
+    val topItems = remember(kind) {
+        buildList {
+            add(TOP_MENU)
+            add(TOP_TAB_LIVE)
+            add(TOP_TAB_MOVIES)
+            add(TOP_TAB_SERIES)
+            if (kind != null) add(TOP_GROUP)
+            add(TOP_SEARCH)
+        }
+    }
+    fun stepTopIndex(current: Int, delta: Int): Int {
+        val pos = topItems.indexOf(current).let { if (it >= 0) it else topItems.indexOf(TOP_SEARCH) }
+        return topItems[(pos + delta + topItems.size) % topItems.size]
+    }
 
     var focusZone by rememberSaveable { mutableStateOf(BrowseZone.GRID) }
-    var topIndex by rememberSaveable { mutableIntStateOf(topSearch) }
+    var topIndex by rememberSaveable { mutableIntStateOf(TOP_SEARCH) }
     var gridIndex by rememberSaveable { mutableIntStateOf(0) }
     var groupsOpen by rememberSaveable { mutableStateOf(false) }
     val rootFocus = remember { FocusRequester() }
@@ -135,6 +155,15 @@ internal fun ImBrowseScreen(
     LaunchedEffect(Unit) {
         withFrameNanos { }
         runCatching { rootFocus.requestFocus() }
+    }
+    LaunchedEffect(overlayOpen) {
+        if (!overlayOpen) {
+            withFrameNanos { }
+            runCatching { rootFocus.requestFocus() }
+        }
+    }
+    LaunchedEffect(topItems) {
+        if (topIndex !in topItems) topIndex = TOP_SEARCH
     }
 
     val groupLabelText = when (selectedGroup) {
@@ -165,6 +194,7 @@ internal fun ImBrowseScreen(
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { event ->
+                if (overlayOpen) return@onPreviewKeyEvent false
                 val native = event.nativeKeyEvent
                 val action = native.action
                 val key = native.keyCode
@@ -188,8 +218,11 @@ internal fun ImBrowseScreen(
                     if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
                         when (focusZone) {
                             BrowseZone.TOP -> when (topIndex) {
-                                0 -> onOpenMenu()
-                                1 -> if (hasGroupPill) groupsOpen = true else onOpenSearch()
+                                TOP_MENU -> onOpenMenu()
+                                TOP_TAB_LIVE -> onOpenRoute(ImRoute.LIVE)
+                                TOP_TAB_MOVIES -> onOpenRoute(ImRoute.MOVIES)
+                                TOP_TAB_SERIES -> onOpenRoute(ImRoute.SERIES)
+                                TOP_GROUP -> groupsOpen = true
                                 else -> onOpenSearch()
                             }
                             BrowseZone.GRID -> {
@@ -213,8 +246,8 @@ internal fun ImBrowseScreen(
                 if (action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent true
                 when (focusZone) {
                     BrowseZone.TOP -> when (key) {
-                        KeyEvent.KEYCODE_DPAD_LEFT -> topIndex = (topIndex - 1 + topCount) % topCount
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> topIndex = (topIndex + 1) % topCount
+                        KeyEvent.KEYCODE_DPAD_LEFT -> topIndex = stepTopIndex(topIndex, -1)
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> topIndex = stepTopIndex(topIndex, 1)
                         KeyEvent.KEYCODE_DPAD_DOWN -> focusZone = BrowseZone.GRID
                         KeyEvent.KEYCODE_DPAD_UP -> Unit
                     }
@@ -222,7 +255,7 @@ internal fun ImBrowseScreen(
                         KeyEvent.KEYCODE_DPAD_UP -> {
                             if (gridIndex < columns) {
                                 focusZone = BrowseZone.TOP
-                                topIndex = if (hasGroupPill) topGroup else topSearch
+                                topIndex = if (hasGroupPill) TOP_GROUP else TOP_SEARCH
                             } else {
                                 gridIndex = (gridIndex - columns).coerceAtLeast(0)
                             }
@@ -238,6 +271,8 @@ internal fun ImBrowseScreen(
                             val next = gridIndex + 1
                             if (gridIndex % columns != columns - 1 && next <= filtered.lastIndex) {
                                 gridIndex = next
+                            } else if (kind == ChannelKind.SERIES && !overlayOpen) {
+                                filtered.getOrNull(gridIndex)?.let { onOpenSeriesSeasons(it) }
                             }
                         }
                     }
@@ -254,7 +289,7 @@ internal fun ImBrowseScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ImMenuButton(
-                    focused = focusZone == BrowseZone.TOP && topIndex == topMenu,
+                    focused = focusZone == BrowseZone.TOP && topIndex == TOP_MENU,
                     onClick = onOpenMenu,
                     size = 42.dp,
                 )
@@ -276,20 +311,84 @@ internal fun ImBrowseScreen(
                         fontSize = 12.sp,
                     )
                 }
+                if (isTv) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ImPill(
+                            text = stringResource(R.string.im_menu_live),
+                            focused = focusZone == BrowseZone.TOP && topIndex == TOP_TAB_LIVE,
+                            selected = kind == ChannelKind.LIVE,
+                            onClick = { onOpenRoute(ImRoute.LIVE) },
+                            height = 34.dp,
+                        )
+                        ImPill(
+                            text = stringResource(R.string.im_menu_movies),
+                            focused = focusZone == BrowseZone.TOP && topIndex == TOP_TAB_MOVIES,
+                            selected = kind == ChannelKind.VOD,
+                            onClick = { onOpenRoute(ImRoute.MOVIES) },
+                            height = 34.dp,
+                        )
+                        ImPill(
+                            text = stringResource(R.string.im_menu_series),
+                            focused = focusZone == BrowseZone.TOP && topIndex == TOP_TAB_SERIES,
+                            selected = kind == ChannelKind.SERIES,
+                            onClick = { onOpenRoute(ImRoute.SERIES) },
+                            height = 34.dp,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
                 if (hasGroupPill) {
                     ImPill(
                         text = stringResource(R.string.im_group_label, groupLabelText),
-                        focused = focusZone == BrowseZone.TOP && topIndex == topGroup,
+                        focused = focusZone == BrowseZone.TOP && topIndex == TOP_GROUP,
                         onClick = { groupsOpen = true },
                         height = 34.dp,
                     )
                     Spacer(Modifier.width(8.dp))
                 }
                 ImSearchButton(
-                    focused = focusZone == BrowseZone.TOP && topIndex == topSearch,
+                    focused = focusZone == BrowseZone.TOP && topIndex == TOP_SEARCH,
                     onClick = onOpenSearch,
                     size = 42.dp,
                 )
+            }
+
+            if (!isTv) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ImPill(
+                        text = stringResource(R.string.im_menu_live),
+                        selected = kind == ChannelKind.LIVE,
+                        onClick = { onOpenRoute(ImRoute.LIVE) },
+                        height = 32.dp,
+                        textSize = 11,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ImPill(
+                        text = stringResource(R.string.im_menu_movies),
+                        selected = kind == ChannelKind.VOD,
+                        onClick = { onOpenRoute(ImRoute.MOVIES) },
+                        height = 32.dp,
+                        textSize = 11,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ImPill(
+                        text = stringResource(R.string.im_menu_series),
+                        selected = kind == ChannelKind.SERIES,
+                        onClick = { onOpenRoute(ImRoute.SERIES) },
+                        height = 32.dp,
+                        textSize = 11,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
 
             if (isTv && focusedItem != null) {

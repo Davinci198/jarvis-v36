@@ -70,10 +70,13 @@ import com.jarvis.iptv.ui.guide.TvGuideState
 private const val SLOT_MS = 30L * 60L * 1000L
 private const val WINDOW_SLOTS = 5
 private const val TOP_MENU = 0
-private const val TOP_GROUP = 1
-private const val TOP_SEARCH = 2
-private const val TOP_FAV = 3
-private const val TOP_ACTION_COUNT = 4
+private const val TOP_LIVE = 1
+private const val TOP_MOVIES = 2
+private const val TOP_SERIES = 3
+private const val TOP_GROUP = 4
+private const val TOP_SEARCH = 5
+private const val TOP_FAV = 6
+private const val TOP_ACTION_COUNT = 7
 
 private enum class GuideZone { TOP, ROWS }
 
@@ -85,6 +88,7 @@ internal fun ImLiveTvScreen(
     onOpenMenu: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenPlaylists: () -> Unit,
+    onOpenRoute: (ImRoute) -> Unit,
     onRequestEpg: (Channel?) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onToggleGroupHidden: (ChannelKind, String) -> Unit,
@@ -112,7 +116,7 @@ internal fun ImLiveTvScreen(
     }
 
     var focusZone by rememberSaveable { mutableStateOf(GuideZone.ROWS) }
-    var topIndex by rememberSaveable { mutableIntStateOf(1) }
+    var topIndex by rememberSaveable { mutableIntStateOf(TOP_GROUP) }
     var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
     var focusedProgIndex by rememberSaveable { mutableIntStateOf(-1) }
     var groupsOpen by rememberSaveable { mutableStateOf(false) }
@@ -215,6 +219,9 @@ internal fun ImLiveTvScreen(
                 when (focusZone) {
                     GuideZone.TOP -> when (topIndex) {
                         TOP_MENU -> onOpenMenu()
+                        TOP_LIVE -> onOpenRoute(ImRoute.LIVE)
+                        TOP_MOVIES -> onOpenRoute(ImRoute.MOVIES)
+                        TOP_SERIES -> onOpenRoute(ImRoute.SERIES)
                         TOP_GROUP -> groupsOpen = true
                         TOP_SEARCH -> onOpenSearch()
                         TOP_FAV -> focusedChannel?.let { onToggleFavorite(it.id) }
@@ -303,12 +310,12 @@ internal fun ImLiveTvScreen(
                     programs = focusedPrograms,
                     epg = ui.epg,
                     now = now,
-                    playlistName = playlistName,
                     groupLabel = stringResource(R.string.im_group_label, groupLabelText),
                     favorite = focusedChannel?.id in ui.source.favorites,
                     focusZone = focusZone,
                     topIndex = topIndex,
                     onOpenMenu = onOpenMenu,
+                    onOpenRoute = onOpenRoute,
                     onOpenGroups = { groupsOpen = true },
                     onOpenSearch = onOpenSearch,
                     onToggleFavorite = { focusedChannel?.let { onToggleFavorite(it.id) } },
@@ -409,7 +416,36 @@ internal fun ImLiveTvScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ImPill(
+                        text = stringResource(R.string.im_menu_live),
+                        selected = true,
+                        onClick = { onOpenRoute(ImRoute.LIVE) },
+                        height = 30.dp,
+                        textSize = 11,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ImPill(
+                        text = stringResource(R.string.im_menu_movies),
+                        onClick = { onOpenRoute(ImRoute.MOVIES) },
+                        height = 30.dp,
+                        textSize = 11,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ImPill(
+                        text = stringResource(R.string.im_menu_series),
+                        onClick = { onOpenRoute(ImRoute.SERIES) },
+                        height = 30.dp,
+                        textSize = 11,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
                 ImPill(
                     text = stringResource(R.string.im_group_label, groupLabelText),
                     focused = focusZone == GuideZone.TOP && topIndex == TOP_GROUP,
@@ -523,12 +559,12 @@ private fun GuideInfoPane(
     programs: List<EpgProgram>,
     epg: EpgState,
     now: Long,
-    playlistName: String,
     groupLabel: String,
     favorite: Boolean,
     focusZone: GuideZone,
     topIndex: Int,
     onOpenMenu: () -> Unit,
+    onOpenRoute: (ImRoute) -> Unit,
     onOpenGroups: () -> Unit,
     onOpenSearch: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -652,8 +688,25 @@ private fun GuideInfoPane(
                     onClick = onOpenGroups,
                     height = 30.dp,
                 )
-                ImPill(text = playlistName, height = 30.dp)
-                ImPill(text = ImFormat.shortDate(now), height = 30.dp)
+                ImPill(
+                    text = stringResource(R.string.im_menu_live),
+                    focused = focusZone == GuideZone.TOP && topIndex == TOP_LIVE,
+                    selected = true,
+                    onClick = { onOpenRoute(ImRoute.LIVE) },
+                    height = 30.dp,
+                )
+                ImPill(
+                    text = stringResource(R.string.im_menu_movies),
+                    focused = focusZone == GuideZone.TOP && topIndex == TOP_MOVIES,
+                    onClick = { onOpenRoute(ImRoute.MOVIES) },
+                    height = 30.dp,
+                )
+                ImPill(
+                    text = stringResource(R.string.im_menu_series),
+                    focused = focusZone == GuideZone.TOP && topIndex == TOP_SERIES,
+                    onClick = { onOpenRoute(ImRoute.SERIES) },
+                    height = 30.dp,
+                )
                 Spacer(Modifier.weight(1f))
                 Box(
                     modifier = Modifier

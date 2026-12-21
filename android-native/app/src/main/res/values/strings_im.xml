@@ -31,7 +31,7 @@
 
     <string name="im_browse_count">%1$d titles</string>
     <string name="im_browse_hint_movie">Press OK to open details.</string>
-    <string name="im_browse_hint_series">Press OK to open seasons and episodes.</string>
+    <string name="im_browse_hint_series">Press OK for details · → on the last column opens seasons.</string>
     <string name="im_browse_hint_live">Press OK to play this channel.</string>
     <string name="im_browse_empty_favorites">Press the star on a channel to pin it here.</string>
 
@@ -42,6 +42,8 @@
     <string name="im_details_series_no_stream">No playable episodes found for this series.</string>
     <string name="im_series_season_label">Season %1$d</string>
     <string name="im_series_seasons">Seasons</string>
+    <string name="im_series_panel_hint_seasons">%1$d seasons · ↑↓ select · OK episodes · ← close</string>
+    <string name="im_series_panel_hint_episodes">↑↓ episode · OK play · ← seasons</string>
     <string name="im_series_watch_first">Watch S%1$d E%2$d</string>
     <string name="im_series_episode">Episode %1$d</string>
     <string name="im_series_retry">Retry</string>
@@ -71,6 +73,7 @@
     <string name="im_settings_general">Language</string>
     <string name="im_settings_update">App Update</string>
     <string name="im_settings_groups">Groups Visibility</string>
+    <string name="im_settings_groups_tab">Groups</string>
     <string name="im_settings_about">About</string>
     <string name="im_settings_groups_hint">Choose which groups are visible in Live TV, Movies and TV Series.</string>
     <string name="im_about_description">JARVIS IPTV — native Android IPTV player for M3U playlists, Xtream and Stalker MAC, with Live TV, Movies, Series, EPG guide, favorites, history and internal/external player.</string>

@@ -31,7 +31,7 @@
 
     <string name="im_browse_count">%1$d titluri</string>
     <string name="im_browse_hint_movie">Apasă OK pentru detalii.</string>
-    <string name="im_browse_hint_series">Apasă OK pentru sezoane și episoade.</string>
+    <string name="im_browse_hint_series">Apasă OK pentru detalii · → pe ultima coloană deschide sezoanele.</string>
     <string name="im_browse_hint_live">Apasă OK pentru a reda canalul.</string>
     <string name="im_browse_empty_favorites">Apasă steaua pe un canal pentru a-l fixa aici.</string>
 
@@ -42,6 +42,8 @@
     <string name="im_details_series_no_stream">Nu s-au găsit episoade redabile pentru acest serial.</string>
     <string name="im_series_season_label">Sezonul %1$d</string>
     <string name="im_series_seasons">Sezoane</string>
+    <string name="im_series_panel_hint_seasons">%1$d sezoane · ↑↓ selectează · OK episoade · ← închide</string>
+    <string name="im_series_panel_hint_episodes">↑↓ episod · OK redă · ← sezoane</string>
     <string name="im_series_watch_first">Urmărește S%1$d E%2$d</string>
     <string name="im_series_episode">Episodul %1$d</string>
     <string name="im_series_retry">Reîncearcă</string>
@@ -71,6 +73,7 @@
     <string name="im_settings_general">Limbă</string>
     <string name="im_settings_update">Actualizare aplicație</string>
     <string name="im_settings_groups">Vizibilitate grupuri</string>
+    <string name="im_settings_groups_tab">Grupuri</string>
     <string name="im_settings_about">Despre</string>
     <string name="im_settings_groups_hint">Alege ce grupuri sunt vizibile în Live TV, Filme și Serial TV.</string>
     <string name="im_about_description">JARVIS IPTV — player IPTV nativ Android pentru playlisturi M3U, Xtream și Stalker MAC, cu Live TV, Filme, Seriale, ghid EPG, favorite, istoric și player intern/extern.</string>
