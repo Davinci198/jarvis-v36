@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="language_title">LIMBĂ</string>
+    <string name="language_hint">Selectează limba aplicației</string>
+    <string name="language_english">English</string>
+    <string name="language_romanian">Română</string>
+</resources>

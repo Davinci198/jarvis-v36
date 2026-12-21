@@ -1,5 +1,6 @@
 package com.jarvis.iptv
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,9 +13,14 @@ import com.jarvis.iptv.ui.JarvisApp
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisTheme
+import com.jarvis.iptv.util.AppLocale
 import com.jarvis.iptv.util.JarvisLog
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocale.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         JarvisLog.i("APP MainActivity onCreate")

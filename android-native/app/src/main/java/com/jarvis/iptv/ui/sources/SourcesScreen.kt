@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
@@ -65,7 +67,9 @@ import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.UpdateState
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
+import com.jarvis.iptv.util.AppLocale
 import com.jarvis.iptv.util.JarvisLog
+import com.jarvis.iptv.util.findActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -143,6 +147,7 @@ fun SourcesScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item { SourcesHeader(onOpenMenu = onOpenMenu) }
+            item { LanguagePanel() }
             item {
                 ActiveCachePanel(
                     source = ui.source,
@@ -664,6 +669,80 @@ private fun SourcesHeader(onOpenMenu: () -> Unit) {
                 .height(1.dp)
                 .background(JarvisColors.border),
         )
+    }
+}
+
+@Composable
+private fun LanguagePanel() {
+    val context = LocalContext.current
+    val current = AppLocale.currentLanguage(context)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(PanelShape)
+            .background(JarvisColors.bgPanel)
+            .border(1.dp, JarvisColors.border, PanelShape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.language_title),
+            color = JarvisColors.accent,
+            fontFamily = JarvisFontFamily,
+            fontSize = 10.sp,
+            letterSpacing = 2.sp,
+        )
+        Text(
+            text = stringResource(R.string.language_hint),
+            color = JarvisColors.textDim,
+            fontFamily = JarvisFontFamily,
+            fontSize = 11.sp,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FocusableHudButton(
+                onClick = {
+                    if (current != AppLocale.EN) {
+                        AppLocale.setLanguage(context, AppLocale.EN)
+                        context.findActivity()?.recreate()
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp),
+                selected = current == AppLocale.EN,
+            ) {
+                Text(
+                    text = stringResource(R.string.language_english),
+                    color = if (current == AppLocale.EN) JarvisColors.accent else JarvisColors.text,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 12.sp,
+                    letterSpacing = 1.sp,
+                )
+            }
+            FocusableHudButton(
+                onClick = {
+                    if (current != AppLocale.RO) {
+                        AppLocale.setLanguage(context, AppLocale.RO)
+                        context.findActivity()?.recreate()
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp),
+                selected = current == AppLocale.RO,
+            ) {
+                Text(
+                    text = stringResource(R.string.language_romanian),
+                    color = if (current == AppLocale.RO) JarvisColors.accent else JarvisColors.text,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 12.sp,
+                    letterSpacing = 1.sp,
+                )
+            }
+        }
     }
 }
 
