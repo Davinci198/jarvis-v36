@@ -32,10 +32,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -55,13 +57,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +84,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -88,11 +97,15 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.channels.ChannelHistory
 import com.jarvis.iptv.ui.channels.TvGlyph
-import com.jarvis.iptv.ui.components.ClockBadge
 import com.jarvis.iptv.ui.components.rememberClockMillis
 import com.jarvis.iptv.ui.guide.TvGuideState
-import com.jarvis.iptv.ui.theme.JarvisColors
-import com.jarvis.iptv.ui.theme.JarvisFontFamily
+import com.jarvis.iptv.ui.im.ImColors
+import com.jarvis.iptv.ui.im.ImDimens
+import com.jarvis.iptv.ui.im.ImFormat
+import com.jarvis.iptv.ui.im.ImLogo
+import com.jarvis.iptv.ui.im.ImPill
+import com.jarvis.iptv.ui.im.ImProgressBar
+import com.jarvis.iptv.ui.im.rememberImNow
 import com.jarvis.iptv.util.JarvisLog
 import coil3.compose.SubcomposeAsyncImage
 import com.jarvis.iptv.R
@@ -188,7 +201,7 @@ private fun ResolvingScreen(onBack: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(JarvisColors.bg)
+            .background(ImColors.Bg)
             .playerBackKey(onBack)
             .padding(24.dp),
         contentAlignment = Alignment.Center,
@@ -197,11 +210,11 @@ private fun ResolvingScreen(onBack: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            CircularProgressIndicator(color = JarvisColors.accent)
+            CircularProgressIndicator(color = ImColors.Accent)
             Text(
                 text = stringResource(R.string.player_resolving_stream),
-                color = JarvisColors.accent,
-                fontFamily = JarvisFontFamily,
+                color = ImColors.Accent,
+                fontFamily = FontFamily.SansSerif,
                 fontSize = 14.sp,
                 letterSpacing = 2.sp,
             )
@@ -227,7 +240,7 @@ private fun ResolveErrorScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(JarvisColors.bg)
+            .background(ImColors.Bg)
             .playerBackKey(onBack)
             .padding(24.dp),
         contentAlignment = Alignment.Center,
@@ -238,15 +251,15 @@ private fun ResolveErrorScreen(
         ) {
             Text(
                 text = stringResource(R.string.player_stream_unavailable),
-                color = JarvisColors.red,
-                fontFamily = JarvisFontFamily,
+                color = ImColors.Danger,
+                fontFamily = FontFamily.SansSerif,
                 fontSize = 16.sp,
                 letterSpacing = 2.sp,
             )
             Text(
                 text = message,
-                color = JarvisColors.textDim,
-                fontFamily = JarvisFontFamily,
+                color = ImColors.TextDim,
+                fontFamily = FontFamily.SansSerif,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
             )
@@ -283,9 +296,31 @@ private fun PlayerContent(
     var isPlayWhenReady by remember { mutableStateOf(true) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
+    var videoWidth by remember { mutableIntStateOf(0) }
+    var videoHeight by remember { mutableIntStateOf(0) }
     var isBuffering by remember { mutableStateOf(true) }
     val isSeriesEpisode = channel.kind == ChannelKind.SERIES && channel.episodeNumber != null
     val isResumable = channel.kind != ChannelKind.LIVE
+    val now by rememberImNow(30_000L)
+    val isWidePlayer = LocalConfiguration.current.screenWidthDp >= 720
+    val epgPrograms = remember(channel.id, uiState.epg) {
+        if (channel.kind == ChannelKind.LIVE) {
+            uiState.epg.programsFor(channel).sortedBy { it.startMs }
+        } else {
+            emptyList()
+        }
+    }
+    val epgCurrent = epgPrograms.firstOrNull { now >= it.startMs && now < it.endMs }
+    val epgNext = epgPrograms.firstOrNull { it.startMs > now }
+    val programTitle = when {
+        channel.kind == ChannelKind.LIVE -> epgCurrent?.title ?: TvGuideState.EPG_EMPTY
+        isSeriesEpisode && channel.episodeNumber != null -> stringResource(
+            R.string.player_season_episode,
+            channel.seasonNumber ?: 1,
+            channel.episodeNumber,
+        ) + " · " + channel.name
+        else -> channel.name
+    }
     val savedPositionMs = remember(channel.id) {
         if (isResumable) viewModel.playbackPosition(channel.id) else 0L
     }
@@ -419,6 +454,11 @@ private fun PlayerContent(
                 isPlaying = exoPlayer.isPlaying
             }
 
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                videoWidth = videoSize.width
+                videoHeight = videoSize.height
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 engineStatus = "ERROR"
                 val cause = error.cause
@@ -450,6 +490,8 @@ private fun PlayerContent(
         isPlaying = exoPlayer.isPlaying
         isPlayWhenReady = exoPlayer.playWhenReady
         durationMs = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+        videoWidth = exoPlayer.videoSize.width
+        videoHeight = exoPlayer.videoSize.height
         onDispose {
             if (isResumable) {
                 val duration = exoPlayer.duration.takeIf { it > 0L } ?: durationMs
@@ -793,7 +835,7 @@ private fun PlayerContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isFullscreen || isInPip) Color.Black else JarvisColors.bg)
+            .background(if (isFullscreen || isInPip) Color.Black else ImColors.Bg)
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { event ->
@@ -1014,14 +1056,14 @@ private fun PlayerContent(
             resumeNotice?.takeIf { !seekHudVisible }?.let { notice ->
                 Text(
                     text = notice,
-                    color = JarvisColors.bg,
-                    fontFamily = JarvisFontFamily,
+                    color = ImColors.Bg,
+                    fontFamily = FontFamily.SansSerif,
                     fontSize = 11.sp,
                     letterSpacing = 1.sp,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 16.dp)
-                        .background(JarvisColors.accent, RoundedCornerShape(4.dp))
+                        .background(ImColors.Accent, RoundedCornerShape(4.dp))
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
@@ -1035,42 +1077,39 @@ private fun PlayerContent(
                         .padding(top = 20.dp),
                 )
             }
-            if (!controlsVisible && !channelListOpen && !historyListOpen) {
-                ClockBadge(
+            if (!channelListOpen && !historyListOpen && !seekHudVisible) {
+                PlayerClockPill(
+                    nowMs = now,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(16.dp),
-                    color = JarvisColors.text,
+                        .padding(18.dp),
                 )
             }
             if (showChannelBanner && !controlsVisible && !channelListOpen && !historyListOpen && !seekHudVisible) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(16.dp)
-                        .background(JarvisColors.bg.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
-                        .border(
-                            1.dp,
-                            JarvisColors.accent.copy(alpha = 0.6f),
-                            RoundedCornerShape(6.dp),
-                        )
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(18.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(ImColors.Dialog)
+                        .border(1.dp, ImColors.Outline, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
                     Text(
                         text = channel.name,
-                        color = JarvisColors.accent,
-                        fontFamily = JarvisFontFamily,
-                        fontSize = 14.sp,
-                        letterSpacing = 1.sp,
+                        color = ImColors.Text,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
-                        color = JarvisColors.textDim,
-                        fontFamily = JarvisFontFamily,
-                        fontSize = 10.sp,
-                        letterSpacing = 1.5.sp,
+                        color = ImColors.TextDim,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 11.sp,
+                        letterSpacing = 1.2.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1080,27 +1119,33 @@ private fun PlayerContent(
                             isSeriesEpisode -> stringResource(R.string.player_hint_episodes)
                             channel.kind == ChannelKind.LIVE ->
                                 stringResource(R.string.player_hint_live)
-
                             else -> stringResource(R.string.player_hint_default)
                         },
-                        color = JarvisColors.textDim,
-                        fontFamily = JarvisFontFamily,
-                        fontSize = 9.sp,
-                        letterSpacing = 0.8.sp,
+                        color = ImColors.TextMuted,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.6.sp,
                     )
                 }
             }
             if (controlsVisible) {
-                Column(
+                Box(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth(),
-                ) {
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.72f),
+                                0.30f to Color.Transparent,
+                                0.52f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.94f),
+                            )
+                        ),
+                )
                 Row(
                     modifier = Modifier
+                        .align(Alignment.TopStart)
                         .fillMaxWidth()
-                        .background(JarvisColors.bg.copy(alpha = 0.78f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     HudButton(
@@ -1108,37 +1153,35 @@ private fun PlayerContent(
                         onClick = onBack,
                         compact = true,
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = channel.name,
-                            color = JarvisColors.accent,
-                            fontFamily = JarvisFontFamily,
-                            fontSize = 15.sp,
-                            letterSpacing = 1.sp,
+                            color = ImColors.Text,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
-                            color = JarvisColors.textDim,
-                            fontFamily = JarvisFontFamily,
-                            fontSize = 10.sp,
-                            letterSpacing = 1.5.sp,
+                            color = ImColors.TextDim,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 11.sp,
+                            letterSpacing = 1.2.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    ClockBadge(compact = true, color = JarvisColors.text)
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                     HudButton(
-                        label = if (isFavorite) "★ FAV" else "☆ FAV",
+                        label = if (isFavorite) "★" else "☆",
                         onClick = { viewModel.toggleFavorite(channel.id) },
-                        accentColor = if (isFavorite) JarvisColors.amber else JarvisColors.accent,
+                        accentColor = if (isFavorite) ImColors.Amber else ImColors.Accent,
                         compact = true,
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(Modifier.width(8.dp))
                     HudButton(
                         label = "PIP",
                         onClick = { enterPip() },
@@ -1147,22 +1190,98 @@ private fun PlayerContent(
                 }
                 Column(
                     modifier = Modifier
+                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(JarvisColors.bg.copy(alpha = 0.78f))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 22.dp)
+                        .padding(bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     externalNotice?.let { notice ->
                         Text(
                             text = notice,
-                            color = JarvisColors.amber,
-                            fontFamily = JarvisFontFamily,
-                            fontSize = 10.sp,
+                            color = ImColors.Amber,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 12.sp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, JarvisColors.amber, RoundedCornerShape(4.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ImColors.Amber.copy(alpha = 0.12f))
+                                .border(1.dp, ImColors.Amber, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                         )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .width(84.dp)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xCC1C2026))
+                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ImLogo(
+                                logoUrl = channel.logo,
+                                name = channel.name,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(6.dp),
+                                letterSize = 20,
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = channel.name.uppercase(),
+                                color = ImColors.TextDim,
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 1.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = programTitle,
+                                color = ImColors.Text,
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PlayerIconButton(
+                                iconRes = R.drawable.ic_refresh_im,
+                                contentDescription = stringResource(R.string.player_reload),
+                                onClick = { reloadStream() },
+                            )
+                            PlayerIconButton(
+                                iconRes = R.drawable.ic_pip,
+                                contentDescription = "PiP",
+                                onClick = { enterPip() },
+                            )
+                            PlayerIconButton(
+                                iconRes = R.drawable.ic_playlist,
+                                contentDescription = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
+                                onClick = { openChannelList() },
+                            )
+                            if (channel.kind == ChannelKind.LIVE) {
+                                PlayerIconButton(
+                                    iconRes = R.drawable.ic_history,
+                                    contentDescription = stringResource(R.string.im_menu_history),
+                                    onClick = { openHistoryList() },
+                                )
+                            }
+                            PlayerIconButton(
+                                iconRes = if (isFavorite) R.drawable.ic_star_menu else R.drawable.ic_star_outline_im,
+                                contentDescription = stringResource(R.string.im_menu_favorites),
+                                onClick = { viewModel.toggleFavorite(channel.id) },
+                                tint = if (isFavorite) ImColors.Amber else ImColors.Text,
+                            )
+                        }
                     }
                     PlayerSeekRow(
                         positionMs = positionMs,
@@ -1171,51 +1290,154 @@ private fun PlayerContent(
                         onSeekToFraction = { fraction -> seekToFraction(fraction) },
                         onTogglePlayPause = { togglePlayPause() },
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HoldSeekButton(
-                            label = "-10s",
-                            onStep = { seekBy(-PlayerSeek.STEP_MS) },
-                            compact = true,
-                        )
-                        HudButton(
-                            label = if (isPlayWhenReady) stringResource(R.string.player_pause) else stringResource(R.string.player_play),
-                            onClick = { togglePlayPause() },
-                            modifier = Modifier.focusRequester(playFocus),
-                            primary = true,
-                        )
-                        HoldSeekButton(
-                            label = "+10s",
-                            onStep = { seekBy(PlayerSeek.STEP_MS) },
-                            compact = true,
-                        )
-                        HudButton(
-                            label = stringResource(R.string.player_reload),
-                            onClick = { reloadStream() },
-                        )
+                    if (isWidePlayer) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                val nextTitle = epgNext?.title
+                                if (channel.kind == ChannelKind.LIVE && !nextTitle.isNullOrBlank()) {
+                                    ImPill(
+                                        text = stringResource(R.string.im_player_next, nextTitle),
+                                        leadingIconRes = R.drawable.ic_skip_next,
+                                        height = 34.dp,
+                                        textSize = 12,
+                                    )
+                                }
+                                ImPill(
+                                    text = programTitle,
+                                    leadingIconRes = R.drawable.ic_clock,
+                                    height = 34.dp,
+                                    textSize = 12,
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                HoldSeekButton(
+                                    label = "-10s",
+                                    onStep = { seekBy(-PlayerSeek.STEP_MS) },
+                                    compact = true,
+                                )
+                                PlayerIconButton(
+                                    iconRes = R.drawable.ic_skip_prev,
+                                    contentDescription = stringResource(R.string.player_channels),
+                                    onClick = { zapBy(-1) },
+                                    enabled = zapChannels.size > 1,
+                                    size = 46.dp,
+                                )
+                                PlayerPlayButton(
+                                    isPlaying = isPlayWhenReady,
+                                    onClick = { togglePlayPause() },
+                                    modifier = Modifier.focusRequester(playFocus),
+                                )
+                                PlayerIconButton(
+                                    iconRes = R.drawable.ic_skip_next,
+                                    contentDescription = stringResource(R.string.player_channels),
+                                    onClick = { zapBy(1) },
+                                    enabled = zapChannels.size > 1,
+                                    size = 46.dp,
+                                )
+                                HoldSeekButton(
+                                    label = "+10s",
+                                    onStep = { seekBy(PlayerSeek.STEP_MS) },
+                                    compact = true,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val resolutionLabel = when {
+                                    videoWidth <= 0 || videoHeight <= 0 -> "—"
+                                    videoHeight >= 1080 -> stringResource(
+                                        R.string.im_player_full_hd,
+                                        videoWidth,
+                                        videoHeight,
+                                    )
+                                    videoHeight >= 720 -> stringResource(
+                                        R.string.im_player_hd,
+                                        videoWidth,
+                                        videoHeight,
+                                    )
+                                    else -> "${videoWidth}x${videoHeight}"
+                                }
+                                ImPill(
+                                    text = resolutionLabel,
+                                    height = 34.dp,
+                                    textSize = 12,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                ImPill(
+                                    text = stringResource(R.string.im_player_fps),
+                                    height = 34.dp,
+                                    textSize = 12,
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            HoldSeekButton(
+                                label = "-10s",
+                                onStep = { seekBy(-PlayerSeek.STEP_MS) },
+                                compact = true,
+                            )
+                            PlayerIconButton(
+                                iconRes = R.drawable.ic_skip_prev,
+                                contentDescription = stringResource(R.string.player_channels),
+                                onClick = { zapBy(-1) },
+                                enabled = zapChannels.size > 1,
+                                size = 46.dp,
+                            )
+                            PlayerPlayButton(
+                                isPlaying = isPlayWhenReady,
+                                onClick = { togglePlayPause() },
+                                modifier = Modifier.focusRequester(playFocus),
+                            )
+                            PlayerIconButton(
+                                iconRes = R.drawable.ic_skip_next,
+                                contentDescription = stringResource(R.string.player_channels),
+                                onClick = { zapBy(1) },
+                                enabled = zapChannels.size > 1,
+                                size = 46.dp,
+                            )
+                            HoldSeekButton(
+                                label = "+10s",
+                                onStep = { seekBy(PlayerSeek.STEP_MS) },
+                                compact = true,
+                            )
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HudButton(
+                            label = "VLC",
+                            onClick = { launchExternal(useVlc = true) },
+                            compact = true,
+                        )
+                        HudButton(
+                            label = stringResource(R.string.player_other_players),
+                            onClick = { launchExternal(useVlc = false) },
+                            compact = true,
+                        )
                         HudButton(
                             label = stringResource(R.string.player_normal),
                             onClick = {
                                 isFullscreen = false
                                 controlsVisible = true
                             },
-                        )
-                        HudButton(
-                            label = "VLC",
-                            onClick = { launchExternal(useVlc = true) },
-                        )
-                        HudButton(
-                            label = stringResource(R.string.player_other_players),
-                            onClick = { launchExternal(useVlc = false) },
-                        )
-                        HudButton(
-                            label = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
-                            onClick = { openChannelList() },
                             compact = true,
                         )
                     }
-                }
                 }
             }
             if (channelListOpen) {
@@ -1256,7 +1478,7 @@ private fun PlayerContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(JarvisColors.bgPanel)
+                        .background(ImColors.Panel)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1269,8 +1491,8 @@ private fun PlayerContent(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = channel.name,
-                            color = JarvisColors.accent,
-                            fontFamily = JarvisFontFamily,
+                            color = ImColors.Accent,
+                            fontFamily = FontFamily.SansSerif,
                             fontSize = 15.sp,
                             letterSpacing = 1.sp,
                             maxLines = 1,
@@ -1278,8 +1500,8 @@ private fun PlayerContent(
                         )
                         Text(
                             text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
-                            color = JarvisColors.textDim,
-                            fontFamily = JarvisFontFamily,
+                            color = ImColors.TextDim,
+                            fontFamily = FontFamily.SansSerif,
                             fontSize = 10.sp,
                             letterSpacing = 1.5.sp,
                             maxLines = 1,
@@ -1287,12 +1509,12 @@ private fun PlayerContent(
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
-                    ClockBadge(compact = true, color = JarvisColors.text)
+                    PlayerClockPill(nowMs = now)
                     Spacer(modifier = Modifier.width(8.dp))
                     HudButton(
                         label = if (isFavorite) "★ FAV" else "☆ FAV",
                         onClick = { viewModel.toggleFavorite(channel.id) },
-                        accentColor = if (isFavorite) JarvisColors.amber else JarvisColors.accent,
+                        accentColor = if (isFavorite) ImColors.Amber else ImColors.Accent,
                         compact = true,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1342,13 +1564,13 @@ private fun PlayerContent(
                 externalNotice?.let { notice ->
                     Text(
                         text = notice,
-                        color = JarvisColors.amber,
-                        fontFamily = JarvisFontFamily,
+                        color = ImColors.Amber,
+                        fontFamily = FontFamily.SansSerif,
                         fontSize = 10.sp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp)
-                            .border(1.dp, JarvisColors.amber, RoundedCornerShape(4.dp))
+                            .border(1.dp, ImColors.Amber, RoundedCornerShape(4.dp))
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
@@ -1424,44 +1646,30 @@ private fun PlayerSeekHud(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(JarvisColors.bg.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
-            .border(
-                1.dp,
-                JarvisColors.accent.copy(alpha = 0.55f),
-                RoundedCornerShape(6.dp),
-            )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .clip(RoundedCornerShape(18.dp))
+            .background(ImColors.Dialog)
+            .border(1.dp, ImColors.Outline, RoundedCornerShape(18.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             text = PlayerSeek.formatTime(positionMs),
-            color = JarvisColors.accent,
-            fontFamily = JarvisFontFamily,
-            fontSize = 11.sp,
-            letterSpacing = 0.5.sp,
+            color = ImColors.Accent,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
         )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(4.dp)
-                .background(JarvisColors.border),
-        ) {
-            if (fraction > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fraction)
-                        .height(4.dp)
-                        .background(JarvisColors.accent),
-                )
-            }
-        }
+        ImProgressBar(
+            fraction = fraction,
+            modifier = Modifier.weight(1f),
+            height = 6.dp,
+        )
         Text(
             text = if (durationMs > 0L) PlayerSeek.formatTime(durationMs) else "--:--",
-            color = JarvisColors.textDim,
-            fontFamily = JarvisFontFamily,
-            fontSize = 11.sp,
-            letterSpacing = 0.5.sp,
+            color = ImColors.TextDim,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 13.sp,
         )
     }
 }
@@ -1481,6 +1689,8 @@ private fun PlayerSeekRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (focused) Color(0x1AFFFFFF) else Color.Transparent)
             .onFocusChanged {
                 focused = it.isFocused
                 if (!it.isFocused) centerGate.reset()
@@ -1549,42 +1759,44 @@ private fun PlayerSeekRow(
                 )
             }
             .border(
-                width = if (focused) 1.dp else 0.dp,
-                color = if (focused) JarvisColors.accent else Color.Transparent,
-                shape = RoundedCornerShape(6.dp),
+                width = if (focused) 1.5.dp else 0.dp,
+                color = if (focused) ImColors.Accent else Color.Transparent,
+                shape = RoundedCornerShape(12.dp),
             )
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             text = PlayerSeek.formatTime(positionMs),
-            color = if (focused) JarvisColors.accent else JarvisColors.accentDim,
-            fontFamily = JarvisFontFamily,
-            fontSize = 11.sp,
-            letterSpacing = 0.5.sp,
+            color = ImColors.Text,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
         )
         Box(
             modifier = Modifier
                 .weight(1f)
-                .height(if (focused) 8.dp else 4.dp)
-                .background(JarvisColors.border),
+                .height(if (focused) 8.dp else 6.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color(0x40FFFFFF)),
         ) {
             if (fraction > 0f) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(fraction)
-                        .height(if (focused) 8.dp else 4.dp)
-                        .background(JarvisColors.accent),
+                        .height(if (focused) 8.dp else 6.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (focused) ImColors.Accent else ImColors.Text),
                 )
             }
         }
         Text(
             text = if (durationMs > 0L) PlayerSeek.formatTime(durationMs) else "--:--",
-            color = if (focused) JarvisColors.accent else JarvisColors.textDim,
-            fontFamily = JarvisFontFamily,
-            fontSize = 11.sp,
-            letterSpacing = 0.5.sp,
+            color = ImColors.TextDim,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
         )
     }
 }
@@ -1616,8 +1828,8 @@ private fun ChannelPickerPanel(
             .fillMaxHeight()
             .widthIn(max = 860.dp)
             .fillMaxWidth(0.94f)
-            .background(JarvisColors.bgPanel)
-            .border(1.dp, JarvisColors.accent.copy(alpha = 0.7f)),
+            .background(ImColors.Panel)
+            .border(1.dp, ImColors.Accent.copy(alpha = 0.7f)),
     ) {
         Column(
             modifier = Modifier
@@ -1628,8 +1840,8 @@ private fun ChannelPickerPanel(
             Column(modifier = Modifier.padding(horizontal = 14.dp)) {
                 Text(
                     text = if (seasonNumber != null) stringResource(R.string.player_season_number, seasonNumber ?: 0) else stringResource(R.string.player_channels),
-                    color = JarvisColors.accent,
-                    fontFamily = JarvisFontFamily,
+                    color = ImColors.Accent,
+                    fontFamily = FontFamily.SansSerif,
                     fontSize = 16.sp,
                     letterSpacing = 2.sp,
                 )
@@ -1640,8 +1852,8 @@ private fun ChannelPickerPanel(
                     } else {
                         stringResource(R.string.player_picker_channels_hint, channels.size)
                     },
-                    color = JarvisColors.textDim,
-                    fontFamily = JarvisFontFamily,
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
                     fontSize = 10.sp,
                     letterSpacing = 0.5.sp,
                 )
@@ -1651,7 +1863,7 @@ private fun ChannelPickerPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(JarvisColors.border),
+                    .background(ImColors.Outline),
             )
             LazyColumn(
                 state = listState,
@@ -1668,14 +1880,14 @@ private fun ChannelPickerPanel(
                             .clip(RoundedCornerShape(6.dp))
                             .background(
                                 if (selected) {
-                                    JarvisColors.accent.copy(alpha = 0.20f)
+                                    ImColors.Accent.copy(alpha = 0.20f)
                                 } else {
                                     Color.Transparent
                                 },
                             )
                             .border(
                                 1.dp,
-                                if (selected) JarvisColors.accent else Color.Transparent,
+                                if (selected) ImColors.Accent else Color.Transparent,
                                 RoundedCornerShape(6.dp),
                             )
                             .clickable { onSelect(item) }
@@ -1684,8 +1896,8 @@ private fun ChannelPickerPanel(
                     ) {
                         Text(
                             text = (index + 1).toString().padStart(3, '0'),
-                            color = if (selected) JarvisColors.accent else JarvisColors.accentDim,
-                            fontFamily = JarvisFontFamily,
+                            color = if (selected) ImColors.Accent else ImColors.AccentDim,
+                            fontFamily = FontFamily.SansSerif,
                             fontSize = 10.sp,
                             modifier = Modifier.width(38.dp),
                         )
@@ -1693,8 +1905,8 @@ private fun ChannelPickerPanel(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = item.name,
-                                color = if (selected) JarvisColors.accent else JarvisColors.text,
-                                fontFamily = JarvisFontFamily,
+                                color = if (selected) ImColors.Accent else ImColors.Text,
+                                fontFamily = FontFamily.SansSerif,
                                 fontSize = 13.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1705,8 +1917,8 @@ private fun ChannelPickerPanel(
                                 } else {
                                     item.group?.trim()?.takeIf { it.isNotBlank() } ?: uncategorizedLabel
                                 },
-                                color = JarvisColors.textDim,
-                                fontFamily = JarvisFontFamily,
+                                color = ImColors.TextDim,
+                                fontFamily = FontFamily.SansSerif,
                                 fontSize = 10.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1716,8 +1928,8 @@ private fun ChannelPickerPanel(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = nowLabel,
-                                color = JarvisColors.amber,
-                                fontFamily = JarvisFontFamily,
+                                color = ImColors.Amber,
+                                fontFamily = FontFamily.SansSerif,
                                 fontSize = 9.sp,
                                 letterSpacing = 1.sp,
                             )
@@ -1730,7 +1942,7 @@ private fun ChannelPickerPanel(
             modifier = Modifier
                 .width(1.dp)
                 .fillMaxHeight()
-                .background(JarvisColors.border),
+                .background(ImColors.Outline),
         )
         Column(
             modifier = Modifier
@@ -1741,8 +1953,8 @@ private fun ChannelPickerPanel(
         ) {
             Text(
                 text = if (seasonNumber != null) stringResource(R.string.player_episode_label) else stringResource(R.string.player_program_label),
-                color = JarvisColors.accent,
-                fontFamily = JarvisFontFamily,
+                color = ImColors.Accent,
+                fontFamily = FontFamily.SansSerif,
                 fontSize = 13.sp,
                 letterSpacing = 1.5.sp,
             )
@@ -1750,23 +1962,23 @@ private fun ChannelPickerPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
-                    .background(JarvisColors.bgElevated)
-                    .border(1.dp, JarvisColors.border, RoundedCornerShape(6.dp))
+                    .background(ImColors.Card)
+                    .border(1.dp, ImColors.Outline, RoundedCornerShape(6.dp))
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = TvGuideState.formatClock(now),
-                        color = JarvisColors.accent,
-                        fontFamily = JarvisFontFamily,
+                        color = ImColors.Accent,
+                        fontFamily = FontFamily.SansSerif,
                         fontSize = 14.sp,
                         letterSpacing = 1.sp,
                     )
                     Text(
                         text = TvGuideState.formatGuideDate(now),
-                        color = JarvisColors.textDim,
-                        fontFamily = JarvisFontFamily,
+                        color = ImColors.TextDim,
+                        fontFamily = FontFamily.SansSerif,
                         fontSize = 9.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1774,8 +1986,8 @@ private fun ChannelPickerPanel(
                 }
                 Text(
                     text = "LIVE",
-                    color = JarvisColors.amber,
-                    fontFamily = JarvisFontFamily,
+                    color = ImColors.Amber,
+                    fontFamily = FontFamily.SansSerif,
                     fontSize = 9.sp,
                     letterSpacing = 1.sp,
                 )
@@ -1789,7 +2001,7 @@ private fun ChannelPickerPanel(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(JarvisColors.bg),
+                            .background(ImColors.Bg),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (!item.logo.isNullOrBlank()) {
@@ -1811,8 +2023,8 @@ private fun ChannelPickerPanel(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = item.name,
-                            color = JarvisColors.text,
-                            fontFamily = JarvisFontFamily,
+                            color = ImColors.Text,
+                            fontFamily = FontFamily.SansSerif,
                             fontSize = 12.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -1823,8 +2035,8 @@ private fun ChannelPickerPanel(
                             } else {
                                 item.group?.trim()?.takeIf { it.isNotBlank() } ?: uncategorizedLabel
                             },
-                            color = JarvisColors.textDim,
-                            fontFamily = JarvisFontFamily,
+                            color = ImColors.TextDim,
+                            fontFamily = FontFamily.SansSerif,
                             fontSize = 9.sp,
                             letterSpacing = 0.5.sp,
                             maxLines = 1,
@@ -1836,19 +2048,19 @@ private fun ChannelPickerPanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(1.dp)
-                        .background(JarvisColors.border),
+                        .background(ImColors.Outline),
                 )
                 Text(
                     text = "EPG",
-                    color = JarvisColors.accentDim,
-                    fontFamily = JarvisFontFamily,
+                    color = ImColors.AccentDim,
+                    fontFamily = FontFamily.SansSerif,
                     fontSize = 11.sp,
                     letterSpacing = 1.5.sp,
                 )
                 Text(
                     text = TvGuideState.epgCellText(item, previewPrograms, now, previewLoading),
-                    color = JarvisColors.text,
-                    fontFamily = JarvisFontFamily,
+                    color = ImColors.Text,
+                    fontFamily = FontFamily.SansSerif,
                     fontSize = 11.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -1860,8 +2072,8 @@ private fun ChannelPickerPanel(
                 if (currentDescription != null) {
                     Text(
                         text = currentDescription,
-                        color = JarvisColors.textDim,
-                        fontFamily = JarvisFontFamily,
+                        color = ImColors.TextDim,
+                        fontFamily = FontFamily.SansSerif,
                         fontSize = 10.sp,
                         lineHeight = 14.sp,
                         maxLines = 3,
@@ -1871,8 +2083,8 @@ private fun ChannelPickerPanel(
                 TvGuideState.epgNextText(previewPrograms, now)?.let { nextText ->
                     Text(
                         text = nextText,
-                        color = JarvisColors.accentDim,
-                        fontFamily = JarvisFontFamily,
+                        color = ImColors.AccentDim,
+                        fontFamily = FontFamily.SansSerif,
                         fontSize = 10.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1881,16 +2093,16 @@ private fun ChannelPickerPanel(
                 if (item.id == currentChannelId) {
                     Text(
                         text = nowPlayingFullLabel,
-                        color = JarvisColors.amber,
-                        fontFamily = JarvisFontFamily,
+                        color = ImColors.Amber,
+                        fontFamily = FontFamily.SansSerif,
                         fontSize = 9.sp,
                         letterSpacing = 0.5.sp,
                     )
                 } else if (previewPrograms.isEmpty() && !previewLoading) {
                     Text(
                         text = noEpgInfoLabel,
-                        color = JarvisColors.textMuted,
-                        fontFamily = JarvisFontFamily,
+                        color = ImColors.TextMuted,
+                        fontFamily = FontFamily.SansSerif,
                         fontSize = 9.sp,
                         lineHeight = 13.sp,
                     )
@@ -1937,22 +2149,22 @@ private fun PlayerStatusOverlay(
             ) {
                 Text(
                     text = stringResource(R.string.player_stream_failed),
-                    color = JarvisColors.red,
-                    fontFamily = JarvisFontFamily,
+                    color = ImColors.Danger,
+                    fontFamily = FontFamily.SansSerif,
                     fontSize = 14.sp,
                     letterSpacing = 2.sp,
                 )
                 Text(
                     text = playbackError,
-                    color = JarvisColors.textDim,
-                    fontFamily = JarvisFontFamily,
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
                     fontSize = 11.sp,
                     textAlign = TextAlign.Center,
                 )
                 Text(
                     text = stringResource(R.string.player_stream_failed_hint),
-                    color = JarvisColors.textDim,
-                    fontFamily = JarvisFontFamily,
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
                     fontSize = 11.sp,
                     textAlign = TextAlign.Center,
                 )
@@ -1962,20 +2174,20 @@ private fun PlayerStatusOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(16.dp)
-                    .background(JarvisColors.bg.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
-                    .border(1.dp, JarvisColors.accent, RoundedCornerShape(4.dp))
+                    .background(ImColors.Bg.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                    .border(1.dp, ImColors.Accent, RoundedCornerShape(4.dp))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 CircularProgressIndicator(
-                    color = JarvisColors.accent,
+                    color = ImColors.Accent,
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
                     text = stringResource(R.string.player_buffering_stream),
-                    color = JarvisColors.accent,
-                    fontFamily = JarvisFontFamily,
+                    color = ImColors.Accent,
+                    fontFamily = FontFamily.SansSerif,
                     fontSize = 10.sp,
                     letterSpacing = 1.5.sp,
                 )
@@ -2001,16 +2213,16 @@ private fun HudRow(label: String, value: String) {
     ) {
         Text(
             text = label,
-            color = JarvisColors.accentDim,
-            fontFamily = JarvisFontFamily,
+            color = ImColors.AccentDim,
+            fontFamily = FontFamily.SansSerif,
             fontSize = 10.sp,
             letterSpacing = 1.5.sp,
             modifier = Modifier.width(70.dp),
         )
         Text(
             text = value,
-            color = JarvisColors.text,
-            fontFamily = JarvisFontFamily,
+            color = ImColors.Text,
+            fontFamily = FontFamily.SansSerif,
             fontSize = 11.sp,
             letterSpacing = 0.5.sp,
             maxLines = 1,
@@ -2057,19 +2269,17 @@ private fun HoldSeekButton(
     }
 
     val containerColor = when {
-        pressed -> JarvisColors.borderActive
-        focused -> JarvisColors.bgElevated
-        else -> JarvisColors.bgPanel
+        pressed || focused -> ImColors.Accent
+        else -> Color(0xCC1C2026)
     }
-    val contentColor = if (focused || pressed) JarvisColors.borderActive else JarvisColors.accent
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(50))
             .background(containerColor)
             .border(
                 width = if (focused) 2.dp else 1.dp,
-                color = if (focused) JarvisColors.borderActive else JarvisColors.border,
-                shape = RoundedCornerShape(6.dp),
+                color = if (focused) ImColors.Text else Color(0x33FFFFFF),
+                shape = RoundedCornerShape(50),
             )
             .onFocusChanged {
                 focused = it.isFocused
@@ -2116,10 +2326,10 @@ private fun HoldSeekButton(
     ) {
         Text(
             text = label,
-            color = contentColor,
-            fontFamily = JarvisFontFamily,
-            fontSize = 11.sp,
-            letterSpacing = 1.sp,
+            color = ImColors.Text,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
         )
     }
@@ -2131,22 +2341,17 @@ private fun HudButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     primary: Boolean = false,
-    accentColor: Color = JarvisColors.accent,
+    accentColor: Color = ImColors.Accent,
     compact: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
     val centerKeyGate = remember { CenterKeyGate() }
     val containerColor = when {
-        primary && focused -> JarvisColors.borderActive
-        primary -> JarvisColors.accent
-        focused -> JarvisColors.bgElevated
-        else -> JarvisColors.bgPanel
+        focused -> ImColors.Accent
+        primary -> ImColors.Accent
+        else -> Color(0xCC1C2026)
     }
-    val contentColor = when {
-        primary -> JarvisColors.bg
-        focused -> JarvisColors.borderActive
-        else -> accentColor
-    }
+    val contentColor = if (focused || primary) ImColors.Text else accentColor
     Button(
         onClick = onClick,
         modifier = modifier
@@ -2174,26 +2379,173 @@ private fun HudButton(
             }
             .border(
                 width = if (focused) 2.dp else 1.dp,
-                color = if (focused) JarvisColors.borderActive else JarvisColors.border,
-                shape = RoundedCornerShape(6.dp),
+                color = if (focused) ImColors.Text else Color(0x33FFFFFF),
+                shape = RoundedCornerShape(50),
             ),
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(50),
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor,
             contentColor = contentColor,
         ),
         contentPadding = if (compact) {
-            PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            PaddingValues(horizontal = 14.dp, vertical = 8.dp)
         } else {
-            PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+            PaddingValues(horizontal = 18.dp, vertical = 10.dp)
         },
     ) {
         Text(
             text = label,
-            fontFamily = JarvisFontFamily,
-            fontSize = 11.sp,
-            letterSpacing = 1.sp,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun PlayerClockPill(nowMs: Long, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xB313161B))
+            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(50))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_clock),
+            contentDescription = null,
+            tint = ImColors.Text,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text = ImFormat.clockDateTime(nowMs),
+            color = ImColors.Text,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun PlayerIconButton(
+    iconRes: Int,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    size: Dp = 42.dp,
+    tint: Color = ImColors.Text,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val centerKeyGate = remember { CenterKeyGate() }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(
+                when {
+                    !enabled -> Color(0x6613161B)
+                    focused -> ImColors.Accent
+                    else -> Color(0xCC1C2026)
+                }
+            )
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) ImColors.Text else Color(0x33FFFFFF),
+                shape = CircleShape,
+            )
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused) centerKeyGate.reset()
+            }
+            .onPreviewKeyEvent { event ->
+                if (!enabled) return@onPreviewKeyEvent false
+                val native = event.nativeKeyEvent
+                val isCenterKey = native.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    native.keyCode == KeyEvent.KEYCODE_ENTER ||
+                    native.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                if (!isCenterKey) return@onPreviewKeyEvent false
+                when (native.action) {
+                    KeyEvent.ACTION_DOWN -> {
+                        centerKeyGate.onKeyEvent(KeyEvent.ACTION_DOWN, native.repeatCount)
+                        true
+                    }
+                    KeyEvent.ACTION_UP -> {
+                        if (centerKeyGate.onKeyEvent(KeyEvent.ACTION_UP)) onClick()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .focusable(enabled = enabled)
+            .pointerInput(enabled) {
+                detectTapGestures { if (enabled) onClick() }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            tint = if (enabled) tint else ImColors.TextMuted,
+            modifier = Modifier.size(size * 0.5f),
+        )
+    }
+}
+
+@Composable
+private fun PlayerPlayButton(
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val centerKeyGate = remember { CenterKeyGate() }
+    Box(
+        modifier = modifier
+            .size(64.dp)
+            .clip(CircleShape)
+            .background(ImColors.Accent)
+            .border(
+                width = if (focused) 3.dp else 1.dp,
+                color = if (focused) ImColors.Text else Color(0x33FFFFFF),
+                shape = CircleShape,
+            )
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused) centerKeyGate.reset()
+            }
+            .onPreviewKeyEvent { event ->
+                val native = event.nativeKeyEvent
+                val isCenterKey = native.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    native.keyCode == KeyEvent.KEYCODE_ENTER ||
+                    native.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                if (!isCenterKey) return@onPreviewKeyEvent false
+                when (native.action) {
+                    KeyEvent.ACTION_DOWN -> {
+                        centerKeyGate.onKeyEvent(KeyEvent.ACTION_DOWN, native.repeatCount)
+                        true
+                    }
+                    KeyEvent.ACTION_UP -> {
+                        if (centerKeyGate.onKeyEvent(KeyEvent.ACTION_UP)) onClick()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .focusable()
+            .pointerInput(Unit) { detectTapGestures { onClick() } },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play_im),
+            contentDescription = stringResource(if (isPlaying) R.string.player_pause else R.string.player_play),
+            tint = ImColors.Text,
+            modifier = Modifier.size(30.dp),
         )
     }
 }

@@ -1,0 +1,945 @@
+package com.jarvis.iptv.ui.im
+
+import android.view.KeyEvent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Star as StarOutline
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jarvis.iptv.R
+import com.jarvis.iptv.data.epg.EpgProgram
+import com.jarvis.iptv.data.epg.EpgState
+import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.ui.JarvisUiState
+import com.jarvis.iptv.ui.channels.ChannelFilters
+import com.jarvis.iptv.ui.guide.TvGuideState
+
+private const val SLOT_MS = 30L * 60L * 1000L
+private const val WINDOW_SLOTS = 5
+private const val TOP_MENU = 0
+private const val TOP_GROUP = 1
+private const val TOP_SEARCH = 2
+private const val TOP_FAV = 3
+private const val TOP_ACTION_COUNT = 4
+
+private enum class GuideZone { TOP, ROWS }
+
+@Composable
+internal fun ImLiveTvScreen(
+    ui: JarvisUiState,
+    activeGroup: String,
+    onGroupSelected: (String) -> Unit,
+    onOpenMenu: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenPlaylists: () -> Unit,
+    onRequestEpg: (Channel?) -> Unit,
+    onToggleFavorite: (String) -> Unit,
+    onToggleGroupHidden: (ChannelKind, String) -> Unit,
+    onSetHiddenGroups: (ChannelKind, List<String>) -> Unit,
+    onPlay: (Channel) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val liveChannels = remember(ui.source.channels, ui.source.favorites) {
+        ChannelFilters.forTab(ui.source.channels, ChannelKind.LIVE, ui.source.favorites)
+    }
+    val hiddenSet = remember(ui.source.hiddenGroups) {
+        ui.source.hiddenGroups.live.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+    val groups = remember(liveChannels, ui.source.providerGroups, hiddenSet) {
+        ChannelFilters.groups(liveChannels, ui.source.providerGroups.live, hiddenSet)
+    }
+    val selectedGroup = remember(activeGroup, groups) {
+        if (activeGroup in groups) activeGroup else ChannelFilters.ALL
+    }
+    val filtered = remember(liveChannels, selectedGroup) {
+        ChannelFilters.filter(liveChannels, "", selectedGroup)
+    }
+    val allGroupNames = remember(liveChannels, ui.source.providerGroups) {
+        ChannelFilters.groupNames(liveChannels, ui.source.providerGroups.live)
+    }
+
+    var focusZone by rememberSaveable { mutableStateOf(GuideZone.ROWS) }
+    var topIndex by rememberSaveable { mutableIntStateOf(1) }
+    var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
+    var focusedProgIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var groupsOpen by rememberSaveable { mutableStateOf(false) }
+    val rootFocus = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    val now by rememberImNow(30_000L)
+    val windowStart = (now / SLOT_MS) * SLOT_MS
+    val windowEnd = windowStart + WINDOW_SLOTS * SLOT_MS
+    val density = LocalDensity.current
+
+    LaunchedEffect(Unit) { onRequestEpg(null) }
+    LaunchedEffect(focusedIndex, filtered.size, selectedGroup) {
+        if (filtered.isEmpty()) {
+            focusedIndex = 0
+            focusedProgIndex = -1
+        } else if (focusedIndex > filtered.lastIndex) {
+            focusedIndex = filtered.lastIndex
+            focusedProgIndex = -1
+        }
+    }
+    LaunchedEffect(selectedGroup) {
+        focusedIndex = 0
+        focusedProgIndex = -1
+        focusZone = GuideZone.ROWS
+        if (selectedGroup != activeGroup) onGroupSelected(selectedGroup)
+    }
+    val focusedChannel = filtered.getOrNull(focusedIndex)
+    LaunchedEffect(focusedChannel?.id) {
+        focusedChannel?.let { onRequestEpg(it) }
+    }
+    LaunchedEffect(focusedIndex, filtered.size) {
+        if (filtered.isNotEmpty() && focusedIndex >= 0) {
+            val visible = listState.layoutInfo.visibleItemsInfo
+            val first = visible.firstOrNull()?.index ?: 0
+            val last = visible.lastOrNull()?.index ?: 0
+            if (focusedIndex < first || focusedIndex > last) {
+                listState.scrollToItem((focusedIndex - 2).coerceAtLeast(0))
+            }
+        }
+    }
+    LaunchedEffect(groupsOpen) {
+        if (!groupsOpen) {
+            withFrameNanos { }
+            runCatching { rootFocus.requestFocus() }
+        }
+    }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { rootFocus.requestFocus() }
+    }
+
+    fun programsFor(channel: Channel): List<EpgProgram> =
+        ui.epg.programsFor(channel)
+            .filter { it.endMs > windowStart && it.startMs < windowEnd }
+            .sortedBy { it.startMs }
+
+    val focusedPrograms = if (focusedChannel != null) programsFor(focusedChannel) else emptyList()
+    val selectedCellProgram = if (focusedProgIndex >= 0) focusedPrograms.getOrNull(focusedProgIndex) else null
+    val displayProgram = selectedCellProgram
+        ?: focusedPrograms.firstOrNull { now >= it.startMs && now < it.endMs }
+        ?: focusedPrograms.firstOrNull { it.startMs > now }
+        ?: focusedPrograms.firstOrNull()
+
+    val playlistName = ui.draft.listName.trim().ifEmpty {
+        ui.source.savedLists.firstOrNull { it.source.sourceId == ui.source.source?.sourceId }?.name
+            ?: ui.source.source?.let { ImFormat.sourceLabel(it) }
+            ?: stringResource(R.string.im_menu_no_playlist)
+    }
+    val groupLabelText = when (selectedGroup) {
+        ChannelFilters.ALL -> stringResource(R.string.im_group_all)
+        ChannelFilters.UNCATEGORIZED -> stringResource(R.string.guide_uncategorized)
+        else -> selectedGroup
+    }
+
+    fun moveToRow(index: Int) {
+        focusedIndex = index.coerceIn(0, (filtered.size - 1).coerceAtLeast(0))
+        focusedProgIndex = -1
+    }
+
+    fun handleKey(event: KeyEvent): Boolean {
+        val action = event.action
+        val key = event.keyCode
+        if (key == KeyEvent.KEYCODE_MENU && action == KeyEvent.ACTION_DOWN) {
+            onOpenMenu()
+            return true
+        }
+        if (liveChannels.isEmpty()) {
+            val isCenter = key == KeyEvent.KEYCODE_DPAD_CENTER ||
+                key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER
+            if (isCenter) {
+                if (action == KeyEvent.ACTION_UP && event.repeatCount == 0) onOpenPlaylists()
+                return true
+            }
+            return false
+        }
+        val center = key == KeyEvent.KEYCODE_DPAD_CENTER ||
+            key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER
+        if (center) {
+            if (action == KeyEvent.ACTION_UP && event.repeatCount == 0) {
+                when (focusZone) {
+                    GuideZone.TOP -> when (topIndex) {
+                        TOP_MENU -> onOpenMenu()
+                        TOP_GROUP -> groupsOpen = true
+                        TOP_SEARCH -> onOpenSearch()
+                        TOP_FAV -> focusedChannel?.let { onToggleFavorite(it.id) }
+                    }
+                    GuideZone.ROWS -> focusedChannel?.let { onPlay(it) }
+                }
+            }
+            return true
+        }
+        if (key != KeyEvent.KEYCODE_DPAD_UP && key != KeyEvent.KEYCODE_DPAD_DOWN &&
+            key != KeyEvent.KEYCODE_DPAD_LEFT && key != KeyEvent.KEYCODE_DPAD_RIGHT
+        ) return false
+        if (action != KeyEvent.ACTION_DOWN) return true
+        when (focusZone) {
+            GuideZone.TOP -> when (key) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> topIndex = (topIndex - 1 + TOP_ACTION_COUNT) % TOP_ACTION_COUNT
+                KeyEvent.KEYCODE_DPAD_RIGHT -> topIndex = (topIndex + 1) % TOP_ACTION_COUNT
+                KeyEvent.KEYCODE_DPAD_DOWN -> focusZone = GuideZone.ROWS
+            }
+            GuideZone.ROWS -> when (key) {
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (focusedIndex > 0) moveToRow(focusedIndex - 1)
+                    else {
+                        focusZone = GuideZone.TOP
+                        topIndex = TOP_GROUP
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (focusedIndex < filtered.lastIndex) moveToRow(focusedIndex + 1)
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (focusedProgIndex >= 0) {
+                        focusedProgIndex -= 1
+                    } else {
+                        onOpenMenu()
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (focusedProgIndex == -1 && focusedPrograms.isNotEmpty()) {
+                        focusedProgIndex = 0
+                    } else if (focusedProgIndex < focusedPrograms.lastIndex) {
+                        focusedProgIndex += 1
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ImColors.Bg)
+            .focusRequester(rootFocus)
+            .focusable()
+            .onPreviewKeyEvent { handleKey(it.nativeKeyEvent) }
+            .pointerInput(Unit) { detectTapGestures { rootFocus.requestFocus() } },
+    ) {
+        val isTv = maxWidth >= 720.dp
+        if (liveChannels.isEmpty()) {
+            val loading = ui.source.loading
+            val error = ui.source.error
+            ImStatusView(
+                iconRes = if (error != null) R.drawable.ic_live_tv else R.drawable.ic_playlist,
+                title = when {
+                    loading -> stringResource(R.string.guide_status_syncing_title)
+                    error != null -> stringResource(R.string.guide_status_signal_error_title)
+                    else -> stringResource(R.string.guide_status_no_data_title)
+                },
+                subtitle = when {
+                    loading -> stringResource(R.string.guide_status_syncing_subtitle)
+                    error != null -> error
+                    else -> stringResource(R.string.guide_status_no_data_source)
+                },
+                loading = loading,
+                actionLabel = if (!loading) stringResource(R.string.im_add_playlist_cta) else null,
+                onAction = if (!loading) onOpenPlaylists else null,
+                actionFocused = true,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        } else if (isTv) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                GuideInfoPane(
+                    channel = focusedChannel,
+                    program = displayProgram,
+                    programs = focusedPrograms,
+                    epg = ui.epg,
+                    now = now,
+                    playlistName = playlistName,
+                    groupLabel = stringResource(R.string.im_group_label, groupLabelText),
+                    favorite = focusedChannel?.id in ui.source.favorites,
+                    focusZone = focusZone,
+                    topIndex = topIndex,
+                    onOpenMenu = onOpenMenu,
+                    onOpenGroups = { groupsOpen = true },
+                    onOpenSearch = onOpenSearch,
+                    onToggleFavorite = { focusedChannel?.let { onToggleFavorite(it.id) } },
+                )
+                GuideTimelineHeader(
+                    now = now,
+                    windowStart = windowStart,
+                    isTv = true,
+                )
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        start = 10.dp,
+                        end = 10.dp,
+                        top = 4.dp,
+                        bottom = 20.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    itemsIndexed(filtered, key = { _, c -> c.id }) { index, channel ->
+                        val programs = programsFor(channel)
+                        GuideTvRow(
+                            index = index,
+                            channel = channel,
+                            programs = programs,
+                            epg = ui.epg,
+                            now = now,
+                            windowStart = windowStart,
+                            windowEnd = windowEnd,
+                            rowFocused = index == focusedIndex,
+                            focusedProgIndex = if (index == focusedIndex) focusedProgIndex else -1,
+                            active = ui.activeChannel?.id == channel.id,
+                            favorite = channel.id in ui.source.favorites,
+                            density = density,
+                            onClick = { onPlay(channel) },
+                        )
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp),
+            ) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ImMenuButton(
+                        focused = focusZone == GuideZone.TOP && topIndex == TOP_MENU,
+                        onClick = onOpenMenu,
+                        size = 40.dp,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.im_menu_live),
+                        color = ImColors.Text,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(if (focusZone == GuideZone.TOP && topIndex == TOP_SEARCH) ImColors.Accent else ImColors.Menu)
+                            .imTap(onOpenSearch),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = ImColors.Text,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    val favorite = focusedChannel?.id in ui.source.favorites
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(if (focusZone == GuideZone.TOP && topIndex == TOP_FAV) ImColors.Accent else ImColors.Menu)
+                            .imTap { focusedChannel?.let { onToggleFavorite(it.id) } },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (favorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                            contentDescription = null,
+                            tint = if (favorite) ImColors.Pink else ImColors.Text,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                ImPill(
+                    text = stringResource(R.string.im_group_label, groupLabelText),
+                    focused = focusZone == GuideZone.TOP && topIndex == TOP_GROUP,
+                    onClick = { groupsOpen = true },
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(filtered, key = { _, c -> c.id }) { index, channel ->
+                        val programs = programsFor(channel)
+                        val current = programs.firstOrNull { now >= it.startMs && now < it.endMs }
+                            ?: programs.firstOrNull { it.startMs > now }
+                        val loadingLabel = stringResource(R.string.im_live_loading)
+                        val liveKindLabel = stringResource(R.string.im_detail_kind_live)
+                        val sub = when {
+                            current == null && ui.epg.isLoadingFor(channel) -> loadingLabel
+                            current == null -> TvGuideState.EPG_EMPTY
+                            now >= current.startMs && now < current.endMs -> current.title
+                            else -> "$liveKindLabel · ${current.title}"
+                        }
+                        val focused = index == focusedIndex && focusZone == GuideZone.ROWS
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(66.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(if (focused) ImColors.Accent else ImColors.Menu)
+                                .then(
+                                    if (focused) Modifier.border(1.5.dp, ImColors.Text, RoundedCornerShape(18.dp))
+                                    else Modifier
+                                )
+                                .imTap { onPlay(channel) }
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ImLogo(
+                                logoUrl = channel.logo,
+                                name = channel.name,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(10.dp)),
+                                letterSize = 18,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = channel.name,
+                                    color = ImColors.Text,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = sub,
+                                    color = if (focused) ImColors.Text else ImColors.TextDim,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                tint = ImColors.Text,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (groupsOpen) {
+            ImGroupsDialog(
+                kind = ChannelKind.LIVE,
+                channels = ui.source.channels,
+                providerGroups = ui.source.providerGroups,
+                hiddenGroups = ui.source.hiddenGroups,
+                activeGroup = selectedGroup,
+                onSelectGroup = { group ->
+                    groupsOpen = false
+                    if (group != selectedGroup) onGroupSelected(group) else Unit
+                },
+                onToggleHidden = { group -> onToggleGroupHidden(ChannelKind.LIVE, group) },
+                onShowAll = { onSetHiddenGroups(ChannelKind.LIVE, emptyList()) },
+                onHideAll = {
+                    onSetHiddenGroups(
+                        ChannelKind.LIVE,
+                        allGroupNames.filter { it != ChannelFilters.ALL },
+                    )
+                },
+                onDismiss = { groupsOpen = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun GuideInfoPane(
+    channel: Channel?,
+    program: EpgProgram?,
+    programs: List<EpgProgram>,
+    epg: EpgState,
+    now: Long,
+    playlistName: String,
+    groupLabel: String,
+    favorite: Boolean,
+    focusZone: GuideZone,
+    topIndex: Int,
+    onOpenMenu: () -> Unit,
+    onOpenGroups: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onToggleFavorite: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(174.dp)
+            .padding(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(ImDimens.PreviewWidth)
+                .height(ImDimens.PreviewHeight)
+                .clip(RoundedCornerShape(ImDimens.CardRadius))
+                .background(ImColors.Menu),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (channel != null) {
+                ImLogo(
+                    logoUrl = channel.logo,
+                    name = channel.name,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(36.dp),
+                    contentScale = ContentScale.Fit,
+                    letterSize = 42,
+                )
+            }
+            Box(modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
+                ImMenuButton(
+                    focused = focusZone == GuideZone.TOP && topIndex == TOP_MENU,
+                    onClick = onOpenMenu,
+                    size = 40.dp,
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(top = 2.dp, end = 4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = channel?.name ?: stringResource(R.string.guide_status_no_data_title),
+                    color = ImColors.Text,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                ImPill(
+                    text = ImFormat.clockDateTime(now),
+                    height = 28.dp,
+                    textSize = 11,
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = program?.title ?: TvGuideState.EPG_EMPTY,
+                color = ImColors.Text,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (program != null) {
+                    Text(
+                        text = TvGuideState.formatRange(program),
+                        color = ImColors.Text,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    val left = ImFormat.minutesLeft(program.endMs, now)
+                    if (now in program.startMs until program.endMs) {
+                        Text(
+                            text = stringResource(R.string.im_live_minutes_left, left),
+                            color = ImColors.TextDim,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 11.sp,
+                        )
+                    }
+                } else if (channel != null && epg.isLoadingFor(channel)) {
+                    Text(
+                        text = stringResource(R.string.im_live_loading),
+                        color = ImColors.TextDim,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+            if (program != null) {
+                Spacer(Modifier.height(4.dp))
+                val fraction = if (program.endMs > program.startMs) {
+                    ((now - program.startMs).toFloat() / (program.endMs - program.startMs).toFloat())
+                        .coerceIn(0f, 1f)
+                } else 0f
+                ImProgressBar(
+                    fraction = fraction,
+                    modifier = Modifier.width(140.dp),
+                    height = 6.dp,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ImPill(
+                    text = groupLabel,
+                    focused = focusZone == GuideZone.TOP && topIndex == TOP_GROUP,
+                    onClick = onOpenGroups,
+                    height = 30.dp,
+                )
+                ImPill(text = playlistName, height = 30.dp)
+                ImPill(text = ImFormat.shortDate(now), height = 30.dp)
+                Spacer(Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .size(35.dp)
+                        .clip(CircleShape)
+                        .background(if (focusZone == GuideZone.TOP && topIndex == TOP_SEARCH) ImColors.Accent else ImColors.Menu)
+                        .imTap(onOpenSearch),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = ImColors.Text,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(35.dp)
+                        .clip(CircleShape)
+                        .background(if (focusZone == GuideZone.TOP && topIndex == TOP_FAV) ImColors.Accent else ImColors.Menu)
+                        .imTap(onToggleFavorite),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (favorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                        contentDescription = null,
+                        tint = if (favorite) ImColors.Pink else ImColors.Text,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            val desc = program?.description?.trim()?.takeIf { it.isNotEmpty() }
+                ?: TvGuideState.epgSecondaryText(programs, now)
+            if (!desc.isNullOrBlank()) {
+                Text(
+                    text = desc,
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 13.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuideTimelineHeader(
+    now: Long,
+    windowStart: Long,
+    isTv: Boolean,
+) {
+    val date = ImFormat.guideDate(now)
+    val nowOffset = with(LocalDensity.current) {
+        (((now - windowStart).toFloat() / SLOT_MS) * ImDimens.GuideSlotWidth.toPx()).toDp()
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(30.dp)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.width(ImDimens.ChannelColumnWidth),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "‹",
+                color = ImColors.Text,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(end = 6.dp),
+            )
+            Text(
+                text = date,
+                color = ImColors.Text,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clipToBounds(),
+        ) {
+            for (slot in 0 until WINDOW_SLOTS) {
+                val label = if (slot == 0) {
+                    TvGuideState.NOW_LABEL
+                } else {
+                    ImFormat.clockTime(windowStart + slot * SLOT_MS)
+                        .removeSuffix(" a.m.").removeSuffix(" p.m.")
+                }
+                Text(
+                    text = label,
+                    color = ImColors.Text,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 14.sp,
+                    fontWeight = if (slot == 0) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .offset(x = ImDimens.GuideSlotWidth * slot)
+                        .width(ImDimens.GuideSlotWidth)
+                        .padding(start = 8.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .offset(x = nowOffset)
+                    .width(2.dp)
+                    .fillMaxHeight()
+                    .background(ImColors.Accent),
+            )
+        }
+    }
+}
+
+@Composable
+private fun GuideTvRow(
+    index: Int,
+    channel: Channel,
+    programs: List<EpgProgram>,
+    epg: EpgState,
+    now: Long,
+    windowStart: Long,
+    windowEnd: Long,
+    rowFocused: Boolean,
+    focusedProgIndex: Int,
+    active: Boolean,
+    favorite: Boolean,
+    density: androidx.compose.ui.unit.Density,
+    onClick: () -> Unit,
+) {
+    val nowOffset = with(density) {
+        (((now - windowStart).toFloat() / SLOT_MS) * ImDimens.GuideSlotWidth.toPx()).toDp()
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(ImDimens.ChannelRowHeight),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .width(ImDimens.ChannelColumnWidth)
+                .height(ImDimens.ChannelRowHeight)
+                .clip(RoundedCornerShape(ImDimens.CardRadius))
+                .background(if (rowFocused) ImColors.Accent else ImColors.ChannelRow)
+                .imTap(onClick)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = (index + 1).toString(),
+                color = if (rowFocused) ImColors.Text else ImColors.TextDim,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.width(28.dp),
+            )
+            ImLogo(
+                logoUrl = channel.logo,
+                name = channel.name,
+                modifier = Modifier
+                    .size(43.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+                letterSize = 16,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = channel.name,
+                color = ImColors.Text,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (favorite) {
+                Icon(
+                    imageVector = Icons.Filled.Star,
+                    contentDescription = null,
+                    tint = ImColors.Pink,
+                    modifier = Modifier
+                        .padding(start = 4.dp)
+                        .size(14.dp),
+                )
+            }
+            if (active) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = ImColors.Text,
+                    modifier = Modifier
+                        .padding(start = 2.dp)
+                        .size(18.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .height(ImDimens.ChannelRowHeight)
+                .clipToBounds(),
+        ) {
+            if (programs.isEmpty()) {
+                val loading = epg.isLoadingFor(channel)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(ImDimens.CardRadius))
+                        .background(ImColors.Glass)
+                        .imTap(onClick)
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = if (loading) stringResource(R.string.im_live_loading)
+                        else TvGuideState.epgCellText(channel),
+                        color = ImColors.Text,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else {
+                programs.forEachIndexed { progIndex, program ->
+                    val start = program.startMs.coerceAtLeast(windowStart)
+                    val end = program.endMs.coerceAtMost(windowEnd)
+                    val left = with(density) {
+                        (((start - windowStart).toFloat() / SLOT_MS) * ImDimens.GuideSlotWidth.toPx()).toDp()
+                    }
+                    val right = with(density) {
+                        (((end - windowStart).toFloat() / SLOT_MS) * ImDimens.GuideSlotWidth.toPx()).toDp()
+                    }
+                    val cellWidth = (right - left - 4.dp).coerceAtLeast(24.dp)
+                    val isCurrent = now >= program.startMs && now < program.endMs
+                    val cellFocused = rowFocused && focusedProgIndex == progIndex
+                    Box(
+                        modifier = Modifier
+                            .offset(x = left)
+                            .width(cellWidth)
+                            .height(ImDimens.ChannelRowHeight)
+                            .clip(RoundedCornerShape(ImDimens.CardRadius))
+                            .background(if (cellFocused) ImColors.Accent.copy(alpha = 0.35f) else ImColors.Glass)
+                            .then(
+                                when {
+                                    cellFocused -> Modifier.border(1.5.dp, ImColors.Accent, RoundedCornerShape(ImDimens.CardRadius))
+                                    isCurrent -> Modifier.border(1.dp, ImColors.Accent.copy(alpha = 0.45f), RoundedCornerShape(ImDimens.CardRadius))
+                                    else -> Modifier
+                                }
+                            )
+                            .imTap(onClick)
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(
+                            text = program.title,
+                            color = ImColors.Text,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .offset(x = nowOffset)
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .background(ImColors.Accent),
+                )
+            }
+        }
+    }
+}

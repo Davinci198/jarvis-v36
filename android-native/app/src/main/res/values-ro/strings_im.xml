@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="im_app_name">JARVIS IPTV</string>
+    <string name="im_menu_live">Live TV</string>
+    <string name="im_menu_movies">Filme</string>
+    <string name="im_menu_series">Serial TV</string>
+    <string name="im_menu_favorites">Favorite</string>
+    <string name="im_menu_history">Istoric</string>
+    <string name="im_menu_search">Căutare</string>
+    <string name="im_menu_update_playlist">Actualizează playlist</string>
+    <string name="im_menu_playlists">Manager playlisturi</string>
+    <string name="im_menu_settings">Setări</string>
+    <string name="im_menu_active_playlist">Playlist activ</string>
+    <string name="im_menu_no_playlist">Fără playlist</string>
+
+    <string name="im_group_all">Toate</string>
+    <string name="im_group_label">Grup: %1$s</string>
+    <string name="im_groups_title">Grupuri</string>
+    <string name="im_groups_manage">Administrează</string>
+    <string name="im_groups_done">Gata</string>
+    <string name="im_groups_hide_all">Ascunde toate</string>
+    <string name="im_groups_show_all">Arată toate</string>
+    <string name="im_groups_hidden">ASCUNS</string>
+    <string name="im_groups_visible">VIZIBIL</string>
+    <string name="im_groups_manage_hint">Selectează un grup pentru a-l ascunde sau afișa în lista de grupuri.</string>
+    <string name="im_groups_select_hint">Alege un grup pentru a filtra lista.</string>
+
+    <string name="im_live_minutes_left">%1$d minute rămase</string>
+    <string name="im_live_loading">Se încarcă...</string>
+    <string name="im_live_now_playing">ACUM SE REDĂ</string>
+
+    <string name="im_browse_count">%1$d titluri</string>
+    <string name="im_browse_hint_movie">Apasă OK pentru detalii.</string>
+    <string name="im_browse_hint_series">Apasă OK pentru sezoane și episoade.</string>
+    <string name="im_browse_hint_live">Apasă OK pentru a reda canalul.</string>
+    <string name="im_browse_empty_favorites">Apasă steaua pe un canal pentru a-l fixa aici.</string>
+
+    <string name="im_watch_now">Urmărește acum</string>
+    <string name="im_add_to_favorites">Adaugă la favorite</string>
+    <string name="im_remove_from_favorites">Scoate din favorite</string>
+    <string name="im_details_no_description">Nu există descriere pentru acest titlu.</string>
+    <string name="im_details_series_no_stream">Nu s-au găsit episoade redabile pentru acest serial.</string>
+    <string name="im_series_season_label">Sezonul %1$d</string>
+    <string name="im_series_seasons">Sezoane</string>
+    <string name="im_series_watch_first">Urmărește S%1$d E%2$d</string>
+    <string name="im_series_episode">Episodul %1$d</string>
+    <string name="im_series_retry">Reîncearcă</string>
+    <string name="im_series_loading">Se încarcă episoadele...</string>
+
+    <string name="im_history_title">Istoric</string>
+    <string name="im_history_empty_subtitle">Canalele pe care le redai apar aici, cele mai recente primele.</string>
+    <string name="im_history_unavailable">„%1$s” nu mai este disponibil în lista curentă.</string>
+    <string name="im_history_missing">„%1$s” nu mai există în lista curentă.</string>
+
+    <string name="im_search_title">Căutare</string>
+    <string name="im_search_placeholder">Caută canale, filme, seriale...</string>
+    <string name="im_search_empty_title">Niciun rezultat</string>
+    <string name="im_search_empty_hint">Încearcă alt nume sau schimbă filtrul de tip.</string>
+    <string name="im_search_kind_all">Toate</string>
+    <string name="im_search_kind_live">Live</string>
+    <string name="im_search_kind_vod">Filme</string>
+    <string name="im_search_kind_series">Seriale</string>
+
+    <string name="im_playlists_title">Manager playlisturi</string>
+    <string name="im_tab_add_playlist">Adaugă playlist</string>
+    <string name="im_tab_saved_lists">Liste salvate</string>
+    <string name="im_tab_active_cache">Cache activ</string>
+    <string name="im_playlists_active_source">Sursă activă</string>
+
+    <string name="im_settings_title">Setări</string>
+    <string name="im_settings_general">Limbă</string>
+    <string name="im_settings_update">Actualizare aplicație</string>
+    <string name="im_settings_groups">Vizibilitate grupuri</string>
+    <string name="im_settings_about">Despre</string>
+    <string name="im_settings_groups_hint">Alege ce grupuri sunt vizibile în Live TV, Filme și Serial TV.</string>
+    <string name="im_about_description">JARVIS IPTV — player IPTV nativ Android pentru playlisturi M3U, Xtream și Stalker MAC, cu Live TV, Filme, Seriale, ghid EPG, favorite, istoric și player intern/extern.</string>
+    <string name="im_back">Înapoi</string>
+    <string name="im_add_playlist_cta">Deschide Manager playlisturi</string>
+    <string name="im_show_password">Arată</string>
+    <string name="im_hide_password">Ascunde</string>
+    <string name="im_clear_history">Șterge</string>
+    <string name="im_detail_meta">%1$s · %2$s</string>
+    <string name="im_detail_kind_live">Live</string>
+    <string name="im_detail_kind_vod">Film</string>
+    <string name="im_detail_kind_series">Serial</string>
+    <string name="im_menu">Meniu</string>
+    <string name="im_loading">Se încarcă...</string>
+    <string name="im_tab_loading">Se încarcă playlistul...</string>
+    <string name="im_save_current">Salvează lista curentă</string>
+    <string name="im_saved_unsaved">Listă activă (nesalvată)</string>
+    <string name="im_saved_empty_none">Nu există liste salvate.</string>
+    <string name="im_saved_empty_unsaved">Apasă Salvează lista curentă pentru a o păstra.</string>
+    <string name="im_list_active">ACTIVĂ</string>
+    <string name="im_activate">Activează</string>
+    <string name="im_delete">Șterge</string>
+    <string name="im_cache_empty">Nicio sursă activă.</string>
+    <string name="im_cache_total">Total</string>
+    <string name="im_cache_live">Live</string>
+    <string name="im_cache_vod">Filme</string>
+    <string name="im_cache_series">Seriale</string>
+    <string name="im_purge_cache">Golește cache-ul</string>
+    <string name="im_settings_groups_empty">Nu există grupuri.</string>
+    <string name="im_settings_groups_live">Live TV</string>
+    <string name="im_settings_groups_vod">Filme</string>
+    <string name="im_settings_groups_series">Seriale</string>
+    <string name="im_settings_groups_show">Arată</string>
+    <string name="im_settings_groups_hide">Ascunde</string>
+    <string name="im_settings_groups_visible_count">%1$d vizibile / %2$d total</string>
+    <string name="im_about_version">Versiunea %1$s</string>
+    <string name="im_player_next">Următor: %1$s</string>
+    <string name="im_player_fps">— FPS</string>
+    <string name="im_player_full_hd">%1$dx%2$d (Full HD)</string>
+    <string name="im_player_hd">%1$dx%2$d (HD)</string>
+</resources>
