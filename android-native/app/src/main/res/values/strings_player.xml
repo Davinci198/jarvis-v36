@@ -12,7 +12,7 @@
     <string name="player_pip_requires_android8">Picture-in-Picture requires Android 8+.</string>
     <string name="player_pip_unavailable">Picture-in-Picture is not available on this device.</string>
     <string name="player_uncategorized">UNCATEGORIZED</string>
-    <string name="player_hint_episodes">← EPISODES · ↑↓ EPISODE · OK BAR · OK×2 MENU</string>
+    <string name="player_hint_episodes">← EPISODES · → SEASONS · ↑↓ EPISODE · OK BAR · OK×2 MENU</string>
     <string name="player_hint_live">← CHANNELS · → HISTORY · ↑↓ CHANNEL · OK BAR · OK×2 MENU</string>
     <string name="player_hint_default">← CHANNELS · ↑↓ CHANNEL · OK BAR · OK×2 MENU</string>
     <string name="player_pause">PAUSE</string>

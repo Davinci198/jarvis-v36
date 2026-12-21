@@ -94,6 +94,7 @@ import androidx.media3.ui.PlayerView
 import com.jarvis.iptv.data.epg.EpgState
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.seasonsForEpisodes
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.channels.ChannelFilters
 import com.jarvis.iptv.ui.channels.ChannelHistory
@@ -106,6 +107,7 @@ import com.jarvis.iptv.ui.im.ImFormat
 import com.jarvis.iptv.ui.im.ImLogo
 import com.jarvis.iptv.ui.im.ImPill
 import com.jarvis.iptv.ui.im.ImProgressBar
+import com.jarvis.iptv.ui.im.ImSeriesSidePane
 import com.jarvis.iptv.ui.im.rememberImNow
 import com.jarvis.iptv.util.JarvisLog
 import coil3.compose.SubcomposeAsyncImage
@@ -336,6 +338,31 @@ private fun PlayerContent(
     var seekHudTick by remember { mutableIntStateOf(0) }
     var channelListOpen by remember { mutableStateOf(false) }
     var historyListOpen by remember { mutableStateOf(false) }
+    var seriesPanelOpen by remember { mutableStateOf(false) }
+    var seriesPanelZoneEpisodes by remember { mutableStateOf(false) }
+    var seriesPanelSeasonIndex by remember { mutableIntStateOf(0) }
+    var seriesPanelEpisodeIndex by remember { mutableIntStateOf(0) }
+    val seriesParent = remember(channel.id, channel.kind) {
+        if (channel.kind == ChannelKind.SERIES) {
+            channel.copy(
+                name = channel.name.substringBefore(" · ").trim().ifEmpty { channel.name },
+                kind = ChannelKind.SERIES,
+                seasonNumber = null,
+                episodeNumber = null,
+            )
+        } else {
+            null
+        }
+    }
+    val seriesSeasons = remember(uiState.activeSeriesEpisodes) {
+        seasonsForEpisodes(uiState.activeSeriesEpisodes)
+    }
+    val safeSeriesSeasonIndex = seriesPanelSeasonIndex.coerceIn(0, (seriesSeasons.size - 1).coerceAtLeast(0))
+    val activeSeriesSeason = seriesSeasons.getOrNull(safeSeriesSeasonIndex)
+    val activeSeasonEpisodes = activeSeriesSeason?.episodes.orEmpty()
+    val safeSeriesEpisodeIndex = seriesPanelEpisodeIndex.coerceIn(0, (activeSeasonEpisodes.size - 1).coerceAtLeast(0))
+    val seriesEpisodeLabel = channel.name
+    val seekHudTitle = if (isSeriesEpisode) seriesEpisodeLabel else programTitle
     var pickerIndex by remember { mutableStateOf(0) }
     var pickerGroup by remember { mutableStateOf<String?>(null) }
     var pickerGroupsOpen by remember { mutableStateOf(false) }
@@ -593,6 +620,7 @@ private fun PlayerContent(
         if (isInPip) {
             channelListOpen = false
             historyListOpen = false
+            seriesPanelOpen = false
             controlsVisible = false
             seekHudVisible = false
         }
@@ -672,14 +700,28 @@ private fun PlayerContent(
     LaunchedEffect(channel.id) {
         if (channel.kind == ChannelKind.LIVE) viewModel.ensureEpg(channel)
     }
+    LaunchedEffect(channel.id) {
+        val parent = seriesParent
+        if (parent != null && uiState.activeSeriesEpisodes.isEmpty()) {
+            JarvisLog.i("PLAYER load series episodes series=${parent.seriesId ?: parent.id}")
+            viewModel.loadEpisodes(parent)
+        }
+    }
 
-    BackHandler(enabled = channelListOpen || historyListOpen) {
+    BackHandler(enabled = channelListOpen || historyListOpen || seriesPanelOpen) {
         if (channelListOpen) {
             if (pickerGroupsOpen) {
                 pickerGroupsOpen = false
             } else {
                 JarvisLog.i("PLAYER channel list close")
                 channelListOpen = false
+            }
+        } else if (seriesPanelOpen) {
+            if (seriesPanelZoneEpisodes) {
+                seriesPanelZoneEpisodes = false
+            } else {
+                JarvisLog.i("PLAYER series panel close")
+                seriesPanelOpen = false
             }
         } else {
             JarvisLog.i("PLAYER history close")
@@ -805,6 +847,31 @@ private fun PlayerContent(
         JarvisLog.i("PLAYER channel list group=${group.take(80)} channels=${next.size} index=$pickerIndex")
     }
 
+    fun openSeriesPanel() {
+        if (channel.kind != ChannelKind.SERIES) return
+        val seasons = seriesSeasons
+        seriesPanelSeasonIndex = seasons.indexOfFirst { it.seasonNumber == (channel.seasonNumber ?: seasons.firstOrNull()?.seasonNumber) }
+            .coerceAtLeast(0)
+        val eps = seasons.getOrNull(seriesPanelSeasonIndex)?.episodes.orEmpty()
+        seriesPanelEpisodeIndex = eps.indexOfFirst { it.episodeNumber == channel.episodeNumber }.coerceAtLeast(0)
+        seriesPanelZoneEpisodes = true
+        seriesPanelOpen = true
+        channelListOpen = false
+        historyListOpen = false
+        controlsVisible = false
+        seekHudVisible = false
+        interactionTick += 1
+        JarvisLog.i(
+            "PLAYER series panel open seasons=${seasons.size} season=${channel.seasonNumber} " +
+                "episode=${channel.episodeNumber}"
+        )
+    }
+
+    fun closeSeriesPanel() {
+        JarvisLog.i("PLAYER series panel close")
+        seriesPanelOpen = false
+    }
+
     fun openHistoryList() {
         if (channel.kind != ChannelKind.LIVE) return
         val currentIndex = historyChannels.indexOfFirst { it.id == channel.id }
@@ -828,6 +895,7 @@ private fun PlayerContent(
         channelListOpen = false
         pickerGroupsOpen = false
         historyListOpen = false
+        seriesPanelOpen = false
         controlsVisible = false
         if (target.id != channel.id) {
             viewModel.playChannel(target)
@@ -1021,6 +1089,69 @@ private fun PlayerContent(
                     return@onPreviewKeyEvent true
                 }
 
+                if (!isInPip && isFullscreen && seriesPanelOpen) {
+                    if (action == KeyEvent.ACTION_DOWN) {
+                        when {
+                            isUp -> {
+                                if (seriesPanelZoneEpisodes) {
+                                    if (safeSeriesEpisodeIndex > 0) seriesPanelEpisodeIndex = safeSeriesEpisodeIndex - 1
+                                } else if (safeSeriesSeasonIndex > 0) {
+                                    seriesPanelSeasonIndex = safeSeriesSeasonIndex - 1
+                                    seriesPanelEpisodeIndex = 0
+                                }
+                            }
+
+                            isDown -> {
+                                if (seriesPanelZoneEpisodes) {
+                                    if (safeSeriesEpisodeIndex < activeSeasonEpisodes.lastIndex) {
+                                        seriesPanelEpisodeIndex = safeSeriesEpisodeIndex + 1
+                                    }
+                                } else if (safeSeriesSeasonIndex < seriesSeasons.lastIndex) {
+                                    seriesPanelSeasonIndex = safeSeriesSeasonIndex + 1
+                                    seriesPanelEpisodeIndex = 0
+                                }
+                            }
+
+                            isRight -> {
+                                if (!seriesPanelZoneEpisodes && activeSeasonEpisodes.isNotEmpty()) {
+                                    seriesPanelZoneEpisodes = true
+                                    seriesPanelEpisodeIndex = 0
+                                }
+                            }
+
+                            isLeft -> {
+                                if (seriesPanelZoneEpisodes) {
+                                    seriesPanelZoneEpisodes = false
+                                } else {
+                                    closeSeriesPanel()
+                                }
+                            }
+
+                            isCenterKey -> {
+                                if (native.repeatCount == 0) {
+                                    if (!seriesPanelZoneEpisodes) {
+                                        if (activeSeasonEpisodes.isNotEmpty()) {
+                                            seriesPanelZoneEpisodes = true
+                                            seriesPanelEpisodeIndex = 0
+                                        }
+                                    } else {
+                                        activeSeasonEpisodes.getOrNull(safeSeriesEpisodeIndex)?.let { episode ->
+                                            selectChannel(episode.channel)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (action == KeyEvent.ACTION_UP && isBackKey) {
+                        if (seriesPanelZoneEpisodes) {
+                            seriesPanelZoneEpisodes = false
+                        } else {
+                            closeSeriesPanel()
+                        }
+                    }
+                    return@onPreviewKeyEvent true
+                }
+
                 if (!isInPip && isFullscreen && historyListOpen) {
                     if (action == KeyEvent.ACTION_DOWN) {
                         when {
@@ -1121,7 +1252,7 @@ private fun PlayerContent(
                         }
 
                         isRight -> {
-                            openHistoryList()
+                            if (isSeriesEpisode) openSeriesPanel() else openHistoryList()
                             return@onPreviewKeyEvent true
                         }
                     }
@@ -1194,17 +1325,18 @@ private fun PlayerContent(
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
-            if (seekHudVisible && !controlsVisible && !channelListOpen && !historyListOpen) {
+            if (seekHudVisible && !controlsVisible && !channelListOpen && !historyListOpen && !seriesPanelOpen) {
                 PlayerSeekHud(
                     positionMs = positionMs,
                     durationMs = durationMs,
+                    title = seekHudTitle,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(start = 48.dp, end = 110.dp)
-                        .padding(top = 20.dp),
+                        .padding(start = 18.dp, end = 140.dp)
+                        .padding(top = 18.dp),
                 )
             }
-            if (!controlsVisible && !channelListOpen && !historyListOpen && !seekHudVisible) {
+            if (!controlsVisible && !channelListOpen && !historyListOpen && !seriesPanelOpen) {
                 PlayerClockPill(
                     nowMs = now,
                     modifier = Modifier
@@ -1386,7 +1518,7 @@ private fun PlayerContent(
                                 channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
                                 onReload = { reloadStream() },
                                 onPip = { enterPip() },
-                                onChannels = { openChannelList() },
+                                onChannels = { if (isSeriesEpisode) openSeriesPanel() else openChannelList() },
                                 onHistory = { openHistoryList() },
                                 onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
                             )
@@ -1406,7 +1538,7 @@ private fun PlayerContent(
                             channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
                             onReload = { reloadStream() },
                             onPip = { enterPip() },
-                            onChannels = { openChannelList() },
+                            onChannels = { if (isSeriesEpisode) openSeriesPanel() else openChannelList() },
                             onHistory = { openHistoryList() },
                             onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
                             modifier = Modifier.fillMaxWidth(),
@@ -1561,6 +1693,41 @@ private fun PlayerContent(
                         )
                     }
                 }
+            }
+            if (seriesPanelOpen) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(Color.Black.copy(alpha = 0.45f)),
+                )
+                ImSeriesSidePane(
+                    series = seriesParent,
+                    seasons = seriesSeasons,
+                    episodes = activeSeasonEpisodes,
+                    seasonIndex = safeSeriesSeasonIndex,
+                    episodeIndex = safeSeriesEpisodeIndex,
+                    loading = false,
+                    error = null,
+                    seasonsFocused = !seriesPanelZoneEpisodes,
+                    episodesFocused = seriesPanelZoneEpisodes,
+                    onRetry = {},
+                    onSeasonTap = { index ->
+                        seriesPanelSeasonIndex = index
+                        seriesPanelEpisodeIndex = 0
+                        seriesPanelZoneEpisodes = false
+                    },
+                    onEpisodeTap = { index ->
+                        activeSeasonEpisodes.getOrNull(index)?.let { episode ->
+                            selectChannel(episode.channel)
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .fillMaxWidth(if (isWidePlayer) 0.6f else 0.92f)
+                        .widthIn(max = 460.dp)
+                        .padding(12.dp),
+                )
             }
             if (channelListOpen) {
                 Box(
@@ -1767,37 +1934,53 @@ private fun PlayerContent(
 private fun PlayerSeekHud(
     positionMs: Long,
     durationMs: Long,
+    title: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val fraction = PlayerSeek.progress(positionMs, durationMs)
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(ImColors.Dialog)
             .border(1.dp, ImColors.Outline, RoundedCornerShape(18.dp))
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-        Text(
-            text = PlayerSeek.formatTime(positionMs),
-            color = ImColors.Accent,
-            fontFamily = FontFamily.SansSerif,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-        )
-        ImProgressBar(
-            fraction = fraction,
-            modifier = Modifier.weight(1f),
-            height = 6.dp,
-        )
-        Text(
-            text = if (durationMs > 0L) PlayerSeek.formatTime(durationMs) else "--:--",
-            color = ImColors.TextDim,
-            fontFamily = FontFamily.SansSerif,
-            fontSize = 13.sp,
-        )
+        if (!title.isNullOrBlank()) {
+            Text(
+                text = title,
+                color = ImColors.Text,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = PlayerSeek.formatTime(positionMs),
+                color = ImColors.Accent,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            ImProgressBar(
+                fraction = fraction,
+                modifier = Modifier.weight(1f),
+                height = 6.dp,
+            )
+            Text(
+                text = if (durationMs > 0L) PlayerSeek.formatTime(durationMs) else "--:--",
+                color = ImColors.TextDim,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 13.sp,
+            )
+        }
     }
 }
 
@@ -2700,30 +2883,19 @@ private fun PlayerOverlayIconRow(
 
 @Composable
 private fun PlayerClockPill(nowMs: Long, modifier: Modifier = Modifier) {
-    Row(
+    Text(
+        text = ImFormat.clockTime24(nowMs),
+        color = ImColors.Text,
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
         modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color(0xB313161B))
-            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(50))
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_clock),
-            contentDescription = null,
-            tint = ImColors.Text,
-            modifier = Modifier.size(15.dp),
-        )
-        Text(
-            text = ImFormat.clockDateTime(nowMs),
-            color = ImColors.Text,
-            fontFamily = FontFamily.SansSerif,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-        )
-    }
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xCC13161B))
+            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    )
 }
 
 @Composable

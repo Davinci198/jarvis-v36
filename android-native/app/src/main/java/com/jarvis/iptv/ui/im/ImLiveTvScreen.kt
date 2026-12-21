@@ -621,7 +621,7 @@ private fun GuideInfoPane(
                     modifier = Modifier.weight(1f),
                 )
                 ImPill(
-                    text = ImFormat.clockDateTime(now),
+                    text = ImFormat.clockTime24(now),
                     height = 28.dp,
                     textSize = 11,
                 )

@@ -12,7 +12,7 @@
     <string name="player_pip_requires_android8">Picture-in-Picture necesită Android 8+.</string>
     <string name="player_pip_unavailable">Picture-in-Picture nu este disponibil pe acest dispozitiv.</string>
     <string name="player_uncategorized">NECATEGORISIT</string>
-    <string name="player_hint_episodes">← EPISOADE · ↑↓ EPISOD · OK BARĂ · OK×2 MENIU</string>
+    <string name="player_hint_episodes">← EPISOADE · → SEZOANE · ↑↓ EPISOD · OK BARĂ · OK×2 MENIU</string>
     <string name="player_hint_live">← CANALE · → ISTORIC · ↑↓ CANAL · OK BARĂ · OK×2 MENIU</string>
     <string name="player_hint_default">← CANALE · ↑↓ CANAL · OK BARĂ · OK×2 MENIU</string>
     <string name="player_pause">PAUZĂ</string>

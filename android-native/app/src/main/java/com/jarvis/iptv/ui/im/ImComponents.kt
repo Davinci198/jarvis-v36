@@ -75,6 +75,16 @@ object ImFormat {
         return String.format(Locale.US, "%02d:%02d %s", hour12, minute, suffix)
     }
 
+    fun clockTime24(nowMs: Long): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        return String.format(
+            Locale.US,
+            "%02d:%02d",
+            cal.get(Calendar.HOUR_OF_DAY),
+            cal.get(Calendar.MINUTE),
+        )
+    }
+
     fun guideDate(nowMs: Long): String =
         SimpleDateFormat("EEE, d MMM yyyy", locale()).format(Date(nowMs))
 
