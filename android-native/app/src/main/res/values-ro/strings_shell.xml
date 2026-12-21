@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- JarvisApp: JarvisTab short labels -->
+    <string name="shell_tab_label_live">LIVE</string>
+    <string name="shell_tab_label_vod">VOD</string>
+    <string name="shell_tab_label_series">SERIES</string>
+    <string name="shell_tab_label_history">ISTORIC</string>
+    <string name="shell_tab_label_favs">FAVORITE</string>
+    <string name="shell_tab_label_src">SETĂRI</string>
+    <!-- JarvisApp: JarvisTab screen titles -->
+    <string name="shell_tab_title_live">CANALE LIVE</string>
+    <string name="shell_tab_title_vod">BIBLIOTECĂ VOD</string>
+    <string name="shell_tab_title_series">SERIALE</string>
+    <string name="shell_tab_title_history">ISTORIC</string>
+    <string name="shell_tab_title_favs">FAVORITE FIXATE</string>
+    <string name="shell_tab_title_src">SURSE</string>
+    <!-- JarvisApp: player placeholder -->
+    <string name="shell_player_title">JARVIS // PLAYER</string>
+    <string name="shell_player_meta">%1$s · %2$s</string>
+    <string name="shell_player_uncategorized">NECATEGORISIT</string>
+    <string name="shell_player_none">NICIUN CANAL SELECTAT</string>
+    <string name="shell_player_back">← ÎNAPOI</string>
+    <!-- CategoryPanel: header -->
+    <string name="shell_panel_header_menu">OPȚIUNI GRUP</string>
+    <string name="shell_panel_header_manage">ASCUNDE GRUPURI</string>
+    <string name="shell_section_title_live">LIVE</string>
+    <string name="shell_section_title_vod">VOD</string>
+    <string name="shell_section_title_series">SERIALE</string>
+    <string name="shell_section_title_history">ISTORIC</string>
+    <string name="shell_section_title_favs">FAVORITE</string>
+    <string name="shell_section_title_src">SETĂRI</string>
+    <string name="shell_section_subtitle_live">JARVIS // NAVIGARE &amp; GRUPURI</string>
+    <string name="shell_section_subtitle_menu">JARVIS // MENIU GRUP</string>
+    <string name="shell_section_subtitle_manage">JARVIS // GESTIUNE GRUPURI</string>
+    <string name="shell_section_subtitle_vod">JARVIS // GRUPURI VOD</string>
+    <string name="shell_section_subtitle_series">JARVIS // GRUPURI SERIALE</string>
+    <string name="shell_section_subtitle_history">JARVIS // ISTORIC VIZUALIZARE</string>
+    <string name="shell_section_subtitle_favs">JARVIS // CANALE FAVORITE</string>
+    <string name="shell_section_subtitle_src">JARVIS // SURSE &amp; LISTE SALVATE</string>
+    <string name="shell_sections_label">SECȚIUNI</string>
+    <string name="shell_menu_header_group">GRUP SELECTAT</string>
+    <!-- CategoryPanel: manage rows -->
+    <string name="shell_manage_done">✓ GATA</string>
+    <string name="shell_manage_hide_selected">⊘ ASCUNDE SELECȚIA (%1$d)</string>
+    <string name="shell_manage_show_selected">✓ ARATĂ SELECȚIA (%1$d)</string>
+    <string name="shell_manage_hide_all">⊘ ASCUNDE TOATE</string>
+    <string name="shell_manage_show_all">✓ ARATĂ TOATE</string>
+    <string name="shell_badge_hidden">ASCUNS</string>
+    <string name="shell_badge_visible">VIZIBIL</string>
+    <string name="shell_manage_entry_hidden">☑ GESTIONEAZĂ GRUPURI · %1$d ascunse</string>
+    <string name="shell_manage_entry">☑ GESTIONEAZĂ GRUPURI</string>
+    <!-- CategoryPanel: empty states -->
+    <string name="shell_history_title">ISTORIC VIZUALIZARE</string>
+    <string name="shell_history_detail">%1$d canale vizualizate recent</string>
+    <string name="shell_history_hint">Apasă OK pentru a deschide ISTORIC.</string>
+    <string name="shell_favs_title">CANALE FAVORITE</string>
+    <string name="shell_favs_detail">%1$d canale fixate</string>
+    <string name="shell_favs_hint">Apasă OK pentru a deschide FAVS.</string>
+    <string name="shell_src_title">SURSE &amp; LISTE SALVATE</string>
+    <string name="shell_src_detail">M3U / Xtream / Stalker</string>
+    <string name="shell_src_hint">Apasă OK pentru a deschide SRC.</string>
+    <!-- CategoryPanel: footer key hints -->
+    <string name="shell_hint_menu">↑↓ NAVIGHEAZĂ · OK ALEGE · BACK ÎNAPOI</string>
+    <string name="shell_hint_manage">OK BIFEAZĂ · ↑↓ NAVIGHEAZĂ · BACK GATA</string>
+    <string name="shell_hint_sections">←→ SECȚIUNI · OK/DOWN DESCHIDE · BACK ÎNCHIDE</string>
+    <string name="shell_hint_groups">←→ SECȚIUNI · ↑↓ GRUPE · OK MENIU · ȚINE APĂSAT = SELECȚIE MULTIPLĂ</string>
+    <!-- CategoryPanel: group menu actions -->
+    <string name="shell_action_open">▶ DESCHIDE GRUPUL</string>
+    <string name="shell_action_show">✓ ARATĂ GRUPUL</string>
+    <string name="shell_action_hide">⊘ ASCUNDE GRUPUL</string>
+    <string name="shell_action_multi">☑ ASCUNDE MAI MULTE...</string>
+    <string name="shell_action_hide_all">⊘ ASCUNDE TOATE GRUPURILE</string>
+    <string name="shell_action_show_all">✓ ARATĂ TOATE GRUPURILE</string>
+    <string name="shell_action_cancel">✕ ANULEAZĂ</string>
+    <!-- CategoryPanel: group and tab labels -->
+    <string name="shell_group_all">TOATE</string>
+    <string name="shell_group_uncategorized">NECATEGORISIT</string>
+    <string name="shell_tab_chip_live">LIVE</string>
+    <string name="shell_tab_chip_vod">VOD</string>
+    <string name="shell_tab_chip_series">SERIALE</string>
+    <string name="shell_tab_chip_history">ISTORIC</string>
+    <string name="shell_tab_chip_favs">★FAVORITE</string>
+    <string name="shell_tab_chip_src">SETĂRI</string>
+</resources>

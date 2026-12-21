@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_toast_file_read_failed">The M3U file could not be read.</string>
+    <string name="settings_toast_no_file_picker">There is no file picker on this device.</string>
+
+    <string name="settings_update_title">APP UPDATE</string>
+    <string name="settings_update_installed_version">Installed version: %1$s</string>
+    <string name="settings_update_available">Update available: v%1$s (%2$d)</string>
+    <string name="settings_update_install_permission_hint">Installation requires the “Install unknown apps” permission for JARVIS.</string>
+    <string name="settings_update_downloading">DOWNLOADING... %1$d%%</string>
+    <string name="settings_update_now">UPDATE NOW</string>
+    <string name="settings_update_checking">CHECKING...</string>
+    <string name="settings_update_check">CHECK FOR UPDATES</string>
+
+    <string name="settings_list_name_label">LIST NAME (OPTIONAL)</string>
+    <string name="settings_list_name_placeholder">e.g.: Netflix / Digi / Test</string>
+    <string name="settings_list_name_hint">When loading, the list is saved automatically with this name. If empty, it gets an automatic name (List 1, List 2...). The same name updates the existing list.</string>
+    <string name="settings_saved_lists_title">SAVED LISTS</string>
+    <string name="settings_save_current">SAVE CURRENT</string>
+    <string name="settings_save_named">SAVE “%1$s”</string>
+    <string name="settings_active_list_name">Active list</string>
+    <string name="settings_saved_lists_empty_none">No saved lists. Load an M3U, Xtream or Stalker source — it is saved automatically with the name from the LIST NAME field.</string>
+    <string name="settings_saved_lists_empty_active_unsaved">The active list is not yet saved with a name. Press SAVE CURRENT to keep it in SAVED LISTS.</string>
+    <string name="settings_list_active_badge">● ACTIVE</string>
+    <string name="settings_channel_count">%1$d channels</string>
+    <string name="settings_activate">ACTIVATE</string>
+    <string name="settings_delete">DELETE</string>
+
+    <string name="settings_header_title">JARVIS // SETTINGS</string>
+    <string name="settings_header_subtitle">SOURCES &amp; SAVED LISTS · M3U / XTREAM / STALKER MAC</string>
+
+    <string name="settings_active_cache_title">ACTIVE CACHE</string>
+    <string name="settings_active_cache_empty">NO ACTIVE SOURCE — INJECT BELOW</string>
+    <string name="settings_stat_total">TOTAL</string>
+    <string name="settings_stat_series">SERIES</string>
+    <string name="settings_purge_cache">PURGE CACHE</string>
+
+    <string name="settings_m3u_playlist_url_label">M3U PLAYLIST URL</string>
+    <string name="settings_m3u_mac_optional_label">MAC ADDRESS (OPTIONAL FOR M3U WITH MAC)</string>
+    <string name="settings_mac_invalid">Invalid MAC (format AA:BB:CC:DD:EE:FF)</string>
+    <string name="settings_m3u_mac_hint">M3U from URL loads directly into the app. Fill in the MAC only if the link is “M3U with MAC” (portal/MAG); otherwise leave it empty.</string>
+    <string name="settings_load_url">LOAD URL</string>
+    <string name="settings_select_local_m3u">SELECT LOCAL .M3U FILE</string>
+    <string name="settings_or">OR</string>
+
+    <string name="settings_xtream_host_label">XTREAM HOST</string>
+    <string name="settings_username_label">USERNAME</string>
+    <string name="settings_username_placeholder">user</string>
+    <string name="settings_password_label">PASSWORD</string>
+    <string name="settings_xtream_credentials_hint">Access credentials stay only on this device, encrypted.</string>
+    <string name="settings_sync_xtream">SYNC XTREAM</string>
+
+    <string name="settings_stalker_portal_label">STALKER PORTAL URL</string>
+    <string name="settings_stalker_mac_label">MAC ADDRESS</string>
+    <string name="settings_stalker_hint">The MAG/Stalker portal authenticates with the MAC address (portal.php / server/load.php). The MAC address is sent only to the portal you chose.</string>
+    <string name="settings_sync_stalker">SYNC STALKER</string>
+
+    <string name="settings_source_m3u_url">M3U · %1$s</string>
+    <string name="settings_source_m3u_file">M3U · LOCAL FILE</string>
+    <string name="settings_source_xtream_masked">XTREAM · %1$s</string>
+    <string name="settings_source_stalker_masked">STALKER · %1$s · %2$s</string>
+    <string name="settings_source_xtream_full">XTREAM · %1$s@%2$s</string>
+    <string name="settings_source_stalker_full">STALKER · %1$s @ %2$s</string>
+</resources>

@@ -23,6 +23,7 @@ import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.data.remote.XtreamRemote
 import com.jarvis.iptv.data.remote.magHeadersFor
 import com.jarvis.iptv.data.storage.SourceStorage
+import com.jarvis.iptv.util.AppMessages
 import com.jarvis.iptv.util.JarvisLog
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -159,7 +160,7 @@ class SourceRepository(
         val content = m3u.fetch(url, effectiveMac)
         val channels = M3uParser.parse(content)
         if (channels.isEmpty()) {
-            throw IllegalStateException("Playlist-ul M3U nu conține niciun canal.")
+            throw IllegalStateException(AppMessages.t("The M3U playlist contains no channels.", "Playlist-ul M3U nu conține niciun canal."))
         }
         JarvisLog.i("REPO M3U parsed channels=${channels.size}")
         val source = SourceConfig.M3uUrl(
@@ -174,7 +175,7 @@ class SourceRepository(
         JarvisLog.i("REPO loadM3uRaw start chars=${content.length}")
         val channels = M3uParser.parse(content)
         if (channels.isEmpty()) {
-            throw IllegalStateException("Fișierul nu conține canale M3U valide (#EXTINF + URL).")
+            throw IllegalStateException(AppMessages.t("The file contains no valid M3U channels (#EXTINF + URL).", "Fișierul nu conține canale M3U valide (#EXTINF + URL)."))
         }
         JarvisLog.i("REPO M3U file parsed channels=${channels.size}")
         val source = SourceConfig.M3uFile(
@@ -213,9 +214,9 @@ class SourceRepository(
             val warning = loaded.warnings.firstOrNull()
             throw IllegalStateException(
                 if (warning != null) {
-                    "Portalul nu a returnat canale: $warning"
+                    AppMessages.t("The portal returned no channels: $warning", "Portalul nu a returnat canale: $warning")
                 } else {
-                    "Portalul nu a returnat niciun canal pentru acest MAC."
+                    AppMessages.t("The portal returned no channels for this MAC.", "Portalul nu a returnat niciun canal pentru acest MAC.")
                 }
             )
         }
@@ -267,7 +268,7 @@ class SourceRepository(
             val source = _state.value.source
             if (source !is SourceConfig.Stalker) {
                 JarvisLog.w("REPO resolveStream failed: Stalker source not active")
-                throw IllegalStateException("Sursa Stalker nu este activă — reîncarcă portalul din SRC.")
+                throw IllegalStateException(AppMessages.t("The Stalker source is not active — reload the portal from SRC.", "Sursa Stalker nu este activă — reîncarcă portalul din SRC."))
             }
             val resolved = stalker.resolveLink(
                 source.portal,
@@ -278,24 +279,24 @@ class SourceRepository(
             )
             if (resolved.isBlank()) {
                 JarvisLog.w("REPO resolveStream failed: blank Stalker link")
-                throw IllegalStateException("Portalul nu a returnat un link de redare.")
+                throw IllegalStateException(AppMessages.t("The portal did not return a playback link.", "Portalul nu a returnat un link de redare."))
             }
             JarvisLog.i("REPO resolveStream Stalker link=${UrlSafety.maskUrl(resolved)}")
             return resolved
         }
         if (channel.kind == ChannelKind.SERIES) {
             JarvisLog.w("REPO resolveStream failed: series without episodes")
-            throw IllegalStateException("Serialul nu are episoade disponibile.")
+            throw IllegalStateException(AppMessages.t("The series has no available episodes.", "Serialul nu are episoade disponibile."))
         }
         JarvisLog.w("REPO resolveStream failed: no URL/cmd")
-        throw IllegalStateException("Canalul nu are un stream valid.")
+        throw IllegalStateException(AppMessages.t("The channel does not have a valid stream.", "Canalul nu are un stream valid."))
     }
 
     suspend fun loadEpisodes(series: Channel): List<SeriesEpisode> {
         val seriesId = seriesIdOf(series)
         if (seriesId.isEmpty()) {
             JarvisLog.w("REPO loadEpisodes failed: series without id id=${series.id}")
-            throw IllegalStateException("Serialul nu are un ID valid.")
+            throw IllegalStateException(AppMessages.t("The series does not have a valid ID.", "Serialul nu are un ID valid."))
         }
         val source = _state.value.source
         JarvisLog.i(
@@ -305,7 +306,7 @@ class SourceRepository(
         val episodes = when (source) {
             is SourceConfig.Stalker -> {
                 if (!series.stalker) {
-                    throw IllegalStateException("Serialul nu aparține sursei Stalker active.")
+                    throw IllegalStateException(AppMessages.t("The series does not belong to the active Stalker source.", "Serialul nu aparține sursei Stalker active."))
                 }
                 val seasons = stalker.loadSeasons(source.portal, source.mac, seriesId)
                 seasons.flatMap { season ->
@@ -363,7 +364,7 @@ class SourceRepository(
                 }
             }
 
-            else -> throw IllegalStateException("Sursa activă nu are seriale cu episoade.")
+            else -> throw IllegalStateException(AppMessages.t("The active source has no series with episodes.", "Sursa activă nu are seriale cu episoade."))
         }
         JarvisLog.i("REPO loadEpisodes done series=${series.id} count=${episodes.size}")
         return episodes
@@ -467,7 +468,7 @@ class SourceRepository(
         val state = _state.value
         val source = state.source
         if (source == null || state.channels.isEmpty()) {
-            return@withLock Result.failure(IllegalStateException("Nu există o sursă activă de salvat."))
+            return@withLock Result.failure(IllegalStateException(AppMessages.t("There is no active source to save.", "Nu există o sursă activă de salvat.")))
         }
         try {
             val updated = saveListEntry(
@@ -491,15 +492,15 @@ class SourceRepository(
     suspend fun activateSavedList(id: String): Result<Unit> = sourceMutex.withLock {
         val state = _state.value
         val list = state.savedLists.firstOrNull { it.id == id }
-            ?: return@withLock Result.failure(IllegalStateException("Lista salvată nu există."))
+            ?: return@withLock Result.failure(IllegalStateException(AppMessages.t("The saved list does not exist.", "Lista salvată nu există.")))
         JarvisLog.i("REPO activateSavedList id=$id")
         try {
             val stored = storage.loadListChannels(list)
                 ?: return@withLock Result.failure(
-                    IllegalStateException("Fișierul listei salvate nu a putut fi citit.")
+                    IllegalStateException(AppMessages.t("The saved list file could not be read.", "Fișierul listei salvate nu a putut fi citit."))
                 )
             if (stored.channels.isEmpty()) {
-                return@withLock Result.failure(IllegalStateException("Lista salvată nu conține canale."))
+                return@withLock Result.failure(IllegalStateException(AppMessages.t("The saved list contains no channels.", "Lista salvată nu conține canale.")))
             }
             storage.saveChannels(list.source, stored.channels, stored.groups)
             storage.saveSource(list.source)
@@ -525,7 +526,7 @@ class SourceRepository(
     suspend fun deleteSavedList(id: String): Result<Unit> = sourceMutex.withLock {
         val state = _state.value
         val list = state.savedLists.firstOrNull { it.id == id }
-            ?: return@withLock Result.failure(IllegalStateException("Lista salvată nu există."))
+            ?: return@withLock Result.failure(IllegalStateException(AppMessages.t("The saved list does not exist.", "Lista salvată nu există.")))
         JarvisLog.i("REPO deleteSavedList id=$id")
         try {
             val updated = state.savedLists.filterNot { it.id == id }
@@ -718,7 +719,7 @@ class SourceRepository(
             _state.update { it.copy(loading = false) }
             throw error
         } catch (error: Exception) {
-            val message = error.message ?: "Încărcarea sursei a eșuat."
+            val message = error.message ?: AppMessages.t("Failed to load the source.", "Încărcarea sursei a eșuat.")
             JarvisLog.e("REPO load $label failed", error)
             _state.update { it.copy(loading = false, error = message) }
             Result.failure(error)

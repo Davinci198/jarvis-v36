@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- JarvisApp: JarvisTab short labels -->
+    <string name="shell_tab_label_live">LIVE</string>
+    <string name="shell_tab_label_vod">VOD</string>
+    <string name="shell_tab_label_series">SERIES</string>
+    <string name="shell_tab_label_history">HISTORY</string>
+    <string name="shell_tab_label_favs">FAVS</string>
+    <string name="shell_tab_label_src">SRC</string>
+    <!-- JarvisApp: JarvisTab screen titles -->
+    <string name="shell_tab_title_live">LIVE FEED</string>
+    <string name="shell_tab_title_vod">VOD LIBRARY</string>
+    <string name="shell_tab_title_series">SERIES</string>
+    <string name="shell_tab_title_history">HISTORY</string>
+    <string name="shell_tab_title_favs">PINNED FAVS</string>
+    <string name="shell_tab_title_src">SOURCES</string>
+    <!-- JarvisApp: player placeholder -->
+    <string name="shell_player_title">JARVIS // PLAYER</string>
+    <string name="shell_player_meta">%1$s · %2$s</string>
+    <string name="shell_player_uncategorized">UNCATEGORIZED</string>
+    <string name="shell_player_none">NO CHANNEL SELECTED</string>
+    <string name="shell_player_back">← RETURN</string>
+    <!-- CategoryPanel: header -->
+    <string name="shell_panel_header_menu">GROUP OPTIONS</string>
+    <string name="shell_panel_header_manage">HIDE GROUPS</string>
+    <string name="shell_section_title_live">LIVE</string>
+    <string name="shell_section_title_vod">VOD</string>
+    <string name="shell_section_title_series">SERIES</string>
+    <string name="shell_section_title_history">HISTORY</string>
+    <string name="shell_section_title_favs">FAVORITES</string>
+    <string name="shell_section_title_src">SETTINGS</string>
+    <string name="shell_section_subtitle_live">JARVIS // NAVIGATION &amp; GROUPS</string>
+    <string name="shell_section_subtitle_menu">JARVIS // GROUP MENU</string>
+    <string name="shell_section_subtitle_manage">JARVIS // MANAGE GROUPS</string>
+    <string name="shell_section_subtitle_vod">JARVIS // VOD GROUPS</string>
+    <string name="shell_section_subtitle_series">JARVIS // SERIES GROUPS</string>
+    <string name="shell_section_subtitle_history">JARVIS // VIEW HISTORY</string>
+    <string name="shell_section_subtitle_favs">JARVIS // FAVORITE CHANNELS</string>
+    <string name="shell_section_subtitle_src">JARVIS // SOURCES &amp; SAVED LISTS</string>
+    <string name="shell_sections_label">SECTIONS</string>
+    <string name="shell_menu_header_group">SELECTED GROUP</string>
+    <!-- CategoryPanel: manage rows -->
+    <string name="shell_manage_done">✓ DONE</string>
+    <string name="shell_manage_hide_selected">⊘ HIDE SELECTED (%1$d)</string>
+    <string name="shell_manage_show_selected">✓ SHOW SELECTED (%1$d)</string>
+    <string name="shell_manage_hide_all">⊘ HIDE ALL</string>
+    <string name="shell_manage_show_all">✓ SHOW ALL</string>
+    <string name="shell_badge_hidden">HIDDEN</string>
+    <string name="shell_badge_visible">VISIBLE</string>
+    <string name="shell_manage_entry_hidden">☑ MANAGE GROUPS · %1$d hidden</string>
+    <string name="shell_manage_entry">☑ MANAGE GROUPS</string>
+    <!-- CategoryPanel: empty states -->
+    <string name="shell_history_title">VIEWING HISTORY</string>
+    <string name="shell_history_detail">%1$d recently viewed channels</string>
+    <string name="shell_history_hint">Press OK to open HISTORY.</string>
+    <string name="shell_favs_title">FAVORITE CHANNELS</string>
+    <string name="shell_favs_detail">%1$d pinned channels</string>
+    <string name="shell_favs_hint">Press OK to open FAVS.</string>
+    <string name="shell_src_title">SOURCES &amp; SAVED LISTS</string>
+    <string name="shell_src_detail">M3U / Xtream / Stalker</string>
+    <string name="shell_src_hint">Press OK to open SRC.</string>
+    <!-- CategoryPanel: footer key hints -->
+    <string name="shell_hint_menu">↑↓ NAVIGATE · OK SELECT · BACK RETURN</string>
+    <string name="shell_hint_manage">OK CHECK · ↑↓ NAVIGATE · BACK DONE</string>
+    <string name="shell_hint_sections">←→ SECTIONS · OK/DOWN OPEN · BACK CLOSE</string>
+    <string name="shell_hint_groups">←→ SECTIONS · ↑↓ GROUPS · OK MENU · HOLD = MULTI-SELECT</string>
+    <!-- CategoryPanel: group menu actions -->
+    <string name="shell_action_open">▶ OPEN GROUP</string>
+    <string name="shell_action_show">✓ SHOW GROUP</string>
+    <string name="shell_action_hide">⊘ HIDE GROUP</string>
+    <string name="shell_action_multi">☑ HIDE MORE...</string>
+    <string name="shell_action_hide_all">⊘ HIDE ALL GROUPS</string>
+    <string name="shell_action_show_all">✓ SHOW ALL GROUPS</string>
+    <string name="shell_action_cancel">✕ CANCEL</string>
+    <!-- CategoryPanel: group and tab labels -->
+    <string name="shell_group_all">ALL</string>
+    <string name="shell_group_uncategorized">UNCATEGORIZED</string>
+    <string name="shell_tab_chip_live">LIVE</string>
+    <string name="shell_tab_chip_vod">VOD</string>
+    <string name="shell_tab_chip_series">SERIES</string>
+    <string name="shell_tab_chip_history">HISTORY</string>
+    <string name="shell_tab_chip_favs">★FAVS</string>
+    <string name="shell_tab_chip_src">SETTINGS</string>
+</resources>

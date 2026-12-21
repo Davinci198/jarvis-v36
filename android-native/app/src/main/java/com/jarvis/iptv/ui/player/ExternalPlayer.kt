@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.jarvis.iptv.R
 import com.jarvis.iptv.util.JarvisLog
 
 object ExternalPlayer {
@@ -13,7 +14,6 @@ object ExternalPlayer {
     private const val VLC_PLAYER_ACTIVITY = "org.videolan.vlc.gui.video.VideoPlayerActivity"
     private const val VLC_EXTRA_ITEM_LOCATION = "item_location"
     private const val VLC_EXTRA_TITLE = "title"
-    private const val CHOOSER_TITLE = "Alege player"
 
     fun openInVlc(context: Context, url: String, title: String = ""): Boolean {
         if (url.isBlank()) {
@@ -70,7 +70,7 @@ object ExternalPlayer {
             return false
         }
         JarvisLog.i("PLAYER chooser try url=${PlayerUrls.maskStreamUrl(url)}")
-        val chooser = Intent.createChooser(viewIntent(url), CHOOSER_TITLE).apply {
+        val chooser = Intent.createChooser(viewIntent(url), context.getString(R.string.player_choose_player)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val launched = start(context, chooser)

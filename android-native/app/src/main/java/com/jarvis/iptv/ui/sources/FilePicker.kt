@@ -2,6 +2,7 @@ package com.jarvis.iptv.ui.sources
 
 import android.content.Context
 import android.net.Uri
+import com.jarvis.iptv.util.AppMessages
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -19,10 +20,27 @@ suspend fun readM3uUri(context: Context, uri: Uri): String = withContext(Dispatc
     val input = try {
         context.contentResolver.openInputStream(uri)
     } catch (error: SecurityException) {
-        throw IOException("Nu am permisiunea de a citi fișierul selectat.", error)
+        throw IOException(
+            AppMessages.t(
+                "You do not have permission to read the selected file.",
+                "Nu am permisiunea de a citi fișierul selectat.",
+            ),
+            error,
+        )
     } catch (error: IOException) {
-        throw IOException("Fișierul selectat nu poate fi deschis.", error)
-    } ?: throw IOException("Fișierul selectat nu poate fi deschis.")
+        throw IOException(
+            AppMessages.t(
+                "The selected file cannot be opened.",
+                "Fișierul selectat nu poate fi deschis.",
+            ),
+            error,
+        )
+    } ?: throw IOException(
+        AppMessages.t(
+            "The selected file cannot be opened.",
+            "Fișierul selectat nu poate fi deschis.",
+        ),
+    )
 
     input.use { stream ->
         val output = ByteArrayOutputStream()
@@ -34,7 +52,12 @@ suspend fun readM3uUri(context: Context, uri: Uri): String = withContext(Dispatc
             if (read == 0) continue
             total += read
             if (total > MAX_M3U_BYTES) {
-                throw IllegalArgumentException("Fișierul M3U depășește limita de 25 MB.")
+                throw IllegalArgumentException(
+                    AppMessages.t(
+                        "The M3U file exceeds the 25 MB limit.",
+                        "Fișierul M3U depășește limita de 25 MB.",
+                    ),
+                )
             }
             output.write(buffer, 0, read)
         }

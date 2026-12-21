@@ -1,5 +1,6 @@
 package com.jarvis.iptv.update
 
+import com.jarvis.iptv.util.AppMessages
 import java.io.File
 
 data class UpdateInfo(
@@ -26,4 +27,4 @@ interface AppUpdater {
 class UpdateException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 class InstallPermissionRequiredException :
-    Exception("Permite instalarea aplicațiilor necunoscute pentru JARVIS.")
+    Exception(AppMessages.t("Allow installing unknown apps for JARVIS.", "Permite instalarea aplicațiilor necunoscute pentru JARVIS."))

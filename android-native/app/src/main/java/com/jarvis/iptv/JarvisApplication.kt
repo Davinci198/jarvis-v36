@@ -18,6 +18,7 @@ import com.jarvis.iptv.data.storage.SharedPrefsKeyValueStore
 import com.jarvis.iptv.data.storage.SourceStorage
 import com.jarvis.iptv.update.AndroidAppUpdater
 import com.jarvis.iptv.update.AppUpdater
+import com.jarvis.iptv.util.AppLocale
 import com.jarvis.iptv.util.JarvisLog
 
 class AppContainer(context: Context) {
@@ -43,4 +44,10 @@ class AppContainer(context: Context) {
 
 class JarvisApplication : Application() {
     val container: AppContainer by lazy { AppContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        AppLocale.applyCurrent(this)
+        JarvisLog.i("APP language=${AppLocale.currentLanguage(this)}")
+    }
 }

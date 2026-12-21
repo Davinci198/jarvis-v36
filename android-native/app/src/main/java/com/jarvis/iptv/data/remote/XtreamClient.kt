@@ -4,6 +4,7 @@ import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.orderedGroupNames
+import com.jarvis.iptv.util.AppMessages
 import com.jarvis.iptv.util.JarvisLog
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -183,7 +184,7 @@ class XtreamClient(private val http: HttpFetcher) : XtreamRemote {
         val userInfo = (info as? JsonObject)?.get("user_info") as? JsonObject
         if (!userInfo?.get("auth").isTruthy()) {
             JarvisLog.w("XTREAM login rejected by server")
-            throw IllegalStateException("Date Xtream invalide (user/par greșite)")
+            throw IllegalStateException(AppMessages.t("Invalid Xtream credentials (user/password wrong)", "Date Xtream invalide (user/par greșite)"))
         }
         JarvisLog.i("XTREAM login ok")
     }
@@ -238,7 +239,7 @@ class XtreamClient(private val http: HttpFetcher) : XtreamRemote {
 
     private fun normalizeHost(raw: String): String {
         var value = raw.trim().trimEnd('/')
-        if (value.isEmpty()) throw IllegalArgumentException("Completează hostul Xtream")
+        if (value.isEmpty()) throw IllegalArgumentException(AppMessages.t("Fill in the Xtream host", "Completează hostul Xtream"))
         if (!SCHEME_RE.containsMatchIn(value)) value = "http://$value"
         val parsed = value.toHttpUrlOrNull() ?: throw IllegalArgumentException("Host Xtream invalid")
         if (parsed.scheme != "http" && parsed.scheme != "https") {

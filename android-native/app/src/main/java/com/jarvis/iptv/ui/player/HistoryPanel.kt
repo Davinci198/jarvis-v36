@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -35,6 +36,7 @@ import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.ui.channels.TvGlyph
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
+import com.jarvis.iptv.R
 
 @Composable
 internal fun HistoryPanel(
@@ -45,6 +47,10 @@ internal fun HistoryPanel(
     onSelect: (Channel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val uncategorizedLabel = stringResource(R.string.player_uncategorized)
+    val nowPlayingLabel = stringResource(R.string.player_now_playing)
+    val historyEmptyHint = stringResource(R.string.player_history_empty_hint)
+    val historyHintFormat = stringResource(R.string.player_history_hint)
     Column(
         modifier = modifier
             .fillMaxHeight()
@@ -57,7 +63,7 @@ internal fun HistoryPanel(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
             Text(
-                text = "ISTORIC CANALE",
+                text = stringResource(R.string.player_history_title),
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
                 fontSize = 16.sp,
@@ -66,9 +72,9 @@ internal fun HistoryPanel(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = if (channels.isEmpty()) {
-                    "Canalele redate recent apar aici · ←/→/Back închide"
+                    historyEmptyHint
                 } else {
-                    "${channels.size} canale recente · ↑↓ selectează · OK redă · ←/→/Back închide"
+                    String.format(historyHintFormat, channels.size)
                 },
                 color = JarvisColors.textDim,
                 fontFamily = JarvisFontFamily,
@@ -90,7 +96,7 @@ internal fun HistoryPanel(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "NICIUN CANAL ÎN ISTORIC",
+                    text = stringResource(R.string.player_history_empty),
                     color = JarvisColors.textDim,
                     fontFamily = JarvisFontFamily,
                     fontSize = 11.sp,
@@ -172,7 +178,7 @@ internal fun HistoryPanel(
                             )
                             Text(
                                 text = item.group?.trim()?.takeIf { it.isNotBlank() }
-                                    ?.uppercase() ?: "UNCATEGORIZED",
+                                    ?.uppercase() ?: uncategorizedLabel,
                                 color = JarvisColors.textDim,
                                 fontFamily = JarvisFontFamily,
                                 fontSize = 9.sp,
@@ -184,7 +190,7 @@ internal fun HistoryPanel(
                         if (current) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "▶ ACUM",
+                                text = nowPlayingLabel,
                                 color = JarvisColors.amber,
                                 fontFamily = JarvisFontFamily,
                                 fontSize = 8.sp,

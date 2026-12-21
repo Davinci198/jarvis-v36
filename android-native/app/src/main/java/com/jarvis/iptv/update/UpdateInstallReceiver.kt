@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.widget.Toast
+import com.jarvis.iptv.util.AppMessages
 import com.jarvis.iptv.util.JarvisLog
 
 class UpdateInstallReceiver : BroadcastReceiver() {
@@ -42,7 +43,10 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                 JarvisLog.e("UPDATE install failed status=$status message=${message ?: ""}")
                 Toast.makeText(
                     context,
-                    "Instalarea actualizării a eșuat: ${message ?: "cod $status"}",
+                    AppMessages.t(
+                        "Installing the update failed: ${message ?: "code $status"}",
+                        "Instalarea actualizării a eșuat: ${message ?: "cod $status"}",
+                    ),
                     Toast.LENGTH_LONG,
                 ).show()
             }

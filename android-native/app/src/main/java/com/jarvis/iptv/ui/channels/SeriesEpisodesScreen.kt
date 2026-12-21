@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -46,6 +47,7 @@ import com.jarvis.iptv.ui.components.FocusableButton
 import com.jarvis.iptv.ui.components.FocusableCard
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
+import com.jarvis.iptv.R
 
 private sealed interface EpisodesState {
     data object Loading : EpisodesState
@@ -91,6 +93,7 @@ fun SeriesEpisodesScreen(
 
     BackHandler { goBack() }
 
+    val loadEpisodesError = stringResource(R.string.guide_series_error_load)
     LaunchedEffect(series.id, attempt) {
         state = EpisodesState.Loading
         val result = loadEpisodes(series)
@@ -99,7 +102,7 @@ fun SeriesEpisodesScreen(
                 if (episodes.isEmpty()) EpisodesState.Empty else EpisodesState.Ready(episodes)
             },
             onFailure = { error ->
-                EpisodesState.Error(error.message ?: "Nu am putut încărca episoadele.")
+                EpisodesState.Error(error.message ?: loadEpisodesError)
             },
         )
     }
@@ -140,7 +143,7 @@ fun SeriesEpisodesScreen(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "JARVIS // SERIAL",
+                    text = stringResource(R.string.guide_series_header),
                     modifier = Modifier.weight(1f),
                     color = JarvisColors.accent,
                     fontFamily = JarvisFontFamily,
@@ -167,7 +170,11 @@ fun SeriesEpisodesScreen(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = if (canReturnToSeasons) "SEZOANE" else "ÎNAPOI",
+                        text = if (canReturnToSeasons) {
+                            stringResource(R.string.guide_series_back_seasons)
+                        } else {
+                            stringResource(R.string.guide_series_back_back)
+                        },
                         color = JarvisColors.accent,
                         fontFamily = JarvisFontFamily,
                         fontSize = 10.sp,
@@ -186,10 +193,14 @@ fun SeriesEpisodesScreen(
             )
             Spacer(Modifier.height(2.dp))
             val subtitle = when {
-                state !is EpisodesState.Ready -> "EPISOADE"
-                seasonPicker -> "ALEGE UN SEZON · ${seasons.size} SEZOANE"
-                activeSeason != null -> "SEZONUL $activeSeason · ${activeEpisodes.size} EPISOADE"
-                else -> "EPISOADE"
+                state !is EpisodesState.Ready -> stringResource(R.string.guide_series_episodes_title)
+                seasonPicker -> stringResource(R.string.guide_series_choose_season, seasons.size)
+                activeSeason != null -> stringResource(
+                    R.string.guide_series_season_episodes,
+                    activeSeason,
+                    activeEpisodes.size,
+                )
+                else -> stringResource(R.string.guide_series_episodes_title)
             }
             Text(
                 text = subtitle,
@@ -211,7 +222,7 @@ fun SeriesEpisodesScreen(
                     CircularProgressIndicator(color = JarvisColors.accent)
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "SE ÎNCARCĂ EPISOADELE...",
+                        text = stringResource(R.string.guide_series_loading),
                         color = JarvisColors.accent,
                         fontFamily = JarvisFontFamily,
                         fontSize = 13.sp,
@@ -228,7 +239,7 @@ fun SeriesEpisodesScreen(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "SERIE FĂRĂ EPISOADE",
+                        text = stringResource(R.string.guide_series_empty_title),
                         color = JarvisColors.amber,
                         fontFamily = JarvisFontFamily,
                         fontSize = 16.sp,
@@ -236,7 +247,7 @@ fun SeriesEpisodesScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Nu am găsit episoade pentru acest serial.",
+                        text = stringResource(R.string.guide_series_empty_subtitle),
                         color = JarvisColors.textDim,
                         fontFamily = JarvisFontFamily,
                         fontSize = 12.sp,
@@ -252,7 +263,7 @@ fun SeriesEpisodesScreen(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "EPISOADE INDISPONIBILE",
+                        text = stringResource(R.string.guide_series_error_title),
                         color = JarvisColors.red,
                         fontFamily = JarvisFontFamily,
                         fontSize = 16.sp,
@@ -271,7 +282,7 @@ fun SeriesEpisodesScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         Text(
-                            text = "REÎNCEARCĂ",
+                            text = stringResource(R.string.guide_series_retry),
                             color = JarvisColors.accent,
                             fontFamily = JarvisFontFamily,
                             fontSize = 11.sp,
@@ -327,7 +338,7 @@ fun SeriesEpisodesScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "SEZONUL $activeSeason",
+                                    text = stringResource(R.string.guide_series_season_header, activeSeason),
                                     color = JarvisColors.accent,
                                     fontFamily = JarvisFontFamily,
                                     fontSize = 12.sp,
@@ -336,7 +347,7 @@ fun SeriesEpisodesScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "${activeEpisodes.size} EPISOADE",
+                                    text = stringResource(R.string.guide_series_episodes_count, activeEpisodes.size),
                                     color = JarvisColors.textDim,
                                     fontFamily = JarvisFontFamily,
                                     fontSize = 10.sp,
@@ -389,7 +400,7 @@ private fun SeasonCard(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "SEZONUL ${season.seasonNumber}",
+                    text = stringResource(R.string.guide_series_season_header, season.seasonNumber),
                     color = JarvisColors.text,
                     fontFamily = JarvisFontFamily,
                     fontSize = 14.sp,
@@ -398,7 +409,7 @@ private fun SeasonCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${season.episodes.size} EPISOADE",
+                    text = stringResource(R.string.guide_series_episodes_count, season.episodes.size),
                     color = JarvisColors.textDim,
                     fontFamily = JarvisFontFamily,
                     fontSize = 11.sp,
@@ -443,7 +454,7 @@ private fun EpisodeCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = episode.title?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: "EPISODUL ${episode.episodeNumber}",
+                        ?: stringResource(R.string.guide_series_episode_fallback, episode.episodeNumber),
                     color = JarvisColors.text,
                     fontFamily = JarvisFontFamily,
                     fontSize = 14.sp,
@@ -452,7 +463,11 @@ private fun EpisodeCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "SEZONUL ${episode.seasonNumber} · EPISODUL ${episode.episodeNumber}",
+                    text = stringResource(
+                        R.string.guide_series_episode_meta,
+                        episode.seasonNumber,
+                        episode.episodeNumber,
+                    ),
                     color = JarvisColors.textDim,
                     fontFamily = JarvisFontFamily,
                     fontSize = 11.sp,

@@ -1,5 +1,6 @@
 package com.jarvis.iptv.update
 
+import com.jarvis.iptv.util.AppMessages
 import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -33,10 +34,10 @@ class UpdateClient(
                     .build()
                 http.newCall(request).execute().use { response ->
                     if (response.code == 404) {
-                        throw UpdateException("Nu există încă o versiune publicată pentru actualizare.")
+                        throw UpdateException(AppMessages.t("There is no published version to update to yet.", "Nu există încă o versiune publicată pentru actualizare."))
                     }
                     if (!response.isSuccessful) {
-                        throw UpdateException("Serverul de actualizări a răspuns HTTP ${response.code}.")
+                        throw UpdateException(AppMessages.t("The update server responded with HTTP ${response.code}.", "Serverul de actualizări a răspuns HTTP ${response.code}."))
                     }
                     val body = response.body?.string().orEmpty()
                     val info = parseLatestRelease(body, currentVersionCode)
@@ -61,7 +62,7 @@ class UpdateClient(
         val temp = File(destination.parentFile, "${destination.name}.tmp")
         try {
             if (requireHttps && !info.apkUrl.startsWith("https://")) {
-                throw UpdateException("URL-ul actualizării nu este HTTPS.")
+                throw UpdateException(AppMessages.t("The update URL is not HTTPS.", "URL-ul actualizării nu este HTTPS."))
             }
             destination.parentFile?.mkdirs()
             JarvisLog.i(
@@ -74,9 +75,9 @@ class UpdateClient(
                 .build()
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw UpdateException("Descărcarea a eșuat cu HTTP ${response.code}.")
+                    throw UpdateException(AppMessages.t("Download failed with HTTP ${response.code}.", "Descărcarea a eșuat cu HTTP ${response.code}."))
                 }
-                val body = response.body ?: throw UpdateException("Răspuns gol de la server.")
+                val body = response.body ?: throw UpdateException(AppMessages.t("Empty response from the server.", "Răspuns gol de la server."))
                 val total = body.contentLength().takeIf { it > 0 } ?: info.sizeBytes ?: -1L
                 val digest = MessageDigest.getInstance("SHA-256")
                 var downloaded = 0L
@@ -103,14 +104,17 @@ class UpdateClient(
                 }
                 if (info.sizeBytes != null && info.sizeBytes > 0 && downloaded != info.sizeBytes) {
                     throw UpdateException(
-                        "Descărcare incompletă ($downloaded / ${info.sizeBytes} bytes)."
+                        AppMessages.t(
+                            "Incomplete download ($downloaded / ${info.sizeBytes} bytes).",
+                            "Descărcare incompletă ($downloaded / ${info.sizeBytes} bytes).",
+                        )
                     )
                 }
                 val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
                 if (!info.sha256.isNullOrBlank() &&
                     !actualHash.equals(info.sha256, ignoreCase = true)
                 ) {
-                    throw UpdateException("Verificarea SHA-256 a actualizării a eșuat.")
+                    throw UpdateException(AppMessages.t("SHA-256 verification of the update failed.", "Verificarea SHA-256 a actualizării a eșuat."))
                 }
                 if (destination.exists()) destination.delete()
                 if (!temp.renameTo(destination)) {
@@ -163,7 +167,7 @@ class UpdateClient(
                 ?: return null
             val apkUrl = apkAsset.string("browser_download_url").orEmpty()
             if (!apkUrl.startsWith(TRUSTED_APK_PREFIX)) {
-                throw UpdateException("Asset-ul APK nu provine din release-ul oficial.")
+                throw UpdateException(AppMessages.t("The APK asset is not from the official release.", "Asset-ul APK nu provine din release-ul oficial."))
             }
             val digest = apkAsset.string("digest")
             val sha256 = digest

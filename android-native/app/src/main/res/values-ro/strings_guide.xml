@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="guide_channel_no_valid_stream">„%1$s” nu are un stream valid.</string>
+    <string name="guide_status_syncing_title">SE SINCRONIZEAZĂ CACHE-UL DE STREAM</string>
+    <string name="guide_status_syncing_subtitle">Se încarcă lista de canale...</string>
+    <string name="guide_status_signal_error_title">EROARE DE SEMNAL</string>
+    <string name="guide_status_no_data_title">FĂRĂ DATE DE STREAM</string>
+    <string name="guide_status_no_data_favorites">Apasă steaua pe un canal ca să-l fixezi aici.</string>
+    <string name="guide_status_no_data_source">Mergi în tab-ul SRC și încarcă o sursă M3U, Xtream sau Stalker (MAC).</string>
+    <string name="guide_status_no_match_title">FĂRĂ POTRIVIRI</string>
+    <string name="guide_status_no_match_subtitle">Schimbă căutarea sau categoria.</string>
+    <string name="guide_guide_button">GHID</string>
+    <string name="guide_source_m3u_url">M3U_URL · CACHE ACTIV</string>
+    <string name="guide_source_m3u_file">M3U_FILE · CACHE ACTIV</string>
+    <string name="guide_source_xtream">XTREAM · CACHE ACTIV</string>
+    <string name="guide_source_stalker">STALKER · CACHE ACTIV</string>
+    <string name="guide_source_none">FĂRĂ SURSĂ — ÎNCARCĂ M3U / XTREAM / STALKER ÎN SRC</string>
+    <string name="guide_search_placeholder">FILTRU ÎN TIMP REAL...</string>
+    <string name="guide_clear_search">Șterge căutarea</string>
+    <string name="guide_uncategorized">NECATEGORIZAT</string>
+    <string name="guide_remove_favorite">Elimină din favorite</string>
+    <string name="guide_add_favorite">Adaugă la favorite</string>
+
+    <string name="guide_history_header">JARVIS // ISTORIC</string>
+    <string name="guide_history_clear">ȘTERGE</string>
+    <string name="guide_history_recent">CANALE VIZUALIZATE RECENT</string>
+    <string name="guide_history_empty_title">ISTORIC GOL</string>
+    <string name="guide_history_empty_subtitle">Canalele pe care le pornești apar aici, cele mai recente primele.</string>
+    <string name="guide_history_unavailable">„%1$s” nu mai este disponibil în lista curentă.</string>
+    <string name="guide_history_missing">„%1$s” nu mai există în lista curentă.</string>
+    <string name="guide_history_loading">SE ÎNCARCĂ</string>
+    <string name="guide_history_unavailable_status">INDISPONIBIL</string>
+    <string name="guide_kind_live">LIVE</string>
+    <string name="guide_kind_vod">VOD</string>
+    <string name="guide_kind_series">SERIES</string>
+
+    <string name="guide_series_error_load">Nu am putut încărca episoadele.</string>
+    <string name="guide_series_header">JARVIS // SERIAL</string>
+    <string name="guide_series_back_seasons">SEZOANE</string>
+    <string name="guide_series_back_back">ÎNAPOI</string>
+    <string name="guide_series_episodes_title">EPISOADE</string>
+    <string name="guide_series_choose_season">ALEGE UN SEZON · %1$d SEZOANE</string>
+    <string name="guide_series_season_episodes">SEZONUL %1$d · %2$d EPISOADE</string>
+    <string name="guide_series_loading">SE ÎNCARCĂ EPISOADELE...</string>
+    <string name="guide_series_empty_title">SERIE FĂRĂ EPISOADE</string>
+    <string name="guide_series_empty_subtitle">Nu am găsit episoade pentru acest serial.</string>
+    <string name="guide_series_error_title">EPISOADE INDISPONIBILE</string>
+    <string name="guide_series_retry">REÎNCEARCĂ</string>
+    <string name="guide_series_season_header">SEZONUL %1$d</string>
+    <string name="guide_series_episodes_count">%1$d EPISOADE</string>
+    <string name="guide_series_episode_fallback">EPISODUL %1$d</string>
+    <string name="guide_series_episode_meta">SEZONUL %1$d · EPISODUL %2$d</string>
+
+    <string name="guide_tv_list_empty_title">NICIO LISTĂ LIVE</string>
+    <string name="guide_tv_list_empty_subtitle">Încarcă o sursă M3U, Xtream sau Stalker (MAC) din tab-ul SRC.</string>
+    <string name="guide_tv_controls_hint">← GRUPURI · → ISTORIC · ↑↓ CANALE · OK REDĂ · BACK IEȘI</string>
+    <string name="guide_tv_groups_title">GRUPURI</string>
+    <string name="guide_tv_groups_hint">%1$d grupuri · ↑↓ selectează · OK alege · →/Back închide</string>
+    <string name="guide_tv_header_title">JARVIS // GHID TV</string>
+    <string name="guide_tv_no_channels">FĂRĂ CANALE</string>
+    <string name="guide_tv_now">▶ ACUM</string>
+    <string name="guide_tv_history_title">ISTORIC CANALE</string>
+    <string name="guide_tv_history_empty_hint">Canalele redate recent apar aici · ←/Back închide</string>
+    <string name="guide_tv_history_hint">%1$d canale recente · ↑↓ selectează · OK redă · ← închide</string>
+    <string name="guide_tv_history_empty">NICIUN CANAL ÎN ISTORIC</string>
+    <string name="guide_tv_all_groups">TOATE GRUPURILE</string>
+    <string name="guide_tv_live">LIVE</string>
+</resources>

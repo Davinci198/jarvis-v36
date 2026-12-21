@@ -7,6 +7,7 @@ import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import com.jarvis.iptv.util.AppMessages
 import com.jarvis.iptv.util.JarvisLog
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -76,7 +77,7 @@ class AndroidAppUpdater(
     override fun installUpdate(file: File, versionCode: Int): Result<Unit> = runCatching {
         if (!canInstallPackages()) throw InstallPermissionRequiredException()
         if (!file.exists() || file.length() <= 0L) {
-            throw UpdateException("Fișierul actualizării nu există.")
+            throw UpdateException(AppMessages.t("The update file does not exist.", "Fișierul actualizării nu există."))
         }
         val installer = appContext.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(
