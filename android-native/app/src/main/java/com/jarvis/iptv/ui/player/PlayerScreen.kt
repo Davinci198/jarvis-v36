@@ -61,6 +61,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,6 +95,7 @@ import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
 import com.jarvis.iptv.util.JarvisLog
 import coil3.compose.SubcomposeAsyncImage
+import com.jarvis.iptv.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -132,6 +134,8 @@ fun PlayerScreen(
 ) {
     var attempt by remember(channel) { mutableStateOf(0) }
     var streamState by remember(channel) { mutableStateOf<StreamState>(StreamState.Resolving) }
+    val streamUnavailableFallback = stringResource(R.string.player_stream_unavailable_fallback)
+
 
     BackHandler {
         JarvisLog.i("UI player back id=${channel.id}")
@@ -153,7 +157,7 @@ fun PlayerScreen(
             throw cancelled
         } catch (error: Exception) {
             JarvisLog.e("PLAYER resolve failed id=${channel.id}", error)
-            StreamState.Error(error.message ?: "Stream indisponibil.")
+            StreamState.Error(error.message ?: streamUnavailableFallback)
         }
     }
 
@@ -195,14 +199,14 @@ private fun ResolvingScreen(onBack: () -> Unit) {
         ) {
             CircularProgressIndicator(color = JarvisColors.accent)
             Text(
-                text = "RESOLVING STREAM...",
+                text = stringResource(R.string.player_resolving_stream),
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
                 fontSize = 14.sp,
                 letterSpacing = 2.sp,
             )
             HudButton(
-                label = "ÎNAPOI",
+                label = stringResource(R.string.player_back),
                 onClick = onBack,
                 modifier = Modifier.focusRequester(backFocus),
             )
@@ -233,7 +237,7 @@ private fun ResolveErrorScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "STREAM INDISPONIBIL",
+                text = stringResource(R.string.player_stream_unavailable),
                 color = JarvisColors.red,
                 fontFamily = JarvisFontFamily,
                 fontSize = 16.sp,
@@ -248,12 +252,12 @@ private fun ResolveErrorScreen(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 HudButton(
-                    label = "REÎNCEARCĂ",
+                    label = stringResource(R.string.player_retry),
                     onClick = onRetry,
                     modifier = Modifier.focusRequester(retryFocus),
                     primary = true,
                 )
-                HudButton(label = "ÎNAPOI", onClick = onBack)
+                HudButton(label = stringResource(R.string.player_back), onClick = onBack)
             }
         }
     }
@@ -273,6 +277,7 @@ private fun PlayerContent(
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.ui.collectAsStateWithLifecycle()
     val isFavorite = channel.id in uiState.source.favorites
+    val uncategorizedLabel = stringResource(R.string.player_uncategorized)
 
     var isPlaying by remember { mutableStateOf(false) }
     var isPlayWhenReady by remember { mutableStateOf(true) }
@@ -398,7 +403,7 @@ private fun PlayerContent(
                                 )
                             } else {
                                 positionMs = target
-                                resumeNotice = "RELUIAT DE LA ${PlayerSeek.formatTime(target)}"
+                                resumeNotice = context.getString(R.string.player_resumed_from, PlayerSeek.formatTime(target))
                                 JarvisLog.i(
                                     "PLAYER resume id=${channel.id} savedMs=$savedPositionMs " +
                                         "targetMs=$target durationMs=$duration"
@@ -427,9 +432,9 @@ private fun PlayerContent(
                 )
                 val httpCode = (cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
                 playbackError = if (httpCode != null) {
-                    "Serverul a răspuns HTTP $httpCode (${error.errorCodeName})."
+                    context.getString(R.string.player_playback_error_http, httpCode, error.errorCodeName)
                 } else {
-                    "Stream playback failed (${error.errorCodeName})."
+                    context.getString(R.string.player_playback_error, error.errorCodeName)
                 }
             }
         }
@@ -752,7 +757,7 @@ private fun PlayerContent(
             ExternalPlayer.openChooser(context, streamUrl)
         }
         if (!launched) {
-            externalNotice = "Nu am găsit un player extern instalat."
+            externalNotice = context.getString(R.string.player_no_external_player)
             if (wasPlaying) exoPlayer.play()
         }
     }
@@ -760,7 +765,7 @@ private fun PlayerContent(
     fun enterPip() {
         val act = activity
         if (act == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            externalNotice = "Picture-in-Picture necesită Android 8+."
+            externalNotice = context.getString(R.string.player_pip_requires_android8)
             controlsVisible = true
             return
         }
@@ -780,7 +785,7 @@ private fun PlayerContent(
             historyListOpen = false
             controlsVisible = false
         } else {
-            externalNotice = "Picture-in-Picture nu este disponibil pe acest dispozitiv."
+            externalNotice = context.getString(R.string.player_pip_unavailable)
             controlsVisible = true
         }
     }
@@ -1061,7 +1066,7 @@ private fun PlayerContent(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${(channel.group?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED").uppercase()} · ${channel.kind.name.uppercase()}",
+                        text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
                         color = JarvisColors.textDim,
                         fontFamily = JarvisFontFamily,
                         fontSize = 10.sp,
@@ -1072,11 +1077,11 @@ private fun PlayerContent(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = when {
-                            isSeriesEpisode -> "← EPISOADE · ↑↓ EPISOD · OK BARĂ · OK×2 MENIU"
+                            isSeriesEpisode -> stringResource(R.string.player_hint_episodes)
                             channel.kind == ChannelKind.LIVE ->
-                                "← CANALE · → ISTORIC · ↑↓ CANAL · OK BARĂ · OK×2 MENIU"
+                                stringResource(R.string.player_hint_live)
 
-                            else -> "← CANALE · ↑↓ CANAL · OK BARĂ · OK×2 MENIU"
+                            else -> stringResource(R.string.player_hint_default)
                         },
                         color = JarvisColors.textDim,
                         fontFamily = JarvisFontFamily,
@@ -1115,7 +1120,7 @@ private fun PlayerContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "${(channel.group?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED").uppercase()} · ${channel.kind.name.uppercase()}",
+                            text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
                             color = JarvisColors.textDim,
                             fontFamily = JarvisFontFamily,
                             fontSize = 10.sp,
@@ -1173,7 +1178,7 @@ private fun PlayerContent(
                             compact = true,
                         )
                         HudButton(
-                            label = if (isPlayWhenReady) "PAUZĂ" else "REDĂ",
+                            label = if (isPlayWhenReady) stringResource(R.string.player_pause) else stringResource(R.string.player_play),
                             onClick = { togglePlayPause() },
                             modifier = Modifier.focusRequester(playFocus),
                             primary = true,
@@ -1184,13 +1189,13 @@ private fun PlayerContent(
                             compact = true,
                         )
                         HudButton(
-                            label = "RELOAD",
+                            label = stringResource(R.string.player_reload),
                             onClick = { reloadStream() },
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         HudButton(
-                            label = "NORMAL",
+                            label = stringResource(R.string.player_normal),
                             onClick = {
                                 isFullscreen = false
                                 controlsVisible = true
@@ -1201,11 +1206,11 @@ private fun PlayerContent(
                             onClick = { launchExternal(useVlc = true) },
                         )
                         HudButton(
-                            label = "ALTE PLAYERE",
+                            label = stringResource(R.string.player_other_players),
                             onClick = { launchExternal(useVlc = false) },
                         )
                         HudButton(
-                            label = if (isSeriesEpisode) "EPISOADE" else "CANALE",
+                            label = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
                             onClick = { openChannelList() },
                             compact = true,
                         )
@@ -1272,7 +1277,7 @@ private fun PlayerContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "${(channel.group?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED").uppercase()} · ${channel.kind.name.uppercase()}",
+                            text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
                             color = JarvisColors.textDim,
                             fontFamily = JarvisFontFamily,
                             fontSize = 10.sp,
@@ -1318,8 +1323,19 @@ private fun PlayerContent(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    HudRow(label = "ENGINE", value = engineStatus)
-                    HudRow(label = "KIND", value = channel.kind.name.uppercase())
+                    HudRow(
+                        label = stringResource(R.string.player_engine),
+                        value = when (engineStatus) {
+                            "BUFFERING" -> stringResource(R.string.player_engine_buffering)
+                            "READY" -> stringResource(R.string.player_engine_ready)
+                            "ENDED" -> stringResource(R.string.player_engine_ended)
+                            "ERROR" -> stringResource(R.string.player_engine_error)
+                            "IDLE" -> stringResource(R.string.player_engine_idle)
+                            "INIT" -> stringResource(R.string.player_engine_init)
+                            else -> stringResource(R.string.player_engine_unknown)
+                        },
+                    )
+                    HudRow(label = stringResource(R.string.player_kind_label), value = channel.kind.name.uppercase())
                     HudRow(label = "URL", value = PlayerUrls.maskStreamUrl(streamUrl))
                 }
 
@@ -1358,7 +1374,7 @@ private fun PlayerContent(
                             compact = true,
                         )
                         HudButton(
-                            label = if (isPlayWhenReady) "PAUZĂ" else "REDĂ",
+                            label = if (isPlayWhenReady) stringResource(R.string.player_pause) else stringResource(R.string.player_play),
                             onClick = { togglePlayPause() },
                             modifier = Modifier.focusRequester(playFocus),
                             primary = true,
@@ -1369,7 +1385,7 @@ private fun PlayerContent(
                             compact = true,
                         )
                         HudButton(
-                            label = "RELOAD",
+                            label = stringResource(R.string.player_reload),
                             onClick = { reloadStream() },
                         )
                     }
@@ -1379,11 +1395,11 @@ private fun PlayerContent(
                             onClick = { launchExternal(useVlc = true) },
                         )
                         HudButton(
-                            label = "ALTE PLAYERE",
+                            label = stringResource(R.string.player_other_players),
                             onClick = { launchExternal(useVlc = false) },
                         )
                         HudButton(
-                            label = "FULLSCREEN",
+                            label = stringResource(R.string.player_fullscreen),
                             onClick = {
                                 isFullscreen = true
                                 controlsVisible = true
@@ -1590,6 +1606,11 @@ private fun ChannelPickerPanel(
     val previewPrograms = epg.programsFor(previewChannel)
     val previewLoading = epg.isLoadingFor(previewChannel)
     val now = rememberClockMillis()
+    val uncategorizedLabel = stringResource(R.string.player_uncategorized)
+    val nowLabel = stringResource(R.string.player_now)
+    val seasonEpisodeFormat = stringResource(R.string.player_season_episode)
+    val nowPlayingFullLabel = stringResource(R.string.player_now_playing_full)
+    val noEpgInfoLabel = stringResource(R.string.player_no_epg_info)
     Row(
         modifier = modifier
             .fillMaxHeight()
@@ -1606,7 +1627,7 @@ private fun ChannelPickerPanel(
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp)) {
                 Text(
-                    text = if (seasonNumber != null) "SEZONUL $seasonNumber" else "CANALE",
+                    text = if (seasonNumber != null) stringResource(R.string.player_season_number, seasonNumber ?: 0) else stringResource(R.string.player_channels),
                     color = JarvisColors.accent,
                     fontFamily = JarvisFontFamily,
                     fontSize = 16.sp,
@@ -1615,9 +1636,9 @@ private fun ChannelPickerPanel(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = if (seasonNumber != null) {
-                        "${channels.size} episoade · ↑↓ selectează · OK redă · ← închide"
+                        stringResource(R.string.player_picker_episodes_hint, channels.size)
                     } else {
-                        "${channels.size} canale · ↑↓ selectează · OK redă · ← închide"
+                        stringResource(R.string.player_picker_channels_hint, channels.size)
                     },
                     color = JarvisColors.textDim,
                     fontFamily = JarvisFontFamily,
@@ -1680,9 +1701,9 @@ private fun ChannelPickerPanel(
                             )
                             Text(
                                 text = if (item.episodeNumber != null) {
-                                    "SEZONUL ${item.seasonNumber ?: seasonNumber ?: 1} · EPISODUL ${item.episodeNumber}"
+                                    String.format(seasonEpisodeFormat, item.seasonNumber ?: seasonNumber ?: 1, item.episodeNumber ?: 0)
                                 } else {
-                                    item.group?.trim()?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED"
+                                    item.group?.trim()?.takeIf { it.isNotBlank() } ?: uncategorizedLabel
                                 },
                                 color = JarvisColors.textDim,
                                 fontFamily = JarvisFontFamily,
@@ -1694,7 +1715,7 @@ private fun ChannelPickerPanel(
                         if (current) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "ACUM",
+                                text = nowLabel,
                                 color = JarvisColors.amber,
                                 fontFamily = JarvisFontFamily,
                                 fontSize = 9.sp,
@@ -1719,7 +1740,7 @@ private fun ChannelPickerPanel(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = if (seasonNumber != null) "EPISOD" else "PROGRAM",
+                text = if (seasonNumber != null) stringResource(R.string.player_episode_label) else stringResource(R.string.player_program_label),
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
                 fontSize = 13.sp,
@@ -1798,9 +1819,9 @@ private fun ChannelPickerPanel(
                         )
                         Text(
                             text = if (item.episodeNumber != null) {
-                                "SEZONUL ${item.seasonNumber ?: seasonNumber ?: 1} · EPISODUL ${item.episodeNumber}"
+                                String.format(seasonEpisodeFormat, item.seasonNumber ?: seasonNumber ?: 1, item.episodeNumber ?: 0)
                             } else {
-                                item.group?.trim()?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED"
+                                item.group?.trim()?.takeIf { it.isNotBlank() } ?: uncategorizedLabel
                             },
                             color = JarvisColors.textDim,
                             fontFamily = JarvisFontFamily,
@@ -1859,7 +1880,7 @@ private fun ChannelPickerPanel(
                 }
                 if (item.id == currentChannelId) {
                     Text(
-                        text = "▶ ACUM · ÎN REDARE",
+                        text = nowPlayingFullLabel,
                         color = JarvisColors.amber,
                         fontFamily = JarvisFontFamily,
                         fontSize = 9.sp,
@@ -1867,7 +1888,7 @@ private fun ChannelPickerPanel(
                     )
                 } else if (previewPrograms.isEmpty() && !previewLoading) {
                     Text(
-                        text = "Fără informații disponibile pentru acest canal.",
+                        text = noEpgInfoLabel,
                         color = JarvisColors.textMuted,
                         fontFamily = JarvisFontFamily,
                         fontSize = 9.sp,
@@ -1915,7 +1936,7 @@ private fun PlayerStatusOverlay(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "STREAM FAILED",
+                    text = stringResource(R.string.player_stream_failed),
                     color = JarvisColors.red,
                     fontFamily = JarvisFontFamily,
                     fontSize = 14.sp,
@@ -1929,7 +1950,7 @@ private fun PlayerStatusOverlay(
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "Încearcă „VLC” — unele stream-uri merg doar în player extern.",
+                    text = stringResource(R.string.player_stream_failed_hint),
                     color = JarvisColors.textDim,
                     fontFamily = JarvisFontFamily,
                     fontSize = 11.sp,
@@ -1952,7 +1973,7 @@ private fun PlayerStatusOverlay(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = "BUFFERING STREAM...",
+                    text = stringResource(R.string.player_buffering_stream),
                     color = JarvisColors.accent,
                     fontFamily = JarvisFontFamily,
                     fontSize = 10.sp,
