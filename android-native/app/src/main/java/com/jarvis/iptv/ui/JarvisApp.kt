@@ -1,6 +1,7 @@
 package com.jarvis.iptv.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -54,6 +56,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.ui.channels.ChannelFilters
@@ -91,16 +94,16 @@ private class CenterPressTracker {
 }
 
 internal enum class JarvisTab(
-    val label: String,
-    val title: String,
+    @StringRes val labelRes: Int,
+    @StringRes val titleRes: Int,
     val kind: ChannelKind?,
 ) {
-    LIVE("LIVE", "LIVE FEED", ChannelKind.LIVE),
-    VOD("VOD", "VOD LIBRARY", ChannelKind.VOD),
-    SERIES("SERIES", "SERIES", ChannelKind.SERIES),
-    HISTORY("ISTORIC", "ISTORIC", null),
-    FAVS("FAVS", "PINNED FAVS", null),
-    SRC("SRC", "SOURCES", null),
+    LIVE(R.string.shell_tab_label_live, R.string.shell_tab_title_live, ChannelKind.LIVE),
+    VOD(R.string.shell_tab_label_vod, R.string.shell_tab_title_vod, ChannelKind.VOD),
+    SERIES(R.string.shell_tab_label_series, R.string.shell_tab_title_series, ChannelKind.SERIES),
+    HISTORY(R.string.shell_tab_label_history, R.string.shell_tab_title_history, null),
+    FAVS(R.string.shell_tab_label_favs, R.string.shell_tab_title_favs, null),
+    SRC(R.string.shell_tab_label_src, R.string.shell_tab_title_src, null),
 }
 
 @Composable
@@ -747,7 +750,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                 else -> stateHolder.SaveableStateProvider(selectedTab.name) {
                                     ChannelListScreen(
                                         kind = selectedTab.kind,
-                                        title = selectedTab.title,
+                                        title = stringResource(selectedTab.titleRes),
                                         channels = ui.source.channels,
                                         favorites = ui.source.favorites,
                                         providerGroups = ui.source.providerGroups,
@@ -868,7 +871,7 @@ private fun PlayerPlaceholder(
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
-            text = "JARVIS // PLAYER",
+            text = stringResource(R.string.shell_player_title),
             color = JarvisColors.accent,
             fontFamily = JarvisFontFamily,
             fontSize = 18.sp,
@@ -886,9 +889,10 @@ private fun PlayerPlaceholder(
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(6.dp))
-            val group = channel.group?.trim()?.takeIf { it.isNotBlank() } ?: "UNCATEGORIZED"
+            val uncategorized = stringResource(R.string.shell_player_uncategorized)
+            val group = channel.group?.trim()?.takeIf { it.isNotBlank() } ?: uncategorized
             Text(
-                text = "$group · ${channel.kind.name}",
+                text = stringResource(R.string.shell_player_meta, group, channel.kind.name),
                 color = JarvisColors.textDim,
                 fontFamily = JarvisFontFamily,
                 fontSize = 12.sp,
@@ -898,7 +902,7 @@ private fun PlayerPlaceholder(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "NO CHANNEL SELECTED",
+            text = stringResource(R.string.shell_player_none),
             color = JarvisColors.textMuted,
             fontFamily = JarvisFontFamily,
             fontSize = 11.sp,
@@ -908,7 +912,7 @@ private fun PlayerPlaceholder(
         Spacer(Modifier.height(24.dp))
         FocusableButton(onClick = onBack) {
             Text(
-                text = "← RETURN",
+                text = stringResource(R.string.shell_player_back),
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
                 fontSize = 13.sp,

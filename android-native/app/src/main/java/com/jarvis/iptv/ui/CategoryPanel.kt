@@ -30,10 +30,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.ui.channels.ChannelFilters
@@ -187,8 +189,8 @@ internal fun CategoryPanel(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = when (panelLevel) {
-                            PANEL_LEVEL_MENU -> "OPȚIUNI GRUP"
-                            PANEL_LEVEL_MANAGE -> "ASCUNDE GRUPURI"
+                            PANEL_LEVEL_MENU -> stringResource(R.string.shell_panel_header_menu)
+                            PANEL_LEVEL_MANAGE -> stringResource(R.string.shell_panel_header_manage)
                             else -> panelSectionTitle(panelTab)
                         },
                         color = JarvisColors.accent,
@@ -200,8 +202,8 @@ internal fun CategoryPanel(
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = when (panelLevel) {
-                            PANEL_LEVEL_MENU -> "JARVIS // MENIU GRUP"
-                            PANEL_LEVEL_MANAGE -> "JARVIS // GESTIUNE GRUPURI"
+                            PANEL_LEVEL_MENU -> stringResource(R.string.shell_section_subtitle_menu)
+                            PANEL_LEVEL_MANAGE -> stringResource(R.string.shell_section_subtitle_manage)
                             else -> panelSectionSubtitle(panelTab)
                         },
                         color = JarvisColors.textDim,
@@ -216,7 +218,7 @@ internal fun CategoryPanel(
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "SECȚIUNI",
+            text = stringResource(R.string.shell_sections_label),
             color = JarvisColors.textMuted,
             fontFamily = JarvisFontFamily,
             fontSize = 8.sp,
@@ -263,7 +265,7 @@ internal fun CategoryPanel(
                                 .padding(horizontal = 4.dp, vertical = 4.dp),
                         ) {
                             Text(
-                                text = "GRUP SELECTAT",
+                                text = stringResource(R.string.shell_menu_header_group),
                                 color = JarvisColors.textMuted,
                                 fontFamily = JarvisFontFamily,
                                 fontSize = 8.sp,
@@ -303,7 +305,7 @@ internal fun CategoryPanel(
                 ) {
                     item(key = "manage-done") {
                         PanelRow(
-                            label = "✓ GATA",
+                            label = stringResource(R.string.shell_manage_done),
                             count = null,
                             selected = panelIndex == 0,
                             active = false,
@@ -313,7 +315,10 @@ internal fun CategoryPanel(
                     }
                     item(key = "manage-hide-selected") {
                         PanelRow(
-                            label = "⊘ ASCUNDE SELECȚIA (${manageSelection.size})",
+                            label = stringResource(
+                                R.string.shell_manage_hide_selected,
+                                manageSelection.size,
+                            ),
                             count = null,
                             selected = panelIndex == 1,
                             active = false,
@@ -323,7 +328,10 @@ internal fun CategoryPanel(
                     }
                     item(key = "manage-show-selected") {
                         PanelRow(
-                            label = "✓ ARATĂ SELECȚIA (${manageSelection.size})",
+                            label = stringResource(
+                                R.string.shell_manage_show_selected,
+                                manageSelection.size,
+                            ),
                             count = null,
                             selected = panelIndex == 2,
                             active = false,
@@ -333,7 +341,7 @@ internal fun CategoryPanel(
                     }
                     item(key = "manage-hide-all") {
                         PanelRow(
-                            label = "⊘ ASCUNDE TOATE",
+                            label = stringResource(R.string.shell_manage_hide_all),
                             count = null,
                             selected = panelIndex == 3,
                             active = false,
@@ -342,7 +350,7 @@ internal fun CategoryPanel(
                     }
                     item(key = "manage-show-all") {
                         PanelRow(
-                            label = "✓ ARATĂ TOATE",
+                            label = stringResource(R.string.shell_manage_show_all),
                             count = null,
                             selected = panelIndex == 4,
                             active = false,
@@ -357,7 +365,11 @@ internal fun CategoryPanel(
                             selected = panelIndex == PANEL_MANAGE_ACTION_COUNT + index,
                             active = false,
                             checked = group in manageSelection,
-                            badge = if (hiddenGroup) "ASCUNS" else "VIZIBIL",
+                            badge = if (hiddenGroup) {
+                                stringResource(R.string.shell_badge_hidden)
+                            } else {
+                                stringResource(R.string.shell_badge_visible)
+                            },
                             dimmed = hiddenGroup,
                             onClick = { onToggleManageSelection(group) },
                         )
@@ -375,9 +387,9 @@ internal fun CategoryPanel(
                     item(key = "manage-entry") {
                         PanelRow(
                             label = if (hidden.isNotEmpty()) {
-                                "☑ GESTIONEAZĂ GRUPURI · ${hidden.size} ascunse"
+                                stringResource(R.string.shell_manage_entry_hidden, hidden.size)
                             } else {
-                                "☑ GESTIONEAZĂ GRUPURI"
+                                stringResource(R.string.shell_manage_entry)
                             },
                             count = null,
                             selected = panelLevel == PANEL_LEVEL_GROUPS && panelIndex == -1,
@@ -403,23 +415,23 @@ internal fun CategoryPanel(
             }
 
             panelTab == JarvisTab.HISTORY -> PanelInfo(
-                title = "ISTORIC VIZUALIZARE",
-                detail = "$historyCount canale vizualizate recent",
-                hint = "Apasă OK pentru a deschide ISTORIC.",
+                title = stringResource(R.string.shell_history_title),
+                detail = stringResource(R.string.shell_history_detail, historyCount),
+                hint = stringResource(R.string.shell_history_hint),
                 modifier = Modifier.weight(1f),
             )
 
             panelTab == JarvisTab.FAVS -> PanelInfo(
-                title = "CANALE FAVORITE",
-                detail = "${base.size} canale fixate",
-                hint = "Apasă OK pentru a deschide FAVS.",
+                title = stringResource(R.string.shell_favs_title),
+                detail = stringResource(R.string.shell_favs_detail, base.size),
+                hint = stringResource(R.string.shell_favs_hint),
                 modifier = Modifier.weight(1f),
             )
 
             else -> PanelInfo(
-                title = "SURSE & LISTE SALVATE",
-                detail = "M3U / Xtream / Stalker",
-                hint = "Apasă OK pentru a deschide SRC.",
+                title = stringResource(R.string.shell_src_title),
+                detail = stringResource(R.string.shell_src_detail),
+                hint = stringResource(R.string.shell_src_hint),
                 modifier = Modifier.weight(1f),
             )
         }
@@ -431,10 +443,10 @@ internal fun CategoryPanel(
         )
         Text(
             text = when {
-                panelLevel == PANEL_LEVEL_MENU -> "↑↓ NAVIGHEAZĂ · OK ALEGE · BACK ÎNAPOI"
-                panelLevel == PANEL_LEVEL_MANAGE -> "OK BIFEAZĂ · ↑↓ NAVIGHEAZĂ · BACK GATA"
-                kind == null -> "←→ SECȚIUNI · OK/DOWN DESCHIDE · BACK ÎNCHIDE"
-                else -> "←→ SECȚIUNI · ↑↓ GRUPE · OK MENIU · ȚINE APĂSAT = SELECȚIE MULTIPLĂ"
+                panelLevel == PANEL_LEVEL_MENU -> stringResource(R.string.shell_hint_menu)
+                panelLevel == PANEL_LEVEL_MANAGE -> stringResource(R.string.shell_hint_manage)
+                kind == null -> stringResource(R.string.shell_hint_sections)
+                else -> stringResource(R.string.shell_hint_groups)
             },
             modifier = Modifier
                 .fillMaxWidth()
@@ -449,21 +461,22 @@ internal fun CategoryPanel(
     }
 }
 
+@Composable
 private fun menuActionLabel(
     action: PanelMenuAction,
     group: String,
     hidden: Set<String>,
 ): String = when (action) {
-    PanelMenuAction.OPEN -> "▶ DESCHIDE GRUPUL"
+    PanelMenuAction.OPEN -> stringResource(R.string.shell_action_open)
     PanelMenuAction.TOGGLE_HIDDEN -> if (group.trim() in hidden) {
-        "✓ ARATĂ GRUPUL"
+        stringResource(R.string.shell_action_show)
     } else {
-        "⊘ ASCUNDE GRUPUL"
+        stringResource(R.string.shell_action_hide)
     }
-    PanelMenuAction.MULTI_SELECT -> "☑ ASCUNDE MAI MULTE..."
-    PanelMenuAction.HIDE_ALL -> "⊘ ASCUNDE TOATE GRUPURILE"
-    PanelMenuAction.SHOW_ALL -> "✓ ARATĂ TOATE GRUPURILE"
-    PanelMenuAction.CANCEL -> "✕ ANULEAZĂ"
+    PanelMenuAction.MULTI_SELECT -> stringResource(R.string.shell_action_multi)
+    PanelMenuAction.HIDE_ALL -> stringResource(R.string.shell_action_hide_all)
+    PanelMenuAction.SHOW_ALL -> stringResource(R.string.shell_action_show_all)
+    PanelMenuAction.CANCEL -> stringResource(R.string.shell_action_cancel)
 }
 
 @Composable
@@ -682,38 +695,42 @@ private fun PanelInfo(
     }
 }
 
+@Composable
 private fun groupLabel(group: String): String = when (group) {
-    ChannelFilters.ALL -> "TOATE"
-    ChannelFilters.UNCATEGORIZED -> "UNCATEGORIZED"
+    ChannelFilters.ALL -> stringResource(R.string.shell_group_all)
+    ChannelFilters.UNCATEGORIZED -> stringResource(R.string.shell_group_uncategorized)
     else -> group
 }
 
+@Composable
 private fun tabLabel(tab: JarvisTab): String = when (tab) {
-    JarvisTab.LIVE -> "LIVE"
-    JarvisTab.VOD -> "VOD"
-    JarvisTab.SERIES -> "SERIES"
-    JarvisTab.HISTORY -> "ISTORIC"
-    JarvisTab.FAVS -> "★FAVS"
-    JarvisTab.SRC -> "SETĂRI"
+    JarvisTab.LIVE -> stringResource(R.string.shell_tab_chip_live)
+    JarvisTab.VOD -> stringResource(R.string.shell_tab_chip_vod)
+    JarvisTab.SERIES -> stringResource(R.string.shell_tab_chip_series)
+    JarvisTab.HISTORY -> stringResource(R.string.shell_tab_chip_history)
+    JarvisTab.FAVS -> stringResource(R.string.shell_tab_chip_favs)
+    JarvisTab.SRC -> stringResource(R.string.shell_tab_chip_src)
 }
 
 
+@Composable
 private fun panelSectionTitle(tab: JarvisTab): String = when (tab) {
-    JarvisTab.LIVE -> "LIVE"
-    JarvisTab.VOD -> "VOD"
-    JarvisTab.SERIES -> "SERIES"
-    JarvisTab.HISTORY -> "ISTORIC"
-    JarvisTab.FAVS -> "FAVORITE"
-    JarvisTab.SRC -> "SETĂRI"
+    JarvisTab.LIVE -> stringResource(R.string.shell_section_title_live)
+    JarvisTab.VOD -> stringResource(R.string.shell_section_title_vod)
+    JarvisTab.SERIES -> stringResource(R.string.shell_section_title_series)
+    JarvisTab.HISTORY -> stringResource(R.string.shell_section_title_history)
+    JarvisTab.FAVS -> stringResource(R.string.shell_section_title_favs)
+    JarvisTab.SRC -> stringResource(R.string.shell_section_title_src)
 }
 
+@Composable
 private fun panelSectionSubtitle(tab: JarvisTab): String = when (tab) {
-    JarvisTab.LIVE -> "JARVIS // NAVIGARE & GRUPURI"
-    JarvisTab.VOD -> "JARVIS // GRUPURI VOD"
-    JarvisTab.SERIES -> "JARVIS // GRUPURI SERIALE"
-    JarvisTab.HISTORY -> "JARVIS // ISTORIC VIZUALIZARE"
-    JarvisTab.FAVS -> "JARVIS // CANALE FAVORITE"
-    JarvisTab.SRC -> "JARVIS // SURSE & LISTE SALVATE"
+    JarvisTab.LIVE -> stringResource(R.string.shell_section_subtitle_live)
+    JarvisTab.VOD -> stringResource(R.string.shell_section_subtitle_vod)
+    JarvisTab.SERIES -> stringResource(R.string.shell_section_subtitle_series)
+    JarvisTab.HISTORY -> stringResource(R.string.shell_section_subtitle_history)
+    JarvisTab.FAVS -> stringResource(R.string.shell_section_subtitle_favs)
+    JarvisTab.SRC -> stringResource(R.string.shell_section_subtitle_src)
 }
 
 private fun panelSectionIcon(tab: JarvisTab): String = when (tab) {
