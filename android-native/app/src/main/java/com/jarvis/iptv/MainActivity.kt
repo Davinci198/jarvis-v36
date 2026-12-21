@@ -9,10 +9,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import com.jarvis.iptv.ui.JarvisApp
 import com.jarvis.iptv.ui.JarvisViewModel
-import com.jarvis.iptv.ui.theme.JarvisColors
-import com.jarvis.iptv.ui.theme.JarvisTheme
+import com.jarvis.iptv.ui.im.ImApp
+import com.jarvis.iptv.ui.im.ImColors
+import com.jarvis.iptv.ui.im.ImTheme
 import com.jarvis.iptv.util.AppLocale
 import com.jarvis.iptv.util.JarvisLog
 
@@ -41,12 +41,12 @@ class MainActivity : ComponentActivity() {
         val viewModel = ViewModelProvider(this, factory)[JarvisViewModel::class.java]
 
         setContent {
-            JarvisTheme {
+            ImTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = JarvisColors.bg,
+                    color = ImColors.Bg,
                 ) {
-                    JarvisApp(viewModel)
+                    ImApp(viewModel)
                 }
             }
         }
