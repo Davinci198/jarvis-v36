@@ -306,7 +306,9 @@ fun ImApp(viewModel: JarvisViewModel) {
                 loadEpisodes = viewModel::loadEpisodes,
                 onPlay = { channel -> play(channel) },
                 onDismiss = { quickSeries = null },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.systemBars),
             )
         }
 
