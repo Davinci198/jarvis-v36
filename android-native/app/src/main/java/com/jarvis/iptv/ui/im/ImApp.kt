@@ -4,8 +4,11 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -134,6 +137,14 @@ fun ImApp(viewModel: JarvisViewModel) {
                 }
             },
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (showingPlayer) Modifier
+                    else Modifier.windowInsetsPadding(WindowInsets.systemBars)
+                ),
+        ) {
         when {
             showingPlayer -> {
                 val channel = ui.activeChannel
@@ -268,6 +279,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onOpenMenu = { openMenu() },
                 modifier = Modifier.fillMaxSize(),
             )
+        }
         }
 
         if (menuOpen) {

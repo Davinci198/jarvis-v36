@@ -1077,7 +1077,7 @@ private fun PlayerContent(
                         .padding(top = 20.dp),
                 )
             }
-            if (!channelListOpen && !historyListOpen && !seekHudVisible) {
+            if (!controlsVisible && !channelListOpen && !historyListOpen && !seekHudVisible) {
                 PlayerClockPill(
                     nowMs = now,
                     modifier = Modifier
@@ -1252,34 +1252,16 @@ private fun PlayerContent(
                             )
                         }
                         Spacer(Modifier.width(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PlayerIconButton(
-                                iconRes = R.drawable.ic_refresh_im,
-                                contentDescription = stringResource(R.string.player_reload),
-                                onClick = { reloadStream() },
-                            )
-                            PlayerIconButton(
-                                iconRes = R.drawable.ic_pip,
-                                contentDescription = "PiP",
-                                onClick = { enterPip() },
-                            )
-                            PlayerIconButton(
-                                iconRes = R.drawable.ic_playlist,
-                                contentDescription = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
-                                onClick = { openChannelList() },
-                            )
-                            if (channel.kind == ChannelKind.LIVE) {
-                                PlayerIconButton(
-                                    iconRes = R.drawable.ic_history,
-                                    contentDescription = stringResource(R.string.im_menu_history),
-                                    onClick = { openHistoryList() },
-                                )
-                            }
-                            PlayerIconButton(
-                                iconRes = if (isFavorite) R.drawable.ic_star_menu else R.drawable.ic_star_outline_im,
-                                contentDescription = stringResource(R.string.im_menu_favorites),
-                                onClick = { viewModel.toggleFavorite(channel.id) },
-                                tint = if (isFavorite) ImColors.Amber else ImColors.Text,
+                        if (isWidePlayer) {
+                            PlayerOverlayIconRow(
+                                isFavorite = isFavorite,
+                                isLive = channel.kind == ChannelKind.LIVE,
+                                channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
+                                onReload = { reloadStream() },
+                                onPip = { enterPip() },
+                                onChannels = { openChannelList() },
+                                onHistory = { openHistoryList() },
+                                onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
                             )
                         }
                     }
@@ -1290,6 +1272,19 @@ private fun PlayerContent(
                         onSeekToFraction = { fraction -> seekToFraction(fraction) },
                         onTogglePlayPause = { togglePlayPause() },
                     )
+                    if (!isWidePlayer) {
+                        PlayerOverlayIconRow(
+                            isFavorite = isFavorite,
+                            isLive = channel.kind == ChannelKind.LIVE,
+                            channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
+                            onReload = { reloadStream() },
+                            onPip = { enterPip() },
+                            onChannels = { openChannelList() },
+                            onHistory = { openHistoryList() },
+                            onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     if (isWidePlayer) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -2341,7 +2336,7 @@ private fun HudButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     primary: Boolean = false,
-    accentColor: Color = ImColors.Accent,
+    accentColor: Color = ImColors.Text,
     compact: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -2399,6 +2394,53 @@ private fun HudButton(
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun PlayerOverlayIconRow(
+    isFavorite: Boolean,
+    isLive: Boolean,
+    channelsLabel: String,
+    onReload: () -> Unit,
+    onPip: () -> Unit,
+    onChannels: () -> Unit,
+    onHistory: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        PlayerIconButton(
+            iconRes = R.drawable.ic_refresh_im,
+            contentDescription = stringResource(R.string.player_reload),
+            onClick = onReload,
+        )
+        PlayerIconButton(
+            iconRes = R.drawable.ic_pip,
+            contentDescription = "PiP",
+            onClick = onPip,
+        )
+        PlayerIconButton(
+            iconRes = R.drawable.ic_playlist,
+            contentDescription = channelsLabel,
+            onClick = onChannels,
+        )
+        if (isLive) {
+            PlayerIconButton(
+                iconRes = R.drawable.ic_history,
+                contentDescription = stringResource(R.string.im_menu_history),
+                onClick = onHistory,
+            )
+        }
+        PlayerIconButton(
+            iconRes = if (isFavorite) R.drawable.ic_star_menu else R.drawable.ic_star_outline_im,
+            contentDescription = stringResource(R.string.im_menu_favorites),
+            onClick = onToggleFavorite,
+            tint = if (isFavorite) ImColors.Amber else ImColors.Text,
         )
     }
 }
