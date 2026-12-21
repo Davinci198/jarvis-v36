@@ -88,6 +88,8 @@ fun SourcesScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val fileReadFailedToast = stringResource(R.string.settings_toast_file_read_failed)
+    val noFilePickerToast = stringResource(R.string.settings_toast_no_file_picker)
     var fileToast by remember { mutableStateOf<String?>(null) }
     var readingFile by remember { mutableStateOf(false) }
 
@@ -106,7 +108,7 @@ fun SourcesScreen(
                     throw error
                 } catch (error: Exception) {
                     JarvisLog.e("UI file read failed", error)
-                    fileToast = error.message ?: "Fișierul M3U nu a putut fi citit."
+                    fileToast = error.message ?: fileReadFailedToast
                 } finally {
                     readingFile = false
                 }
@@ -192,7 +194,7 @@ fun SourcesScreen(
                             } catch (error: Exception) {
                                 JarvisLog.e("UI file picker launch failed", error)
                                 fileToast = error.message
-                                    ?: "Nu există un selector de fișiere pe acest dispozitiv."
+                                    ?: noFilePickerToast
                             }
                         },
                         onFieldFocusChanged = onTextFieldFocusChanged,
@@ -250,6 +252,33 @@ private fun UpdatePanel(
     onCheck: () -> Unit,
     onUpdate: () -> Unit,
 ) {
+    val title = stringResource(R.string.settings_update_title)
+    val versionLabel = buildString {
+        append(update.currentVersionName.ifEmpty { "?" })
+        if (update.currentVersionCode > 0L) {
+            append(" (").append(update.currentVersionCode).append(")")
+        }
+    }
+    val installedVersionText = stringResource(
+        R.string.settings_update_installed_version,
+        versionLabel,
+    )
+    val info = update.info
+    val availableVersionText = if (info != null) {
+        stringResource(
+            R.string.settings_update_available,
+            info.versionName,
+            info.versionCode,
+        )
+    } else {
+        null
+    }
+    val installPermissionHint = stringResource(R.string.settings_update_install_permission_hint)
+    val downloadingText = stringResource(R.string.settings_update_downloading, update.progress)
+    val updateNowLabel = stringResource(R.string.settings_update_now)
+    val checkingLabel = stringResource(R.string.settings_update_checking)
+    val checkLabel = stringResource(R.string.settings_update_check)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -260,28 +289,21 @@ private fun UpdatePanel(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = "ACTUALIZARE APLICAȚIE",
+            text = title,
             color = JarvisColors.accent,
             fontFamily = JarvisFontFamily,
             fontSize = 10.sp,
             letterSpacing = 2.sp,
         )
-        val versionLabel = buildString {
-            append(update.currentVersionName.ifEmpty { "?" })
-            if (update.currentVersionCode > 0L) {
-                append(" (").append(update.currentVersionCode).append(")")
-            }
-        }
         Text(
-            text = "Versiune instalată: $versionLabel",
+            text = installedVersionText,
             color = JarvisColors.textDim,
             fontFamily = JarvisFontFamily,
             fontSize = 10.sp,
         )
-        val info = update.info
         if (info != null) {
             Text(
-                text = "Actualizare disponibilă: v${info.versionName} (${info.versionCode})",
+                text = availableVersionText ?: "",
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
                 fontSize = 12.sp,
@@ -299,13 +321,11 @@ private fun UpdatePanel(
                 )
             }
             if (update.needsInstallPermission) {
-                FormHint(
-                    "Instalarea cere permisiunea „Instalarea aplicațiilor necunoscute” pentru JARVIS."
-                )
+                FormHint(installPermissionHint)
             }
             if (update.downloading) {
                 Text(
-                    text = "SE DESCARCĂ... ${update.progress}%",
+                    text = downloadingText,
                     color = JarvisColors.accent,
                     fontFamily = JarvisFontFamily,
                     fontSize = 10.sp,
@@ -335,7 +355,7 @@ private fun UpdatePanel(
                     filled = true,
                 ) {
                     Text(
-                        text = "ACTUALIZEAZĂ ACUM",
+                        text = updateNowLabel,
                         color = JarvisColors.bg,
                         fontFamily = JarvisFontFamily,
                         fontSize = 11.sp,
@@ -359,7 +379,7 @@ private fun UpdatePanel(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "SE VERIFICĂ...",
+                    text = checkingLabel,
                     color = JarvisColors.accent,
                     fontFamily = JarvisFontFamily,
                     fontSize = 10.sp,
@@ -367,7 +387,7 @@ private fun UpdatePanel(
                 )
             } else {
                 Text(
-                    text = "VERIFICĂ ACTUALIZĂRI",
+                    text = checkLabel,
                     color = JarvisColors.accent,
                     fontFamily = JarvisFontFamily,
                     fontSize = 11.sp,
@@ -396,20 +416,20 @@ private fun ListNameField(
     onValueChange: (String) -> Unit,
     onFocusChanged: (Boolean) -> Unit,
 ) {
+    val nameLabel = stringResource(R.string.settings_list_name_label)
+    val namePlaceholder = stringResource(R.string.settings_list_name_placeholder)
+    val nameHint = stringResource(R.string.settings_list_name_hint)
     Column(modifier = Modifier.fillMaxWidth()) {
-        FieldLabel("NUME LISTĂ (OPȚIONAL)")
+        FieldLabel(nameLabel)
         Spacer(modifier = Modifier.height(4.dp))
         HudTextField(
             value = value,
             onValueChange = onValueChange,
-            placeholder = "ex: Netflix / Digi / Test",
+            placeholder = namePlaceholder,
             onFocusChanged = onFocusChanged,
         )
         Spacer(modifier = Modifier.height(4.dp))
-        FormHint(
-            "La încărcare, lista se salvează automat cu acest nume. Dacă e gol primește " +
-                "un nume automat (Listă 1, Listă 2...). Același nume actualizează lista existentă.",
-        )
+        FormHint(nameHint)
     }
 }
 
@@ -422,6 +442,19 @@ private fun SavedListsPanel(
     onActivate: (String) -> Unit,
     onDelete: (String) -> Unit,
 ) {
+    val title = stringResource(R.string.settings_saved_lists_title)
+    val saveCurrentLabel = stringResource(R.string.settings_save_current)
+    val trimmedName = listName.trim()
+    val saveNamedLabel = stringResource(
+        R.string.settings_save_named,
+        trimmedName.take(28),
+    )
+    val saveLabel = if (trimmedName.isEmpty()) saveCurrentLabel else saveNamedLabel
+    val activeListName = stringResource(R.string.settings_active_list_name)
+    val emptyNoListsText = stringResource(R.string.settings_saved_lists_empty_none)
+    val emptyActiveUnsavedText = stringResource(
+        R.string.settings_saved_lists_empty_active_unsaved,
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -432,7 +465,7 @@ private fun SavedListsPanel(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = "LISTE SALVATE",
+            text = title,
             color = JarvisColors.accent,
             fontFamily = JarvisFontFamily,
             fontSize = 10.sp,
@@ -441,7 +474,6 @@ private fun SavedListsPanel(
         val activeSource = source.source
         val hasActive = activeSource != null && source.channels.isNotEmpty()
         if (hasActive) {
-            val trimmedName = listName.trim()
             FocusableHudButton(
                 onClick = onSaveCurrent,
                 modifier = Modifier
@@ -451,11 +483,7 @@ private fun SavedListsPanel(
                 filled = true,
             ) {
                 Text(
-                    text = if (trimmedName.isEmpty()) {
-                        "SALVEAZĂ CURENTA"
-                    } else {
-                        "SALVEAZĂ „${trimmedName.take(28)}”"
-                    },
+                    text = saveLabel,
                     color = JarvisColors.bg,
                     fontFamily = JarvisFontFamily,
                     fontSize = 11.sp,
@@ -469,7 +497,7 @@ private fun SavedListsPanel(
             source.savedLists.any { it.source.sourceId == activeSource.sourceId }
         if (activeSource != null && !activeInSaved) {
             SavedListCard(
-                name = "Listă activă",
+                name = activeListName,
                 source = activeSource,
                 channelCount = source.channels.size,
                 active = true,
@@ -482,13 +510,7 @@ private fun SavedListsPanel(
         }
         if (source.savedLists.isEmpty()) {
             Text(
-                text = if (activeSource == null) {
-                    "Nicio listă salvată. Încarcă o sursă M3U, Xtream sau Stalker — " +
-                        "se salvează automat cu numele din câmpul NUME LISTĂ."
-                } else {
-                    "Lista activă nu este încă salvată cu nume. Apasă SALVEAZĂ CURENTA " +
-                        "ca s-o păstrezi în LISTE SALVATE."
-                },
+                text = if (activeSource == null) emptyNoListsText else emptyActiveUnsavedText,
                 color = JarvisColors.textDim,
                 fontFamily = JarvisFontFamily,
                 fontSize = 10.sp,
@@ -524,6 +546,11 @@ private fun SavedListCard(
     onActivate: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val activeBadge = stringResource(R.string.settings_list_active_badge)
+    val targetLabel = listTargetLabel(source)
+    val channelCountLabel = stringResource(R.string.settings_channel_count, channelCount)
+    val activateLabel = stringResource(R.string.settings_activate)
+    val deleteLabel = stringResource(R.string.settings_delete)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -550,7 +577,7 @@ private fun SavedListCard(
             if (active) {
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "● ACTIVĂ",
+                    text = activeBadge,
                     color = JarvisColors.accent,
                     fontFamily = JarvisFontFamily,
                     fontSize = 9.sp,
@@ -559,7 +586,7 @@ private fun SavedListCard(
             }
         }
         Text(
-            text = listTargetLabel(source),
+            text = targetLabel,
             color = JarvisColors.textDim,
             fontFamily = JarvisFontFamily,
             fontSize = 10.sp,
@@ -567,7 +594,7 @@ private fun SavedListCard(
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = "$channelCount canale",
+            text = channelCountLabel,
             color = JarvisColors.textMuted,
             fontFamily = JarvisFontFamily,
             fontSize = 10.sp,
@@ -586,7 +613,7 @@ private fun SavedListCard(
                         enabled = !busy,
                     ) {
                         Text(
-                            text = "ACTIVEAZĂ",
+                            text = activateLabel,
                             color = JarvisColors.accent,
                             fontFamily = JarvisFontFamily,
                             fontSize = 10.sp,
@@ -604,7 +631,7 @@ private fun SavedListCard(
                         accent = JarvisColors.red,
                     ) {
                         Text(
-                            text = "ȘTERGE",
+                            text = deleteLabel,
                             color = JarvisColors.red,
                             fontFamily = JarvisFontFamily,
                             fontSize = 10.sp,
@@ -619,6 +646,8 @@ private fun SavedListCard(
 
 @Composable
 private fun SourcesHeader(onOpenMenu: () -> Unit) {
+    val title = stringResource(R.string.settings_header_title)
+    val subtitle = stringResource(R.string.settings_header_subtitle)
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             FocusableHudButton(
@@ -644,7 +673,7 @@ private fun SourcesHeader(onOpenMenu: () -> Unit) {
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "JARVIS // SETĂRI",
+                text = title,
                 modifier = Modifier.weight(1f),
                 color = JarvisColors.accent,
                 fontFamily = JarvisFontFamily,
@@ -656,7 +685,7 @@ private fun SourcesHeader(onOpenMenu: () -> Unit) {
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "SURSE & LISTE SALVATE · M3U / XTREAM / STALKER MAC",
+            text = subtitle,
             color = JarvisColors.textDim,
             fontFamily = JarvisFontFamily,
             fontSize = 10.sp,
@@ -752,6 +781,13 @@ private fun ActiveCachePanel(
     busy: Boolean,
     onPurge: () -> Unit,
 ) {
+    val title = stringResource(R.string.settings_active_cache_title)
+    val emptyText = stringResource(R.string.settings_active_cache_empty)
+    val config = source.source
+    val sourceText = if (config != null) sourceLabel(config) else ""
+    val totalLabel = stringResource(R.string.settings_stat_total)
+    val seriesLabel = stringResource(R.string.settings_stat_series)
+    val purgeLabel = stringResource(R.string.settings_purge_cache)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -761,17 +797,16 @@ private fun ActiveCachePanel(
             .padding(14.dp),
     ) {
         Text(
-            text = "ACTIVE CACHE",
+            text = title,
             color = JarvisColors.accent,
             fontFamily = JarvisFontFamily,
             fontSize = 10.sp,
             letterSpacing = 2.sp,
         )
-        val config = source.source
         if (config == null) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "NO ACTIVE SOURCE — INJECT BELOW",
+                text = emptyText,
                 color = JarvisColors.textDim,
                 fontFamily = JarvisFontFamily,
                 fontSize = 11.sp,
@@ -780,7 +815,7 @@ private fun ActiveCachePanel(
         } else {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = sourceLabel(config),
+                text = sourceText,
                 color = JarvisColors.text,
                 fontFamily = JarvisFontFamily,
                 fontSize = 12.sp,
@@ -794,7 +829,7 @@ private fun ActiveCachePanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 StatBox(
-                    label = "TOTAL",
+                    label = totalLabel,
                     value = source.channels.size,
                     modifier = Modifier.weight(1f),
                 )
@@ -809,7 +844,7 @@ private fun ActiveCachePanel(
                     modifier = Modifier.weight(1f),
                 )
                 StatBox(
-                    label = "SERIES",
+                    label = seriesLabel,
                     value = source.channels.count { it.kind == ChannelKind.SERIES },
                     modifier = Modifier.weight(1f),
                 )
@@ -824,7 +859,7 @@ private fun ActiveCachePanel(
                 accent = JarvisColors.red,
             ) {
                 Text(
-                    text = "PURGE CACHE",
+                    text = purgeLabel,
                     color = if (busy) JarvisColors.textMuted else JarvisColors.red,
                     fontFamily = JarvisFontFamily,
                     fontSize = 12.sp,
@@ -934,8 +969,14 @@ private fun M3uForm(
     onFieldFocusChanged: (Boolean) -> Unit,
 ) {
     val macInvalid = draft.m3uMac.isNotBlank() && !MAC_REGEX.matches(draft.m3uMac.trim())
+    val playlistUrlLabel = stringResource(R.string.settings_m3u_playlist_url_label)
+    val macOptionalLabel = stringResource(R.string.settings_m3u_mac_optional_label)
+    val macInvalidText = stringResource(R.string.settings_mac_invalid)
+    val macHint = stringResource(R.string.settings_m3u_mac_hint)
+    val loadUrlLabel = stringResource(R.string.settings_load_url)
+    val selectFileLabel = stringResource(R.string.settings_select_local_m3u)
     FormCard {
-        FieldLabel("M3U PLAYLIST URL")
+        FieldLabel(playlistUrlLabel)
         HudTextField(
             value = draft.m3uUrl,
             onValueChange = onUrlChange,
@@ -943,7 +984,7 @@ private fun M3uForm(
             keyboardType = KeyboardType.Uri,
             onFocusChanged = onFieldFocusChanged,
         )
-        FieldLabel("MAC ADDRESS (OPȚIONAL PENTRU M3U CU MAC)")
+        FieldLabel(macOptionalLabel)
         HudTextField(
             value = draft.m3uMac,
             onValueChange = { onMacChange(it.take(17)) },
@@ -953,17 +994,14 @@ private fun M3uForm(
             onFocusChanged = onFieldFocusChanged,
         )
         if (macInvalid) {
-            ValidationError("MAC invalid (format AA:BB:CC:DD:EE:FF)")
+            ValidationError(macInvalidText)
         } else {
-            FormHint(
-                "M3U din URL se încarcă direct în aplicație. Completează MAC-ul doar dacă " +
-                    "linkul e „M3U cu MAC” (portal/MAG); altfel lasă gol.",
-            )
+            FormHint(macHint)
         }
         LoadButton(
             loading = loading,
             enabled = draft.formReady && !busy && !macInvalid,
-            label = "LOAD URL",
+            label = loadUrlLabel,
             onClick = onSubmit,
         )
         OrDivider()
@@ -982,7 +1020,7 @@ private fun M3uForm(
                 )
             } else {
                 Text(
-                    text = "SELECT LOCAL .M3U FILE",
+                    text = selectFileLabel,
                     color = JarvisColors.accent,
                     fontFamily = JarvisFontFamily,
                     fontSize = 12.sp,
@@ -1004,8 +1042,14 @@ private fun XtreamForm(
     onSubmit: () -> Unit,
     onFieldFocusChanged: (Boolean) -> Unit,
 ) {
+    val hostLabel = stringResource(R.string.settings_xtream_host_label)
+    val usernameLabel = stringResource(R.string.settings_username_label)
+    val usernamePlaceholder = stringResource(R.string.settings_username_placeholder)
+    val passwordLabel = stringResource(R.string.settings_password_label)
+    val credentialsHint = stringResource(R.string.settings_xtream_credentials_hint)
+    val syncLabel = stringResource(R.string.settings_sync_xtream)
     FormCard {
-        FieldLabel("XTREAM HOST")
+        FieldLabel(hostLabel)
         HudTextField(
             value = draft.host,
             onValueChange = onHostChange,
@@ -1013,14 +1057,14 @@ private fun XtreamForm(
             keyboardType = KeyboardType.Uri,
             onFocusChanged = onFieldFocusChanged,
         )
-        FieldLabel("USERNAME")
+        FieldLabel(usernameLabel)
         HudTextField(
             value = draft.username,
             onValueChange = onUsernameChange,
-            placeholder = "user",
+            placeholder = usernamePlaceholder,
             onFocusChanged = onFieldFocusChanged,
         )
-        FieldLabel("PASSWORD")
+        FieldLabel(passwordLabel)
         HudTextField(
             value = draft.password,
             onValueChange = onPasswordChange,
@@ -1029,11 +1073,11 @@ private fun XtreamForm(
             visualTransformation = PasswordVisualTransformation(),
             onFocusChanged = onFieldFocusChanged,
         )
-        FormHint("Datele de acces rămân doar pe acest dispozitiv, criptate.")
+        FormHint(credentialsHint)
         LoadButton(
             loading = loading,
             enabled = draft.formReady && !busy,
-            label = "SYNC XTREAM",
+            label = syncLabel,
             onClick = onSubmit,
         )
     }
@@ -1050,8 +1094,13 @@ private fun StalkerForm(
     onFieldFocusChanged: (Boolean) -> Unit,
 ) {
     val macInvalid = draft.mac.isNotBlank() && !MAC_REGEX.matches(draft.mac.trim())
+    val portalLabel = stringResource(R.string.settings_stalker_portal_label)
+    val macLabel = stringResource(R.string.settings_stalker_mac_label)
+    val macInvalidText = stringResource(R.string.settings_mac_invalid)
+    val stalkerHint = stringResource(R.string.settings_stalker_hint)
+    val syncLabel = stringResource(R.string.settings_sync_stalker)
     FormCard {
-        FieldLabel("STALKER PORTAL URL")
+        FieldLabel(portalLabel)
         HudTextField(
             value = draft.portal,
             onValueChange = onPortalChange,
@@ -1059,7 +1108,7 @@ private fun StalkerForm(
             keyboardType = KeyboardType.Uri,
             onFocusChanged = onFieldFocusChanged,
         )
-        FieldLabel("MAC ADDRESS")
+        FieldLabel(macLabel)
         HudTextField(
             value = draft.mac,
             onValueChange = { onMacChange(it.take(17)) },
@@ -1069,16 +1118,13 @@ private fun StalkerForm(
             onFocusChanged = onFieldFocusChanged,
         )
         if (macInvalid) {
-            ValidationError("MAC invalid (format AA:BB:CC:DD:EE:FF)")
+            ValidationError(macInvalidText)
         }
-        FormHint(
-            "Portalul MAG/Stalker se autentifică cu adresa MAC (portal.php / server/load.php). " +
-                "Adresa MAC se trimite doar către portalul ales de tine.",
-        )
+        FormHint(stalkerHint)
         LoadButton(
             loading = loading,
             enabled = draft.formReady && !busy && !macInvalid,
-            label = "SYNC STALKER",
+            label = syncLabel,
             onClick = onSubmit,
         )
     }
@@ -1229,6 +1275,7 @@ private fun LoadButton(
 
 @Composable
 private fun OrDivider() {
+    val orLabel = stringResource(R.string.settings_or)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1241,7 +1288,7 @@ private fun OrDivider() {
                 .background(JarvisColors.border),
         )
         Text(
-            text = "OR",
+            text = orLabel,
             color = JarvisColors.textMuted,
             fontFamily = JarvisFontFamily,
             fontSize = 10.sp,
@@ -1365,18 +1412,38 @@ private fun ToastOverlay(
     }
 }
 
+@Composable
 private fun listTargetLabel(source: SourceConfig): String = when (source) {
-    is SourceConfig.M3uUrl -> "M3U · ${UrlSafety.maskUrl(source.url)}"
-    is SourceConfig.M3uFile -> "M3U · FIȘIER LOCAL"
-    is SourceConfig.Xtream -> "XTREAM · ${UrlSafety.maskUrl(source.host)}"
-    is SourceConfig.Stalker -> "STALKER · ${UrlSafety.maskMac(source.mac)} · ${UrlSafety.maskUrl(source.portal)}"
+    is SourceConfig.M3uUrl -> stringResource(
+        R.string.settings_source_m3u_url,
+        UrlSafety.maskUrl(source.url),
+    )
+    is SourceConfig.M3uFile -> stringResource(R.string.settings_source_m3u_file)
+    is SourceConfig.Xtream -> stringResource(
+        R.string.settings_source_xtream_masked,
+        UrlSafety.maskUrl(source.host),
+    )
+    is SourceConfig.Stalker -> stringResource(
+        R.string.settings_source_stalker_masked,
+        UrlSafety.maskMac(source.mac),
+        UrlSafety.maskUrl(source.portal),
+    )
 }
 
+@Composable
 private fun sourceLabel(source: SourceConfig): String = when (source) {
     is SourceConfig.M3uUrl -> if (source.mac.isNullOrBlank()) "M3U" else "M3U + MAC"
-    is SourceConfig.M3uFile -> "M3U · LOCAL FILE"
-    is SourceConfig.Xtream -> "XTREAM · ${source.username}@${compactHost(source.host)}"
-    is SourceConfig.Stalker -> "STALKER · ${source.mac} @ ${compactHost(source.portal)}"
+    is SourceConfig.M3uFile -> stringResource(R.string.settings_source_m3u_file)
+    is SourceConfig.Xtream -> stringResource(
+        R.string.settings_source_xtream_full,
+        source.username,
+        compactHost(source.host),
+    )
+    is SourceConfig.Stalker -> stringResource(
+        R.string.settings_source_stalker_full,
+        source.mac,
+        compactHost(source.portal),
+    )
 }
 
 private fun compactHost(raw: String): String = raw

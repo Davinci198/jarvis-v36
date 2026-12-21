@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_toast_file_read_failed">Fișierul M3U nu a putut fi citit.</string>
+    <string name="settings_toast_no_file_picker">Nu există un selector de fișiere pe acest dispozitiv.</string>
+
+    <string name="settings_update_title">ACTUALIZARE APLICAȚIE</string>
+    <string name="settings_update_installed_version">Versiune instalată: %1$s</string>
+    <string name="settings_update_available">Actualizare disponibilă: v%1$s (%2$d)</string>
+    <string name="settings_update_install_permission_hint">Instalarea cere permisiunea „Instalarea aplicațiilor necunoscute” pentru JARVIS.</string>
+    <string name="settings_update_downloading">SE DESCARCĂ... %1$d%%</string>
+    <string name="settings_update_now">ACTUALIZEAZĂ ACUM</string>
+    <string name="settings_update_checking">SE VERIFICĂ...</string>
+    <string name="settings_update_check">VERIFICĂ ACTUALIZĂRI</string>
+
+    <string name="settings_list_name_label">NUME LISTĂ (OPȚIONAL)</string>
+    <string name="settings_list_name_placeholder">ex: Netflix / Digi / Test</string>
+    <string name="settings_list_name_hint">La încărcare, lista se salvează automat cu acest nume. Dacă e gol primește un nume automat (Listă 1, Listă 2...). Același nume actualizează lista existentă.</string>
+    <string name="settings_saved_lists_title">LISTE SALVATE</string>
+    <string name="settings_save_current">SALVEAZĂ CURENTA</string>
+    <string name="settings_save_named">SALVEAZĂ „%1$s”</string>
+    <string name="settings_active_list_name">Listă activă</string>
+    <string name="settings_saved_lists_empty_none">Nicio listă salvată. Încarcă o sursă M3U, Xtream sau Stalker — se salvează automat cu numele din câmpul NUME LISTĂ.</string>
+    <string name="settings_saved_lists_empty_active_unsaved">Lista activă nu este încă salvată cu nume. Apasă SALVEAZĂ CURENTA ca s-o păstrezi în LISTE SALVATE.</string>
+    <string name="settings_list_active_badge">● ACTIVĂ</string>
+    <string name="settings_channel_count">%1$d canale</string>
+    <string name="settings_activate">ACTIVEAZĂ</string>
+    <string name="settings_delete">ȘTERGE</string>
+
+    <string name="settings_header_title">JARVIS // SETĂRI</string>
+    <string name="settings_header_subtitle">SURSE &amp; LISTE SALVATE · M3U / XTREAM / STALKER MAC</string>
+
+    <string name="settings_active_cache_title">CACHE ACTIV</string>
+    <string name="settings_active_cache_empty">NICIO SURSĂ ACTIVĂ — ADAUGĂ MAI JOS</string>
+    <string name="settings_stat_total">TOTAL</string>
+    <string name="settings_stat_series">SERII</string>
+    <string name="settings_purge_cache">GOLEȘTE CACHE</string>
+
+    <string name="settings_m3u_playlist_url_label">URL PLAYLIST M3U</string>
+    <string name="settings_m3u_mac_optional_label">MAC ADDRESS (OPȚIONAL PENTRU M3U CU MAC)</string>
+    <string name="settings_mac_invalid">MAC invalid (format AA:BB:CC:DD:EE:FF)</string>
+    <string name="settings_m3u_mac_hint">M3U din URL se încarcă direct în aplicație. Completează MAC-ul doar dacă linkul e „M3U cu MAC” (portal/MAG); altfel lasă gol.</string>
+    <string name="settings_load_url">ÎNCARCĂ URL</string>
+    <string name="settings_select_local_m3u">SELECTEAZĂ FIȘIER .M3U LOCAL</string>
+    <string name="settings_or">SAU</string>
+
+    <string name="settings_xtream_host_label">HOST XTREAM</string>
+    <string name="settings_username_label">UTILIZATOR</string>
+    <string name="settings_username_placeholder">utilizator</string>
+    <string name="settings_password_label">PAROLĂ</string>
+    <string name="settings_xtream_credentials_hint">Datele de acces rămân doar pe acest dispozitiv, criptate.</string>
+    <string name="settings_sync_xtream">SINCRONIZEAZĂ XTREAM</string>
+
+    <string name="settings_stalker_portal_label">URL PORTAL STALKER</string>
+    <string name="settings_stalker_mac_label">ADRESĂ MAC</string>
+    <string name="settings_stalker_hint">Portalul MAG/Stalker se autentifică cu adresa MAC (portal.php / server/load.php). Adresa MAC se trimite doar către portalul ales de tine.</string>
+    <string name="settings_sync_stalker">SINCRONIZEAZĂ STALKER</string>
+
+    <string name="settings_source_m3u_url">M3U · %1$s</string>
+    <string name="settings_source_m3u_file">M3U · FIȘIER LOCAL</string>
+    <string name="settings_source_xtream_masked">XTREAM · %1$s</string>
+    <string name="settings_source_stalker_masked">STALKER · %1$s · %2$s</string>
+    <string name="settings_source_xtream_full">XTREAM · %1$s@%2$s</string>
+    <string name="settings_source_stalker_full">STALKER · %1$s @ %2$s</string>
+</resources>
