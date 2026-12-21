@@ -15,6 +15,7 @@ import com.jarvis.iptv.data.repository.SourceRepository
 import com.jarvis.iptv.update.AppUpdater
 import com.jarvis.iptv.update.InstallPermissionRequiredException
 import com.jarvis.iptv.update.UpdateInfo
+import com.jarvis.iptv.util.AppMessages
 import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -145,7 +146,7 @@ class JarvisViewModel(
                 SourceMode.M3U_URL -> {
                     val url = snapshot.m3uUrl.trim()
                     if (url.isEmpty()) {
-                        showToast("Introdu URL-ul playlist-ului M3U.")
+                        showToast(AppMessages.t("Enter the M3U playlist URL.", "Introdu URL-ul playlist-ului M3U."))
                         return@launch
                     }
                     repo.loadM3uUrl(url, snapshot.m3uMac.trim().ifEmpty { null }, listName)
@@ -156,7 +157,7 @@ class JarvisViewModel(
                     val username = snapshot.username.trim()
                     val password = snapshot.password
                     if (host.isEmpty() || username.isEmpty() || password.isBlank()) {
-                        showToast("Completează host, utilizator și parola Xtream.")
+                        showToast(AppMessages.t("Fill in the Xtream host, username and password.", "Completează host, utilizator și parola Xtream."))
                         return@launch
                     }
                     repo.loadXtream(host, username, password, listName)
@@ -166,7 +167,7 @@ class JarvisViewModel(
                     val portal = snapshot.portal.trim()
                     val mac = snapshot.mac.trim()
                     if (portal.isEmpty() || !MAC_REGEX.matches(mac)) {
-                        showToast("Completează portalul și un MAC valid (AA:BB:CC:DD:EE:FF).")
+                        showToast(AppMessages.t("Fill in the portal and a valid MAC (AA:BB:CC:DD:EE:FF).", "Completează portalul și un MAC valid (AA:BB:CC:DD:EE:FF)."))
                         return@launch
                     }
                     repo.loadStalker(portal, mac, listName)
@@ -178,7 +179,7 @@ class JarvisViewModel(
                 JarvisLog.i("UI submit success mode=${snapshot.mode}")
             }.onFailure { error ->
                 JarvisLog.e("UI submit failed mode=${snapshot.mode}", error)
-                showToast(error.message ?: "Încărcarea sursei a eșuat.")
+                showToast(error.message ?: AppMessages.t("Failed to load the source.", "Încărcarea sursei a eșuat."))
             }
         }
     }
@@ -194,7 +195,7 @@ class JarvisViewModel(
                 JarvisLog.i("SOURCES loaded mode=M3U_FILE")
             }.onFailure { error ->
                 JarvisLog.e("UI loadM3uFile failed", error)
-                showToast(error.message ?: "Fișierul M3U nu a putut fi încărcat.")
+                showToast(error.message ?: AppMessages.t("The M3U file could not be loaded.", "Fișierul M3U nu a putut fi încărcat."))
             }
         }
     }
@@ -214,10 +215,10 @@ class JarvisViewModel(
                 if (saved != null && _ui.value.draft.listName.trim() != saved.name) {
                     updateDraft { it.copy(listName = saved.name) }
                 }
-                showToast("Listă salvată")
+                showToast(AppMessages.t("List saved", "Listă salvată"))
             }.onFailure { error ->
                 JarvisLog.e("UI saveCurrentList failed", error)
-                showToast(error.message ?: "Lista nu a putut fi salvată.")
+                showToast(error.message ?: AppMessages.t("The list could not be saved.", "Lista nu a putut fi salvată."))
             }
         }
     }
@@ -234,10 +235,14 @@ class JarvisViewModel(
                     )
                     updateDraft { prefilled }
                 }
-                showToast(if (list != null) "Listă activată: ${list.name}" else "Listă activată")
+                showToast(if (list != null) {
+                    AppMessages.t("List activated: ${list.name}", "Listă activată: ${list.name}")
+                } else {
+                    AppMessages.t("List activated", "Listă activată")
+                })
             }.onFailure { error ->
                 JarvisLog.e("UI activateSavedList failed", error)
-                showToast(error.message ?: "Lista nu a putut fi activată.")
+                showToast(error.message ?: AppMessages.t("The list could not be activated.", "Lista nu a putut fi activată."))
             }
         }
     }
@@ -246,10 +251,10 @@ class JarvisViewModel(
         JarvisLog.i("UI deleteSavedList id=$id")
         viewModelScope.launch {
             repo.deleteSavedList(id).onSuccess {
-                showToast("Listă ștearsă")
+                showToast(AppMessages.t("List deleted", "Listă ștearsă"))
             }.onFailure { error ->
                 JarvisLog.e("UI deleteSavedList failed", error)
-                showToast(error.message ?: "Lista nu a putut fi ștearsă.")
+                showToast(error.message ?: AppMessages.t("The list could not be deleted.", "Lista nu a putut fi ștearsă."))
             }
         }
     }
@@ -321,7 +326,7 @@ class JarvisViewModel(
                             needsInstallPermission = needsPermission,
                             error = null,
                             message = if (info == null && !silent) {
-                                "Ai deja ultima versiune."
+                                AppMessages.t("You already have the latest version.", "Ai deja ultima versiune.")
                             } else {
                                 null
                             },
@@ -339,7 +344,7 @@ class JarvisViewModel(
                             error = if (silent) {
                                 null
                             } else {
-                                error.message ?: "Verificarea actualizărilor a eșuat."
+                                error.message ?: AppMessages.t("Checking for updates failed.", "Verificarea actualizărilor a eșuat.")
                             },
                         ),
                     )
@@ -360,8 +365,11 @@ class JarvisViewModel(
                     update = state.update.copy(
                         needsInstallPermission = true,
                         error = null,
-                        message = "Permite instalarea aplicațiilor necunoscute pentru JARVIS, " +
-                            "apoi apasă din nou ACTUALIZEAZĂ.",
+                        message = AppMessages.t(
+                            "Allow installing unknown apps for JARVIS, then press UPDATE again.",
+                            "Permite instalarea aplicațiilor necunoscute pentru JARVIS, " +
+                                "apoi apasă din nou ACTUALIZEAZĂ.",
+                        ),
                     ),
                 )
             }
@@ -419,7 +427,7 @@ class JarvisViewModel(
                     state.copy(
                         update = state.update.copy(
                             downloading = false,
-                            error = error.message ?: "Descărcarea actualizării a eșuat.",
+                            error = error.message ?: AppMessages.t("Downloading the update failed.", "Descărcarea actualizării a eșuat."),
                         ),
                     )
                 }
@@ -436,7 +444,7 @@ class JarvisViewModel(
             _ui.update { state ->
                 state.copy(
                     update = state.update.copy(
-                        message = "Instalatorul Android a fost deschis. Confirmă actualizarea.",
+                        message = AppMessages.t("The Android installer has been opened. Confirm the update.", "Instalatorul Android a fost deschis. Confirmă actualizarea."),
                         error = null,
                         needsInstallPermission = false,
                     ),
@@ -452,8 +460,11 @@ class JarvisViewModel(
                         update = state.update.copy(
                             needsInstallPermission = true,
                             error = null,
-                            message = "Permite instalarea aplicațiilor necunoscute pentru JARVIS, " +
-                                "apoi apasă din nou ACTUALIZEAZĂ.",
+                            message = AppMessages.t(
+                                "Allow installing unknown apps for JARVIS, then press UPDATE again.",
+                                "Permite instalarea aplicațiilor necunoscute pentru JARVIS, " +
+                                    "apoi apasă din nou ACTUALIZEAZĂ.",
+                            ),
                         ),
                     )
                 }
@@ -462,7 +473,7 @@ class JarvisViewModel(
                 _ui.update { state ->
                     state.copy(
                         update = state.update.copy(
-                            error = error.message ?: "Instalarea actualizării a eșuat.",
+                            error = error.message ?: AppMessages.t("Installing the update failed.", "Instalarea actualizării a eșuat."),
                         ),
                     )
                 }

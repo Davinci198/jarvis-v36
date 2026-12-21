@@ -1,5 +1,6 @@
 package com.jarvis.iptv.data.remote
 
+import com.jarvis.iptv.util.AppMessages
 import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +46,7 @@ class HttpFetcher(private val client: OkHttpClient = defaultClient()) {
     ): TextResponse {
         val target = url.trim()
         if (!UrlSafety.isHttpUrl(target)) {
-            throw IllegalArgumentException("Doar URL-urile http/https sunt permise.")
+            throw IllegalArgumentException(AppMessages.t("Only http/https URLs are allowed.", "Doar URL-urile http/https sunt permise."))
         }
         var attempt = 0
         val masked = UrlSafety.maskUrl(target)
@@ -105,8 +106,8 @@ class HttpFetcher(private val client: OkHttpClient = defaultClient()) {
                     } else {
                         response.request.url.resolve(location)
                     }
-                    if (resolved == null) throw FetchException("Redirect fără Location valid.")
-                    if (++redirects > MAX_REDIRECTS) throw FetchException("Prea multe redirecturi.")
+                    if (resolved == null) throw FetchException(AppMessages.t("Redirect without a valid Location.", "Redirect fără Location valid."))
+                    if (++redirects > MAX_REDIRECTS) throw FetchException(AppMessages.t("Too many redirects.", "Prea multe redirecturi."))
                     val crossOrigin = !sameOrigin(response.request.url, resolved)
                     JarvisLog.i(
                         "HTTP redirect ${response.code} ${UrlSafety.maskUrl(response.request.url.toString())} -> " +
@@ -122,14 +123,14 @@ class HttpFetcher(private val client: OkHttpClient = defaultClient()) {
             } finally {
                 response.close()
             }
-            currentUrl = nextUrl ?: throw FetchException("Redirect fără destinație validă.")
+            currentUrl = nextUrl ?: throw FetchException(AppMessages.t("Redirect without a valid destination.", "Redirect fără destinație validă."))
         }
     }
 
     private fun readResponse(response: Response, maxBytes: Int): Attempt {
         val responseBody = response.body
         if (responseBody != null && responseBody.contentLength() > maxBytes) {
-            throw FetchException("Răspunsul depășește limita de $maxBytes bytes.")
+            throw FetchException(AppMessages.t("The response exceeds the limit of $maxBytes bytes.", "Răspunsul depășește limita de $maxBytes bytes."))
         }
         val contentType = responseBody?.contentType()
         val source = responseBody?.source()
@@ -142,7 +143,7 @@ class HttpFetcher(private val client: OkHttpClient = defaultClient()) {
                 if (read == -1) break
                 total += read
                 if (total > maxBytes) {
-                    throw FetchException("Răspunsul depășește limita de $maxBytes bytes.")
+                    throw FetchException(AppMessages.t("The response exceeds the limit of $maxBytes bytes.", "Răspunsul depășește limita de $maxBytes bytes."))
                 }
                 out.write(buffer, 0, read)
             }
