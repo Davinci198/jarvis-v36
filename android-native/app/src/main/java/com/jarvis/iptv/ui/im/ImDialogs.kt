@@ -50,6 +50,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -123,17 +124,16 @@ internal fun ImSideMenu(
     val rowHeight = if (compact) 42.dp else 54.dp
     val rowSpacing = if (compact) 2.dp else 2.5.dp
     val menuScroll = rememberScrollState()
+    val density = LocalDensity.current
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
         runCatching { rootFocus.requestFocus() }
     }
-    LaunchedEffect(focusIndex, compact) {
-        if (compact) {
-            val approxRow = (rowHeight + rowSpacing * 2).value
-            val target = (focusIndex * approxRow).toInt()
-            menuScroll.animateScrollTo(target.coerceIn(0, menuScroll.maxValue))
-        }
+    LaunchedEffect(focusIndex) {
+        val stepPx = with(density) { (rowHeight + rowSpacing * 2).toPx() }
+        val target = (focusIndex * stepPx).toInt()
+        menuScroll.animateScrollTo(target.coerceIn(0, menuScroll.maxValue))
     }
 
     fun activate(index: Int) {
@@ -240,7 +240,8 @@ internal fun ImSideMenu(
                     Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
                     Column(
                         modifier = Modifier
-                            .weight(1f, fill = false)
+                            .weight(1f)
+                            .fillMaxWidth()
                             .verticalScroll(menuScroll),
                     ) {
                         entries.forEachIndexed { index, entry ->
@@ -273,7 +274,6 @@ internal fun ImSideMenu(
                             )
                         }
                     }
-                    Spacer(Modifier.weight(1f))
                     if (!compact) {
                         Text(
                             text = "v57",
