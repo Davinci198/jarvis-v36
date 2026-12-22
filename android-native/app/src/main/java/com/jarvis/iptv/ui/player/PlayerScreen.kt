@@ -1196,6 +1196,13 @@ private fun PlayerContent(
                     return@onPreviewKeyEvent true
                 }
 
+                if (!isInPip && isFullscreen && controlsVisible && isBackKey) {
+                    if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
+                        controlsVisible = false
+                    }
+                    return@onPreviewKeyEvent true
+                }
+
                 if (isBackKey) {
                     if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
                         JarvisLog.i("UI player back id=${channel.id}")

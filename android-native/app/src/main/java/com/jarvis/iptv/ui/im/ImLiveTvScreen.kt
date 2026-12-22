@@ -70,10 +70,10 @@ import com.jarvis.iptv.ui.guide.TvGuideState
 private const val SLOT_MS = 30L * 60L * 1000L
 private const val WINDOW_SLOTS = 5
 private const val TOP_MENU = 0
-private const val TOP_LIVE = 1
-private const val TOP_MOVIES = 2
-private const val TOP_SERIES = 3
-private const val TOP_GROUP = 4
+private const val TOP_GROUP = 1
+private const val TOP_LIVE = 2
+private const val TOP_MOVIES = 3
+private const val TOP_SERIES = 4
 private const val TOP_SEARCH = 5
 private const val TOP_FAV = 6
 private const val TOP_ACTION_COUNT = 7
@@ -256,7 +256,7 @@ internal fun ImLiveTvScreen(
                     if (focusedProgIndex >= 0) {
                         focusedProgIndex -= 1
                     } else {
-                        onOpenMenu()
+                        groupsOpen = true
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {

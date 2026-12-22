@@ -8,7 +8,7 @@
     <string name="im_menu_history">Istoric</string>
     <string name="im_menu_search">Căutare</string>
     <string name="im_menu_update_playlist">Actualizează playlist</string>
-    <string name="im_menu_playlists">Manager playlisturi</string>
+    <string name="im_menu_playlists">Manager liste de redare</string>
     <string name="im_menu_settings">Setări</string>
     <string name="im_menu_active_playlist">Playlist activ</string>
     <string name="im_menu_no_playlist">Fără playlist</string>
@@ -65,7 +65,7 @@
     <string name="im_search_kind_vod">Filme</string>
     <string name="im_search_kind_series">Seriale</string>
 
-    <string name="im_playlists_title">Manager playlisturi</string>
+    <string name="im_playlists_title">Manager liste de redare</string>
     <string name="im_tab_add_playlist">Adaugă playlist</string>
     <string name="im_tab_saved_lists">Liste salvate</string>
     <string name="im_tab_active_cache">Cache activ</string>
@@ -104,6 +104,32 @@
     <string name="im_cache_vod">Filme</string>
     <string name="im_cache_series">Seriale</string>
     <string name="im_purge_cache">Golește cache-ul</string>
+
+    <string name="im_add_playlist_title">Adăugați o listă nouă</string>
+    <string name="im_add_list_cta">+ Adăugați o listă nouă</string>
+    <string name="im_playlist_manager_desc">Adăugați, editați sau eliminați listele de redare.</string>
+    <string name="im_playlist_type_label">Tipul listei de redare</string>
+    <string name="im_playlist_mode_m3u">M3U și EPG</string>
+    <string name="im_playlist_mode_xtream">XC API</string>
+    <string name="im_playlist_mode_stalker">Stalker MAC</string>
+    <string name="im_playlist_field_name">Numele listei de redare</string>
+    <string name="im_playlist_field_url">URL listă de redare / server</string>
+    <string name="im_playlist_field_mac">Adresă MAC</string>
+    <string name="im_playlist_field_mac_optional">Adresă MAC (opțional)</string>
+    <string name="im_playlist_field_user">Utilizator</string>
+    <string name="im_playlist_field_pass">Parolă</string>
+    <string name="im_playlist_name_hint">Opțional. Lista se salvează automat cu acest nume.</string>
+    <string name="im_playlist_mac_hint">Completează doar pentru M3U cu MAC (portal/MAG).</string>
+    <string name="im_playlist_stalker_hint">Portalul MAG/Stalker se autentifică cu adresa MAC.</string>
+    <string name="im_playlist_kind_m3u">Listă M3U</string>
+    <string name="im_playlist_kind_m3u_file">Fișier M3U local</string>
+    <string name="im_playlist_kind_xtream">Xtream</string>
+    <string name="im_playlist_kind_stalker">Portal Stalker</string>
+    <string name="im_playlist_updated">Actualizată %1$s</string>
+    <string name="im_all_lists">TOATE LISTELE (%1$d)</string>
+    <string name="im_playlist_local_desc">Încărcați direct un playlist .m3u de pe acest dispozitiv.</string>
+    <string name="im_playlist_local_button">Selectează fișierul .m3u</string>
+    <string name="im_playlist_local_footer">Puteți importa și un fișier .m3u local.</string>
     <string name="im_settings_groups_empty">Nu există grupuri.</string>
     <string name="im_settings_groups_live">Live TV</string>
     <string name="im_settings_groups_vod">Filme</string>

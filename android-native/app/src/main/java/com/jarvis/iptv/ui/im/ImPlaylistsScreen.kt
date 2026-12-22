@@ -1,27 +1,42 @@
 package com.jarvis.iptv.ui.im
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,19 +50,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.remote.UrlSafety
@@ -61,9 +84,17 @@ import kotlinx.coroutines.launch
 private val IM_MAC_REGEX = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 private const val IM_TOAST_MS = 2600L
 
-private const val TAB_ADD = 0
-private const val TAB_SAVED = 1
-private const val TAB_CACHE = 2
+private const val VIEW_MANAGER = 0
+private const val VIEW_ADD = 1
+
+private val PlaylistBgTop = Color(0xFF27323E)
+private val PlaylistBgMid = Color(0xFF455463)
+private val PlaylistBgBottom = Color(0xFF2A3541)
+private val PlaylistCyan = Color(0xFF2CC7F2)
+private val PlaylistGlass = Color(0x29FFFFFF)
+private val PlaylistGlassBorder = Color(0x66FFFFFF)
+private val PlaylistFocusBg = Color(0xFFF0F4F7)
+private val PlaylistFocusText = Color(0xFF14212B)
 
 @Composable
 internal fun ImPlaylistsScreen(
@@ -74,11 +105,12 @@ internal fun ImPlaylistsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var tab by rememberSaveable { mutableIntStateOf(TAB_ADD) }
+    var view by rememberSaveable { mutableIntStateOf(VIEW_MANAGER) }
     var fileToast by remember { mutableStateOf<String?>(null) }
     var readingFile by remember { mutableStateOf(false) }
     val fileReadFailedToast = stringResource(R.string.settings_toast_file_read_failed)
     val noFilePickerToast = stringResource(R.string.settings_toast_no_file_picker)
+    val isWide = LocalConfiguration.current.screenWidthDp >= 720
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -108,141 +140,674 @@ internal fun ImPlaylistsScreen(
     }
 
     val busy = ui.source.loading || readingFile
+    val launchPicker: () -> Unit = {
+        try {
+            filePicker.launch(arrayOf("*/*"))
+        } catch (error: Exception) {
+            fileToast = error.message ?: noFilePickerToast
+        }
+    }
+
+    BackHandler(enabled = view == VIEW_ADD) {
+        view = VIEW_MANAGER
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ImColors.Bg)
+            .background(
+                Brush.verticalGradient(
+                    listOf(PlaylistBgTop, PlaylistBgMid, PlaylistBgBottom),
+                ),
+            )
             .imePadding(),
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ImNativeIconButton(
-                    iconRes = R.drawable.ic_menu_im,
-                    onClick = onOpenMenu,
-                    size = 42.dp,
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.im_playlists_title),
-                        color = ImColors.Text,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val sourceText = ui.source.source?.let { sourceLabel(it) }
-                        ?: stringResource(R.string.im_tab_add_playlist)
-                    Text(
-                        text = stringResource(R.string.im_playlists_active_source) + " · " + sourceText,
-                        color = ImColors.TextDim,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (ui.source.loading) {
-                    CircularProgressIndicator(
-                        color = ImColors.Accent,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
+        if (view == VIEW_ADD) {
+            AddPlaylistView(
+                ui = ui,
+                busy = busy,
+                readingFile = readingFile,
+                fileToast = fileToast,
+                isWide = isWide,
+                onBack = { view = VIEW_MANAGER },
+                onSubmit = viewModel::submit,
+                onListNameChange = viewModel::onListNameChange,
+                onModeChange = viewModel::onModeChange,
+                onM3uUrlChange = viewModel::onM3uUrlChange,
+                onM3uMacChange = viewModel::onM3uMacChange,
+                onHostChange = viewModel::onHostChange,
+                onUsernameChange = viewModel::onUsernameChange,
+                onPasswordChange = viewModel::onPasswordChange,
+                onPortalChange = viewModel::onPortalChange,
+                onMacChange = viewModel::onMacChange,
+                onPickFile = launchPicker,
+            )
+        } else {
+            PlaylistManagerView(
+                ui = ui,
+                busy = busy,
+                isWide = isWide,
+                onOpenMenu = onOpenMenu,
+                onSaveCurrent = viewModel::saveCurrentList,
+                onActivate = viewModel::activateSavedList,
+                onDelete = viewModel::deleteSavedList,
+                onPurge = viewModel::clearSource,
+                onAdd = { view = VIEW_ADD },
+            )
+        }
+    }
+}
 
+@Composable
+private fun PlaylistManagerView(
+    ui: JarvisUiState,
+    busy: Boolean,
+    isWide: Boolean,
+    onOpenMenu: () -> Unit,
+    onSaveCurrent: () -> Unit,
+    onActivate: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onPurge: () -> Unit,
+    onAdd: () -> Unit,
+) {
+    val source = ui.source
+    val activeSource = source.source
+    val saved = source.savedLists
+    val activeInSaved = activeSource != null &&
+        saved.any { it.source.sourceId == activeSource.sourceId }
+    val unsavedActive = activeSource != null && !activeInSaved
+    var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    if (isWide) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            PlaylistManagerHeader(
+                title = stringResource(R.string.im_playlists_title),
+                busy = source.loading,
+                isWide = true,
+                onOpenMenu = onOpenMenu,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 28.dp, end = 28.dp, bottom = 20.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.40f)
+                        .fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        PlaylistBigIcon(iconRes = R.drawable.ic_playlist)
+                        Spacer(Modifier.height(24.dp))
+                        Text(
+                            text = stringResource(R.string.im_playlist_manager_desc),
+                            color = Color(0xE6FFFFFF),
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 16.sp,
+                            lineHeight = 22.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.widthIn(max = 300.dp),
+                        )
+                    }
+                    PlaylistCacheCard(
+                        ui = ui,
+                        busy = busy,
+                        onPurge = onPurge,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                PlaylistPaneDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                ManagerListPane(
+                    ui = ui,
+                    busy = busy,
+                    saved = saved,
+                    activeSource = activeSource,
+                    unsavedActive = unsavedActive,
+                    expandedId = expandedId,
+                    onToggleExpand = { id -> expandedId = if (expandedId == id) null else id },
+                    onSaveCurrent = onSaveCurrent,
+                    onActivate = onActivate,
+                    onDelete = onDelete,
+                    onAdd = onAdd,
+                    showCacheCard = false,
+                    onPurge = onPurge,
+                    modifier = Modifier
+                        .weight(0.60f)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    } else {
+        Column(modifier = Modifier.fillMaxSize()) {
+            PlaylistManagerHeader(
+                title = stringResource(R.string.im_playlists_title),
+                busy = source.loading,
+                isWide = false,
+                onOpenMenu = onOpenMenu,
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ImNativeButton(
-                    label = stringResource(R.string.im_tab_add_playlist),
-                    onClick = { tab = TAB_ADD },
-                    selected = tab == TAB_ADD,
-                    height = 40.dp,
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.weight(1f),
-                )
-                ImNativeButton(
-                    label = stringResource(R.string.im_tab_saved_lists),
-                    onClick = { tab = TAB_SAVED },
-                    selected = tab == TAB_SAVED,
-                    height = 40.dp,
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.weight(1f),
-                )
-                ImNativeButton(
-                    label = stringResource(R.string.im_tab_active_cache),
-                    onClick = { tab = TAB_CACHE },
-                    selected = tab == TAB_CACHE,
-                    height = 40.dp,
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.weight(1f),
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(PlaylistGlass)
+                        .border(1.dp, PlaylistGlassBorder, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_playlist),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = stringResource(R.string.im_playlist_manager_desc),
+                    color = Color(0xD9FFFFFF),
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
                 )
             }
             Spacer(Modifier.height(8.dp))
+            ManagerListPane(
+                ui = ui,
+                busy = busy,
+                saved = saved,
+                activeSource = activeSource,
+                unsavedActive = unsavedActive,
+                expandedId = expandedId,
+                onToggleExpand = { id -> expandedId = if (expandedId == id) null else id },
+                onSaveCurrent = onSaveCurrent,
+                onActivate = onActivate,
+                onDelete = onDelete,
+                onAdd = onAdd,
+                showCacheCard = true,
+                onPurge = onPurge,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+            )
+        }
+    }
+}
 
-            when (tab) {
-                TAB_ADD -> AddPlaylistTab(
-                    ui = ui,
-                    busy = busy,
-                    readingFile = readingFile,
-                    fileToast = fileToast,
-                    onSubmit = viewModel::submit,
-                    onListNameChange = viewModel::onListNameChange,
-                    onModeChange = viewModel::onModeChange,
-                    onM3uUrlChange = viewModel::onM3uUrlChange,
-                    onM3uMacChange = viewModel::onM3uMacChange,
-                    onHostChange = viewModel::onHostChange,
-                    onUsernameChange = viewModel::onUsernameChange,
-                    onPasswordChange = viewModel::onPasswordChange,
-                    onPortalChange = viewModel::onPortalChange,
-                    onMacChange = viewModel::onMacChange,
-                    onPickFile = {
-                        try {
-                            filePicker.launch(arrayOf("*/*"))
-                        } catch (error: Exception) {
-                            fileToast = error.message ?: noFilePickerToast
+@Composable
+private fun PlaylistManagerHeader(
+    title: String,
+    busy: Boolean,
+    isWide: Boolean,
+    onOpenMenu: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 22.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlaylistIconButton(onClick = onOpenMenu) { tint ->
+            Icon(
+                painter = painterResource(R.drawable.ic_menu_im),
+                contentDescription = stringResource(R.string.im_menu),
+                tint = tint,
+                modifier = Modifier.size(21.dp),
+            )
+        }
+        Spacer(Modifier.width(16.dp))
+        Text(
+            text = title,
+            color = Color.White,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = if (isWide) 30.sp else 23.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (busy) {
+            CircularProgressIndicator(
+                color = PlaylistCyan,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ManagerListPane(
+    ui: JarvisUiState,
+    busy: Boolean,
+    saved: List<SavedList>,
+    activeSource: SourceConfig?,
+    unsavedActive: Boolean,
+    expandedId: String?,
+    onToggleExpand: (String) -> Unit,
+    onSaveCurrent: () -> Unit,
+    onActivate: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onAdd: () -> Unit,
+    showCacheCard: Boolean,
+    onPurge: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val source = ui.source
+    val trimmedName = ui.draft.listName.trim()
+    val saveLabel = if (trimmedName.isEmpty()) {
+        stringResource(R.string.im_save_current)
+    } else {
+        stringResource(R.string.settings_save_named, trimmedName.take(28))
+    }
+    val canSave = activeSource != null && source.channels.isNotEmpty() && !busy
+    val totalRows = saved.size + if (unsavedActive) 1 else 0
+
+    Column(modifier = modifier) {
+        PlaylistPillButton(
+            label = saveLabel,
+            onClick = onSaveCurrent,
+            enabled = canSave,
+            modifier = Modifier.fillMaxWidth(),
+            height = 50.dp,
+        )
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.im_all_lists, totalRows),
+                color = Color.White,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.1.sp,
+            )
+            if (source.loading) {
+                Spacer(Modifier.width(10.dp))
+                CircularProgressIndicator(
+                    color = PlaylistCyan,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 8.dp),
+        ) {
+            if (showCacheCard && activeSource != null) {
+                item(key = "cache") {
+                    PlaylistCacheCard(
+                        ui = ui,
+                        busy = busy,
+                        onPurge = onPurge,
+                    )
+                }
+            }
+            source.error?.let { message ->
+                item(key = "source_error") {
+                    PlaylistMessageCard(text = message)
+                }
+            }
+            if (unsavedActive && activeSource != null) {
+                item(key = "active_unsaved") {
+                    PlaylistRow(
+                        name = stringResource(R.string.im_saved_unsaved),
+                        subtitle = unsavedSubtitle(activeSource, source.channels.size),
+                        active = true,
+                        expanded = false,
+                        onClick = null,
+                        onActivate = null,
+                        onDelete = null,
+                        busy = busy,
+                    )
+                }
+            }
+            if (saved.isEmpty() && !unsavedActive) {
+                item(key = "empty") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0x1FFFFFFF))
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.im_saved_empty_none),
+                            color = Color.White,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (activeSource != null) {
+                            Text(
+                                text = stringResource(R.string.im_saved_empty_unsaved),
+                                color = Color(0xCCFFFFFF),
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                            )
                         }
-                    },
-                )
-
-                TAB_SAVED -> SavedListsTab(
-                    ui = ui,
+                    }
+                }
+            }
+            items(saved, key = { it.id }) { list ->
+                val isActive = activeSource != null &&
+                    list.source.sourceId == activeSource.sourceId
+                PlaylistRow(
+                    name = list.name,
+                    subtitle = savedSubtitle(list),
+                    active = isActive,
+                    expanded = expandedId == list.id,
+                    onClick = { onToggleExpand(list.id) },
+                    onActivate = if (isActive) null else ({ onActivate(list.id) }),
+                    onDelete = { onDelete(list.id) },
                     busy = busy,
-                    onSaveCurrent = viewModel::saveCurrentList,
-                    onActivate = viewModel::activateSavedList,
-                    onDelete = viewModel::deleteSavedList,
-                    onGoAdd = { tab = TAB_ADD },
                 )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        PlaylistPillButton(
+            label = stringResource(R.string.im_add_list_cta),
+            onClick = onAdd,
+            primary = true,
+            modifier = Modifier.fillMaxWidth(),
+            height = 54.dp,
+        )
+    }
+}
 
-                else -> ActiveCacheTab(
-                    ui = ui,
-                    busy = busy,
-                    onPurge = viewModel::clearSource,
-                    onGoAdd = { tab = TAB_ADD },
+@Composable
+private fun PlaylistRow(
+    name: String,
+    subtitle: String,
+    active: Boolean,
+    expanded: Boolean,
+    onClick: (() -> Unit)?,
+    onActivate: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+    busy: Boolean,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val highlight = focused || expanded
+    val shape = RoundedCornerShape(30.dp)
+    val fg = if (highlight) PlaylistFocusText else Color.White
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        var rowModifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clip(shape)
+            .background(if (highlight) PlaylistFocusBg else PlaylistGlass)
+            .border(
+                width = if (focused) 2.dp else if (expanded) 1.5.dp else 1.dp,
+                color = if (focused) PlaylistCyan else if (highlight) Color.White else PlaylistGlassBorder,
+                shape = shape,
+            )
+        if (onClick != null) {
+            rowModifier = rowModifier.clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+        }
+        Row(
+            modifier = rowModifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(if (highlight) Color(0x1F14212B) else Color(0x26FFFFFF))
+                    .border(
+                        1.dp,
+                        if (highlight) Color(0x5514212B) else PlaylistGlassBorder,
+                        CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_playlist),
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(17.dp),
                 )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = name,
+                        color = fg,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (active) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.im_list_active),
+                            color = if (highlight) Color.White else PlaylistFocusText,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (highlight) PlaylistFocusText else PlaylistCyan)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    color = fg.copy(alpha = 0.75f),
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (onClick != null) {
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+        if (expanded && (onActivate != null || onDelete != null)) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (onActivate != null) {
+                    PlaylistPillButton(
+                        label = stringResource(R.string.im_activate),
+                        onClick = onActivate,
+                        enabled = !busy,
+                        height = 40.dp,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (onDelete != null) {
+                    PlaylistPillButton(
+                        label = stringResource(R.string.im_delete),
+                        onClick = onDelete,
+                        enabled = !busy,
+                        height = 40.dp,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun AddPlaylistTab(
+private fun PlaylistCacheCard(
+    ui: JarvisUiState,
+    busy: Boolean,
+    onPurge: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val source = ui.source
+    val config = source.source
+    val liveCount = remember(source.channels) {
+        source.channels.count { it.kind == ChannelKind.LIVE }
+    }
+    val vodCount = remember(source.channels) {
+        source.channels.count { it.kind == ChannelKind.VOD }
+    }
+    val seriesCount = remember(source.channels) {
+        source.channels.count { it.kind == ChannelKind.SERIES }
+    }
+    val shape = RoundedCornerShape(20.dp)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color(0x24FFFFFF))
+            .border(1.dp, Color(0x59FFFFFF), shape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.im_playlists_active_source),
+            color = Color(0xB3FFFFFF),
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 1.sp,
+        )
+        if (config == null) {
+            Text(
+                text = stringResource(R.string.im_cache_empty),
+                color = Color.White,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        } else {
+            Text(
+                text = sourceLabel(config),
+                color = Color.White,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = listTargetLabel(config),
+                color = Color(0xB3FFFFFF),
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PlaylistStat(
+                    label = stringResource(R.string.im_cache_total),
+                    value = source.channels.size,
+                    modifier = Modifier.weight(1f),
+                )
+                PlaylistStat(
+                    label = stringResource(R.string.im_cache_live),
+                    value = liveCount,
+                    modifier = Modifier.weight(1f),
+                )
+                PlaylistStat(
+                    label = stringResource(R.string.im_cache_vod),
+                    value = vodCount,
+                    modifier = Modifier.weight(1f),
+                )
+                PlaylistStat(
+                    label = stringResource(R.string.im_cache_series),
+                    value = seriesCount,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            PlaylistPillButton(
+                label = stringResource(R.string.im_purge_cache),
+                onClick = onPurge,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+                height = 40.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistStat(
+    label: String,
+    value: Int,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0x1FFFFFFF))
+            .padding(vertical = 7.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = value.toString(),
+            color = Color.White,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = label,
+            color = Color(0xB3FFFFFF),
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 9.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun AddPlaylistView(
     ui: JarvisUiState,
     busy: Boolean,
     readingFile: Boolean,
     fileToast: String?,
+    isWide: Boolean,
+    onBack: () -> Unit,
     onSubmit: () -> Unit,
     onListNameChange: (String) -> Unit,
     onModeChange: (SourceMode) -> Unit,
@@ -256,261 +821,494 @@ private fun AddPlaylistTab(
     onPickFile: () -> Unit,
 ) {
     val draft = ui.draft
-    val loadingLabel = stringResource(R.string.im_tab_loading)
-    val loadUrlLabel = if (ui.source.loading) loadingLabel else stringResource(R.string.settings_load_url)
-    val syncXtreamLabel = if (ui.source.loading) loadingLabel else stringResource(R.string.settings_sync_xtream)
-    val syncStalkerLabel = if (ui.source.loading) loadingLabel else stringResource(R.string.settings_sync_stalker)
+    val title = stringResource(R.string.im_add_playlist_title)
     val m3uMacInvalid = draft.m3uMac.isNotBlank() && !IM_MAC_REGEX.matches(draft.m3uMac.trim())
     val stalkerMacInvalid = draft.mac.isNotBlank() && !IM_MAC_REGEX.matches(draft.mac.trim())
-    val macInvalidText = stringResource(R.string.settings_mac_invalid)
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 30.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item(key = "list_name") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                ImFieldLabel(stringResource(R.string.settings_list_name_label))
-                ImTextField(
-                    value = draft.listName,
-                    onValueChange = onListNameChange,
-                    placeholder = stringResource(R.string.settings_list_name_placeholder),
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.settings_list_name_hint),
-                    color = ImColors.TextDim,
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                )
-            }
-        }
-
-        item(key = "mode") {
+    Column(modifier = Modifier.fillMaxSize()) {
+        PlaylistAddHeader(title = title, isWide = isWide, onBack = onBack)
+        if (isWide) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 28.dp, end = 28.dp, bottom = 20.dp),
             ) {
-                ModeTab(
-                    label = "M3U",
-                    selected = draft.mode == SourceMode.M3U_URL,
-                    onClick = { onModeChange(SourceMode.M3U_URL) },
-                    modifier = Modifier.weight(1f),
+                PlaylistLocalImportPane(
+                    readingFile = readingFile,
+                    enabled = draft.formReady && !busy,
+                    onPickFile = onPickFile,
+                    modifier = Modifier
+                        .weight(0.40f)
+                        .fillMaxHeight(),
                 )
-                ModeTab(
-                    label = "XTREAM",
-                    selected = draft.mode == SourceMode.XTREAM,
-                    onClick = { onModeChange(SourceMode.XTREAM) },
-                    modifier = Modifier.weight(1f),
-                )
-                ModeTab(
-                    label = "STALKER MAC",
-                    selected = draft.mode == SourceMode.STALKER,
-                    onClick = { onModeChange(SourceMode.STALKER) },
-                    modifier = Modifier.weight(1f),
+                PlaylistPaneDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                AddFormPane(
+                    ui = ui,
+                    busy = busy,
+                    readingFile = readingFile,
+                    fileToast = fileToast,
+                    m3uMacInvalid = m3uMacInvalid,
+                    stalkerMacInvalid = stalkerMacInvalid,
+                    showLocalImport = false,
+                    onSubmit = onSubmit,
+                    onListNameChange = onListNameChange,
+                    onModeChange = onModeChange,
+                    onM3uUrlChange = onM3uUrlChange,
+                    onM3uMacChange = onM3uMacChange,
+                    onHostChange = onHostChange,
+                    onUsernameChange = onUsernameChange,
+                    onPasswordChange = onPasswordChange,
+                    onPortalChange = onPortalChange,
+                    onMacChange = onMacChange,
+                    onPickFile = onPickFile,
+                    modifier = Modifier
+                        .weight(0.60f)
+                        .fillMaxHeight(),
                 )
             }
-        }
-
-        item(key = "form_card") {
-            Column(
+        } else {
+            AddFormPane(
+                ui = ui,
+                busy = busy,
+                readingFile = readingFile,
+                fileToast = fileToast,
+                m3uMacInvalid = m3uMacInvalid,
+                stalkerMacInvalid = stalkerMacInvalid,
+                showLocalImport = true,
+                onSubmit = onSubmit,
+                onListNameChange = onListNameChange,
+                onModeChange = onModeChange,
+                onM3uUrlChange = onM3uUrlChange,
+                onM3uMacChange = onM3uMacChange,
+                onHostChange = onHostChange,
+                onUsernameChange = onUsernameChange,
+                onPasswordChange = onPasswordChange,
+                onPortalChange = onPortalChange,
+                onMacChange = onMacChange,
+                onPickFile = onPickFile,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(ImDimens.CardRadius))
-                    .background(ImColors.Menu)
-                    .border(1.dp, ImColors.Outline.copy(alpha = 0.6f), RoundedCornerShape(ImDimens.CardRadius))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .fillMaxSize()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistAddHeader(
+    title: String,
+    isWide: Boolean,
+    onBack: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 22.dp, vertical = 14.dp),
+    ) {
+        PlaylistIconButton(
+            onClick = onBack,
+            modifier = Modifier.align(Alignment.CenterStart),
+        ) { tint ->
+            Icon(
+                imageVector = Icons.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.im_back),
+                tint = tint,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Text(
+            text = title,
+            color = Color.White,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = if (isWide) 32.sp else 22.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 54.dp),
+        )
+    }
+}
+
+@Composable
+private fun PlaylistLocalImportPane(
+    readingFile: Boolean,
+    enabled: Boolean,
+    onPickFile: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(178.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(Color(0xFFF2F5F7))
+                    .border(3.dp, Color(0xFFCBD5DE), RoundedCornerShape(26.dp)),
+                contentAlignment = Alignment.Center,
             ) {
-                when (draft.mode) {
-                    SourceMode.M3U_URL -> {
-                        ImFieldLabel(stringResource(R.string.settings_m3u_playlist_url_label))
-                        ImTextField(
+                Icon(
+                    painter = painterResource(R.drawable.ic_playlist),
+                    contentDescription = null,
+                    tint = Color(0xFF18242E),
+                    modifier = Modifier.size(78.dp),
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            Text(
+                text = stringResource(R.string.im_playlist_local_desc),
+                color = Color(0xE6FFFFFF),
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 330.dp),
+            )
+            Spacer(Modifier.height(18.dp))
+            PlaylistPillButton(
+                label = if (readingFile) {
+                    stringResource(R.string.im_loading)
+                } else {
+                    stringResource(R.string.im_playlist_local_button)
+                },
+                onClick = onPickFile,
+                enabled = enabled && !readingFile,
+                modifier = Modifier
+                    .widthIn(max = 330.dp)
+                    .fillMaxWidth(),
+                height = 46.dp,
+            )
+        }
+        Text(
+            text = stringResource(R.string.im_playlist_local_footer),
+            color = Color(0xB3FFFFFF),
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun AddFormPane(
+    ui: JarvisUiState,
+    busy: Boolean,
+    readingFile: Boolean,
+    fileToast: String?,
+    m3uMacInvalid: Boolean,
+    stalkerMacInvalid: Boolean,
+    showLocalImport: Boolean,
+    onSubmit: () -> Unit,
+    onListNameChange: (String) -> Unit,
+    onModeChange: (SourceMode) -> Unit,
+    onM3uUrlChange: (String) -> Unit,
+    onM3uMacChange: (String) -> Unit,
+    onHostChange: (String) -> Unit,
+    onUsernameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onPortalChange: (String) -> Unit,
+    onMacChange: (String) -> Unit,
+    onPickFile: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val draft = ui.draft
+    val loadingLabel = stringResource(R.string.im_tab_loading)
+    val submitLabel = if (ui.source.loading) {
+        loadingLabel
+    } else {
+        stringResource(R.string.im_add_playlist_title)
+    }
+    val macInvalidText = stringResource(R.string.settings_mac_invalid)
+    val submitEnabled = draft.formReady && !busy && when (draft.mode) {
+        SourceMode.M3U_URL -> !m3uMacInvalid
+        SourceMode.XTREAM -> true
+        SourceMode.STALKER -> !stalkerMacInvalid
+    }
+
+    Column(modifier = modifier) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(top = 2.dp, bottom = 10.dp),
+        ) {
+            item(key = "type") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.im_playlist_type_label),
+                        color = Color(0xD9FFFFFF),
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PlaylistPillButton(
+                            label = stringResource(R.string.im_playlist_mode_m3u),
+                            onClick = { onModeChange(SourceMode.M3U_URL) },
+                            selected = draft.mode == SourceMode.M3U_URL,
+                            height = 46.dp,
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                        PlaylistPillButton(
+                            label = stringResource(R.string.im_playlist_mode_xtream),
+                            onClick = { onModeChange(SourceMode.XTREAM) },
+                            selected = draft.mode == SourceMode.XTREAM,
+                            height = 46.dp,
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                        PlaylistPillButton(
+                            label = stringResource(R.string.im_playlist_mode_stalker),
+                            onClick = { onModeChange(SourceMode.STALKER) },
+                            selected = draft.mode == SourceMode.STALKER,
+                            height = 46.dp,
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            item(key = "name") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    PlaylistField(
+                        label = stringResource(R.string.im_playlist_field_name),
+                        value = draft.listName,
+                        onValueChange = onListNameChange,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    PlaylistHint(stringResource(R.string.im_playlist_name_hint))
+                }
+            }
+            when (draft.mode) {
+                SourceMode.M3U_URL -> {
+                    item(key = "m3u_url") {
+                        PlaylistField(
+                            label = stringResource(R.string.im_playlist_field_url),
                             value = draft.m3uUrl,
                             onValueChange = onM3uUrlChange,
                             placeholder = "https://example.com/playlist.m3u",
                             keyboardType = KeyboardType.Uri,
                         )
-                        ImFieldLabel(stringResource(R.string.settings_m3u_mac_optional_label))
-                        ImTextField(
+                    }
+                    item(key = "m3u_mac") {
+                        PlaylistField(
+                            label = stringResource(R.string.im_playlist_field_mac_optional),
                             value = draft.m3uMac,
                             onValueChange = { onM3uMacChange(it.take(17)) },
                             placeholder = "00:1A:79:12:34:56",
                             capitalization = KeyboardCapitalization.Characters,
                             isError = m3uMacInvalid,
                         )
-                        if (m3uMacInvalid) {
-                            HintText(macInvalidText, error = true)
-                        } else {
-                            HintText(stringResource(R.string.settings_m3u_mac_hint))
-                        }
-                        ImNativeButton(
-                            label = loadUrlLabel,
-                            onClick = onSubmit,
-                            enabled = draft.formReady && !busy && !m3uMacInvalid,
-                            primary = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        OrRow()
-                        ImNativeButton(
-                            label = if (readingFile) stringResource(R.string.im_loading)
-                            else stringResource(R.string.settings_select_local_m3u),
-                            onClick = onPickFile,
-                            enabled = draft.formReady && !busy,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
-
-                    SourceMode.XTREAM -> {
-                        ImFieldLabel(stringResource(R.string.settings_xtream_host_label))
-                        ImTextField(
+                    item(key = "m3u_hint") {
+                        if (m3uMacInvalid) {
+                            PlaylistHint(macInvalidText, error = true)
+                        } else {
+                            PlaylistHint(stringResource(R.string.im_playlist_mac_hint))
+                        }
+                    }
+                    if (showLocalImport) {
+                        item(key = "or") {
+                            OrRow()
+                        }
+                        item(key = "local_file") {
+                            PlaylistPillButton(
+                                label = if (readingFile) {
+                                    stringResource(R.string.im_loading)
+                                } else {
+                                    stringResource(R.string.im_playlist_local_button)
+                                },
+                                onClick = onPickFile,
+                                enabled = draft.formReady && !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                                height = 46.dp,
+                            )
+                        }
+                    }
+                }
+                SourceMode.XTREAM -> {
+                    item(key = "xtream_host") {
+                        PlaylistField(
+                            label = stringResource(R.string.im_playlist_field_url),
                             value = draft.host,
                             onValueChange = onHostChange,
                             placeholder = "http://server.tld:8080",
                             keyboardType = KeyboardType.Uri,
                         )
-                        ImFieldLabel(stringResource(R.string.settings_username_label))
-                        ImTextField(
+                    }
+                    item(key = "xtream_user") {
+                        PlaylistField(
+                            label = stringResource(R.string.im_playlist_field_user),
                             value = draft.username,
                             onValueChange = onUsernameChange,
                             placeholder = stringResource(R.string.settings_username_placeholder),
                         )
-                        ImFieldLabel(stringResource(R.string.settings_password_label))
-                        ImTextField(
-                            value = draft.password,
-                            onValueChange = onPasswordChange,
-                            placeholder = "••••••••",
-                            keyboardType = KeyboardType.Password,
-                            visualTransformation = PasswordVisualTransformation(),
-                        )
-                        HintText(stringResource(R.string.settings_xtream_credentials_hint))
-                        ImNativeButton(
-                            label = syncXtreamLabel,
-                            onClick = onSubmit,
-                            enabled = draft.formReady && !busy,
-                            primary = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
-
-                    SourceMode.STALKER -> {
-                        ImFieldLabel(stringResource(R.string.settings_stalker_portal_label))
-                        ImTextField(
+                    item(key = "xtream_pass") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            PlaylistField(
+                                label = stringResource(R.string.im_playlist_field_pass),
+                                value = draft.password,
+                                onValueChange = onPasswordChange,
+                                placeholder = "••••••••",
+                                keyboardType = KeyboardType.Password,
+                                visualTransformation = PasswordVisualTransformation(),
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            PlaylistHint(stringResource(R.string.settings_xtream_credentials_hint))
+                        }
+                    }
+                }
+                SourceMode.STALKER -> {
+                    item(key = "stalker_portal") {
+                        PlaylistField(
+                            label = stringResource(R.string.im_playlist_field_url),
                             value = draft.portal,
                             onValueChange = onPortalChange,
                             placeholder = "http://portal.example:8080/c/",
                             keyboardType = KeyboardType.Uri,
                         )
-                        ImFieldLabel(stringResource(R.string.settings_stalker_mac_label))
-                        ImTextField(
+                    }
+                    item(key = "stalker_mac") {
+                        PlaylistField(
+                            label = stringResource(R.string.im_playlist_field_mac),
                             value = draft.mac,
                             onValueChange = { onMacChange(it.take(17)) },
                             placeholder = "00:1A:79:12:34:56",
                             capitalization = KeyboardCapitalization.Characters,
                             isError = stalkerMacInvalid,
                         )
+                    }
+                    item(key = "stalker_hint") {
                         if (stalkerMacInvalid) {
-                            HintText(macInvalidText, error = true)
+                            PlaylistHint(macInvalidText, error = true)
+                        } else {
+                            PlaylistHint(stringResource(R.string.im_playlist_stalker_hint))
                         }
-                        HintText(stringResource(R.string.settings_stalker_hint))
-                        ImNativeButton(
-                            label = syncStalkerLabel,
-                            onClick = onSubmit,
-                            enabled = draft.formReady && !busy && !stalkerMacInvalid,
-                            primary = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
                 }
             }
         }
-
         fileToast?.let { message ->
-            item(key = "file_toast") {
-                Text(
-                    text = message,
-                    color = ImColors.Danger,
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 12.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ImColors.Danger.copy(alpha = 0.12f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-            }
+            Spacer(Modifier.height(8.dp))
+            PlaylistMessageCard(text = message)
         }
-
         ui.source.error?.let { message ->
-            item(key = "source_error") {
-                Text(
-                    text = message,
-                    color = ImColors.Danger,
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 12.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ImColors.Danger.copy(alpha = 0.12f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-            }
+            Spacer(Modifier.height(8.dp))
+            PlaylistMessageCard(text = message)
         }
+        Spacer(Modifier.height(8.dp))
+        PlaylistPillButton(
+            label = submitLabel,
+            onClick = onSubmit,
+            enabled = submitEnabled,
+            primary = true,
+            modifier = Modifier.fillMaxWidth(),
+            height = 54.dp,
+        )
     }
 }
 
 @Composable
-private fun ModeTab(
+private fun PlaylistField(
     label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
+    value: String,
+    onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    isError: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
-    ImNativeButton(
-        label = label,
-        onClick = onClick,
-        selected = selected,
-        height = 40.dp,
-        contentPadding = PaddingValues(horizontal = 8.dp),
-        modifier = modifier,
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth(),
+        singleLine = true,
+        label = {
+            Text(
+                text = label,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        placeholder = if (placeholder != null) {
+            {
+                Text(
+                    text = placeholder,
+                    color = Color(0x73FFFFFF),
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 15.sp,
+                )
+            }
+        } else {
+            null
+        },
+        textStyle = TextStyle(
+            color = Color.White,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 16.sp,
+        ),
+        keyboardOptions = KeyboardOptions(
+            capitalization = capitalization,
+            keyboardType = keyboardType,
+        ),
+        visualTransformation = visualTransformation,
+        isError = isError,
+        shape = RoundedCornerShape(26.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = Color.White,
+            unfocusedTextColor = Color.White,
+            disabledTextColor = Color(0x80FFFFFF),
+            focusedContainerColor = Color(0x24FFFFFF),
+            unfocusedContainerColor = Color(0x14FFFFFF),
+            disabledContainerColor = Color(0x0FFFFFFF),
+            errorContainerColor = Color(0x14FFFFFF),
+            cursorColor = PlaylistCyan,
+            errorCursorColor = Color(0xFFFF7A7A),
+            focusedBorderColor = PlaylistCyan,
+            unfocusedBorderColor = Color(0x99FFFFFF),
+            disabledBorderColor = Color(0x4DFFFFFF),
+            errorBorderColor = Color(0xFFFF7A7A),
+            focusedLabelColor = PlaylistCyan,
+            unfocusedLabelColor = Color(0xE6FFFFFF),
+            errorLabelColor = Color(0xFFFF9A9A),
+        ),
     )
 }
 
 @Composable
-private fun OrRow() {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(1.dp)
-                .background(ImColors.Outline.copy(alpha = 0.5f)),
-        )
-        Text(
-            text = stringResource(R.string.settings_or),
-            color = ImColors.TextMuted,
-            fontFamily = FontFamily.SansSerif,
-            fontSize = 11.sp,
-        )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(1.dp)
-                .background(ImColors.Outline.copy(alpha = 0.5f)),
-        )
-    }
-}
-
-@Composable
-private fun HintText(text: String, error: Boolean = false) {
+private fun PlaylistHint(
+    text: String,
+    error: Boolean = false,
+) {
     Text(
         text = text,
-        color = if (error) ImColors.Danger else ImColors.TextDim,
+        color = if (error) Color(0xFFFFA0A0) else Color(0xB3FFFFFF),
         fontFamily = FontFamily.SansSerif,
         fontSize = 11.sp,
         lineHeight = 15.sp,
@@ -518,358 +1316,195 @@ private fun HintText(text: String, error: Boolean = false) {
 }
 
 @Composable
-private fun SavedListsTab(
-    ui: JarvisUiState,
-    busy: Boolean,
-    onSaveCurrent: () -> Unit,
-    onActivate: (String) -> Unit,
-    onDelete: (String) -> Unit,
-    onGoAdd: () -> Unit,
-) {
-    val source = ui.source
-    val activeSource = source.source
-    val trimmedName = ui.draft.listName.trim()
-    val saveLabel = if (trimmedName.isEmpty()) {
-        stringResource(R.string.im_save_current)
-    } else {
-        stringResource(R.string.settings_save_named, trimmedName.take(28))
-    }
-    val activeInSaved = activeSource != null &&
-        source.savedLists.any { it.source.sourceId == activeSource.sourceId }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 30.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (activeSource != null && source.channels.isNotEmpty()) {
-            item(key = "save_current") {
-                ImNativeButton(
-                    label = saveLabel,
-                    onClick = onSaveCurrent,
-                    enabled = !busy,
-                    primary = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-        if (activeSource != null && !activeInSaved) {
-            item(key = "active_unsaved") {
-                SavedListCard(
-                    name = stringResource(R.string.im_saved_unsaved),
-                    source = activeSource,
-                    channelCount = source.channels.size,
-                    active = true,
-                    onActivate = null,
-                    onDelete = null,
-                    busy = busy,
-                )
-            }
-        }
-        if (source.savedLists.isEmpty()) {
-            item(key = "empty") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(ImDimens.CardRadius))
-                        .background(ImColors.Menu)
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.im_saved_empty_none),
-                        color = ImColors.Text,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = if (activeSource == null) {
-                            stringResource(R.string.settings_saved_lists_empty_none)
-                        } else {
-                            stringResource(R.string.im_saved_empty_unsaved)
-                        },
-                        color = ImColors.TextDim,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                    )
-                    ImNativeButton(
-                        label = stringResource(R.string.im_tab_add_playlist),
-                        onClick = onGoAdd,
-                        height = 40.dp,
-                    )
-                }
-            }
-        }
-        items(source.savedLists, key = { it.id }) { list ->
-            val isActive = activeSource != null && list.source.sourceId == activeSource.sourceId
-            SavedListCard(
-                name = list.name,
-                source = list.source,
-                channelCount = list.channelCount,
-                active = isActive,
-                onActivate = if (isActive) null else ({ onActivate(list.id) }),
-                onDelete = ({ onDelete(list.id) }),
-                busy = busy,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SavedListCard(
-    name: String,
-    source: SourceConfig,
-    channelCount: Int,
-    active: Boolean,
-    onActivate: (() -> Unit)?,
-    onDelete: (() -> Unit)?,
-    busy: Boolean,
-) {
-    Column(
+private fun OrRow() {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(ImDimens.CardRadius))
-            .background(if (active) ImColors.Accent.copy(alpha = 0.14f) else ImColors.Menu)
-            .border(
-                width = if (active) 1.5.dp else 1.dp,
-                color = if (active) ImColors.Accent else ImColors.Outline.copy(alpha = 0.6f),
-                shape = RoundedCornerShape(ImDimens.CardRadius),
-            )
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = name,
-                color = ImColors.Text,
-                fontFamily = FontFamily.SansSerif,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (active) {
-                Spacer(Modifier.width(8.dp))
-                ImChip(
-                    text = stringResource(R.string.im_list_active),
-                    color = ImColors.Text,
-                    background = ImColors.Accent,
-                )
-            }
-        }
-        Text(
-            text = listTargetLabel(source),
-            color = ImColors.TextDim,
-            fontFamily = FontFamily.SansSerif,
-            fontSize = 12.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(1.dp)
+                .background(Color(0x59FFFFFF)),
         )
         Text(
-            text = stringResource(R.string.settings_channel_count, channelCount),
-            color = ImColors.TextMuted,
+            text = stringResource(R.string.settings_or),
+            color = Color(0xCCFFFFFF),
             fontFamily = FontFamily.SansSerif,
             fontSize = 11.sp,
         )
-        if (onActivate != null || onDelete != null) {
-            Spacer(Modifier.height(2.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (onActivate != null) {
-                    ImNativeButton(
-                        label = stringResource(R.string.im_activate),
-                        onClick = onActivate,
-                        enabled = !busy,
-                        height = 38.dp,
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (onDelete != null) {
-                    ImNativeButton(
-                        label = stringResource(R.string.im_delete),
-                        onClick = onDelete,
-                        enabled = !busy,
-                        height = 38.dp,
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ActiveCacheTab(
-    ui: JarvisUiState,
-    busy: Boolean,
-    onPurge: () -> Unit,
-    onGoAdd: () -> Unit,
-) {
-    val source = ui.source
-    val config = source.source
-    if (config == null) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(ImDimens.CardRadius))
-                    .background(ImColors.Menu)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.im_cache_empty),
-                    color = ImColors.Text,
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = stringResource(R.string.settings_active_cache_empty),
-                    color = ImColors.TextDim,
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 12.sp,
-                )
-                ImNativeButton(
-                    label = stringResource(R.string.im_tab_add_playlist),
-                    onClick = onGoAdd,
-                    primary = true,
-                    height = 42.dp,
-                )
-            }
-        }
-        return
-    }
-
-    val liveCount = remember(source.channels) { source.channels.count { it.kind == ChannelKind.LIVE } }
-    val vodCount = remember(source.channels) { source.channels.count { it.kind == ChannelKind.VOD } }
-    val seriesCount = remember(source.channels) { source.channels.count { it.kind == ChannelKind.SERIES } }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 30.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item(key = "cache_card") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(ImDimens.CardRadius))
-                    .background(ImColors.Menu)
-                    .border(1.dp, ImColors.Outline.copy(alpha = 0.6f), RoundedCornerShape(ImDimens.CardRadius))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.im_playlists_active_source),
-                    color = ImColors.TextDim,
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    text = sourceLabel(config),
-                    color = ImColors.Text,
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = listTargetLabel(config),
-                    color = ImColors.TextDim,
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 12.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CacheStat(
-                        label = stringResource(R.string.im_cache_total),
-                        value = source.channels.size,
-                        modifier = Modifier.weight(1f),
-                    )
-                    CacheStat(
-                        label = stringResource(R.string.im_cache_live),
-                        value = liveCount,
-                        modifier = Modifier.weight(1f),
-                    )
-                    CacheStat(
-                        label = stringResource(R.string.im_cache_vod),
-                        value = vodCount,
-                        modifier = Modifier.weight(1f),
-                    )
-                    CacheStat(
-                        label = stringResource(R.string.im_cache_series),
-                        value = seriesCount,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                ImNativeButton(
-                    label = stringResource(R.string.im_purge_cache),
-                    onClick = onPurge,
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-        ui.source.error?.let { message ->
-            item(key = "cache_error") {
-                Text(
-                    text = message,
-                    color = ImColors.Danger,
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 12.sp,
-                )
-            }
-        }
+                .weight(1f)
+                .height(1.dp)
+                .background(Color(0x59FFFFFF)),
+        )
     }
 }
 
 @Composable
-private fun CacheStat(
-    label: String,
-    value: Int,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(ImColors.Card)
-            .padding(vertical = 10.dp, horizontal = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+private fun PlaylistMessageCard(text: String) {
+    val shape = RoundedCornerShape(16.dp)
+    Text(
+        text = text,
+        color = Color(0xFFFFE3E3),
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color(0x33FF5C5C))
+            .border(1.dp, Color(0x99FF7A7A), shape)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    )
+}
+
+@Composable
+private fun PlaylistBigIcon(iconRes: Int) {
+    Box(
+        modifier = Modifier
+            .size(86.dp)
+            .clip(CircleShape)
+            .background(PlaylistGlass)
+            .border(1.dp, PlaylistGlassBorder, CircleShape),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = value.toString(),
-            color = ImColors.Text,
-            fontFamily = FontFamily.SansSerif,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(38.dp),
         )
+    }
+}
+
+@Composable
+private fun PlaylistPaneDivider(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(1.dp)
+            .background(Color(0x59FFFFFF)),
+    )
+}
+
+@Composable
+private fun PlaylistIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable (Color) -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val tint = if (focused) PlaylistFocusText else Color.White
+    Box(
+        modifier = modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(if (focused) PlaylistFocusBg else PlaylistGlass)
+            .border(
+                if (focused) 2.dp else 1.dp,
+                if (focused) PlaylistCyan else PlaylistGlassBorder,
+                CircleShape,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        content(tint)
+    }
+}
+
+@Composable
+private fun PlaylistPillButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    height: Dp = 50.dp,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val lightBg = enabled && (if (primary) focused else (focused || selected))
+    val bg = when {
+        !enabled -> if (primary) PlaylistCyan.copy(alpha = 0.35f) else Color(0x1AFFFFFF)
+        lightBg -> PlaylistFocusBg
+        primary -> PlaylistCyan
+        else -> PlaylistGlass
+    }
+    val fg = when {
+        !enabled -> Color(0xCCFFFFFF)
+        lightBg -> PlaylistFocusText
+        else -> Color.White
+    }
+    val shape = RoundedCornerShape(50)
+    var container = Modifier
+        .height(height)
+        .clip(shape)
+        .background(bg)
+    container = when {
+        focused -> container.border(2.dp, PlaylistCyan, shape)
+        primary && enabled -> container
+        selected -> container.border(1.5.dp, PlaylistGlassBorder, shape)
+        else -> container.border(1.dp, PlaylistGlassBorder, shape)
+    }
+    Row(
+        modifier = modifier
+            .then(container)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            )
+            .padding(contentPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
         Text(
             text = label,
-            color = ImColors.TextDim,
+            color = fg,
             fontFamily = FontFamily.SansSerif,
-            fontSize = 10.sp,
+            fontSize = 15.sp,
+            fontWeight = if (primary || selected) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
         )
     }
+}
+
+@Composable
+private fun savedSubtitle(list: SavedList): String {
+    val kind = sourceKindLabel(list.source)
+    val updated = if (list.updatedAt > 0L) {
+        stringResource(R.string.im_playlist_updated, ImFormat.dateTime(list.updatedAt))
+    } else {
+        null
+    }
+    return listOfNotNull(kind, updated).joinToString(" · ")
+}
+
+@Composable
+private fun unsavedSubtitle(source: SourceConfig, channelCount: Int): String =
+    sourceKindLabel(source) + " · " + stringResource(R.string.settings_channel_count, channelCount)
+
+@Composable
+private fun sourceKindLabel(source: SourceConfig): String = when (source) {
+    is SourceConfig.M3uUrl -> stringResource(R.string.im_playlist_kind_m3u)
+    is SourceConfig.M3uFile -> stringResource(R.string.im_playlist_kind_m3u_file)
+    is SourceConfig.Xtream -> stringResource(R.string.im_playlist_kind_xtream)
+    is SourceConfig.Stalker -> stringResource(R.string.im_playlist_kind_stalker)
 }
 
 @Composable

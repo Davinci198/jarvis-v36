@@ -93,6 +93,9 @@ object ImFormat {
     fun shortDate(nowMs: Long): String =
         SimpleDateFormat("d MMM yyyy", locale()).format(Date(nowMs))
 
+    fun dateTime(nowMs: Long): String =
+        SimpleDateFormat("d MMM yyyy HH:mm", locale()).format(Date(nowMs))
+
     fun minutesLeft(endMs: Long, nowMs: Long): Int =
         ((endMs - nowMs).coerceAtLeast(0L) / 60_000L).toInt()
 
