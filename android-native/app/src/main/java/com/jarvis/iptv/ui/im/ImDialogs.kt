@@ -318,7 +318,14 @@ internal fun ImGroupsDialog(
     val visibleGroups = remember(allGroups, hiddenSet) { allGroups.filterNot { it in hiddenSet } }
 
     var manage by rememberSaveable { mutableStateOf(false) }
-    var focusIndex by rememberSaveable { mutableIntStateOf(0) }
+    val initialFocus = remember(visibleGroups, activeGroup) {
+        if (activeGroup == ChannelFilters.ALL || activeGroup !in visibleGroups) {
+            0
+        } else {
+            visibleGroups.indexOf(activeGroup) + 1
+        }
+    }
+    var focusIndex by rememberSaveable { mutableIntStateOf(initialFocus) }
     val listState = rememberLazyListState()
     val rootFocus = remember { FocusRequester() }
 
@@ -327,7 +334,7 @@ internal fun ImGroupsDialog(
     val total = if (manage) allGroups.size + 3 else visibleGroups.size + 2
 
     LaunchedEffect(manage) {
-        focusIndex = 0
+        focusIndex = if (manage) 0 else initialFocus
         withFrameNanos { }
         runCatching { rootFocus.requestFocus() }
     }

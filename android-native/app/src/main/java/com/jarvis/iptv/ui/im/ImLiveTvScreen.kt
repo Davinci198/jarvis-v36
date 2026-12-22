@@ -256,7 +256,7 @@ internal fun ImLiveTvScreen(
                     if (focusedProgIndex >= 0) {
                         focusedProgIndex -= 1
                     } else {
-                        onOpenMenu()
+                        groupsOpen = true
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
