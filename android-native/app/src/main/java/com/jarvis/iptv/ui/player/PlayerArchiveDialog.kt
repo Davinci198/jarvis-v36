@@ -112,12 +112,6 @@ internal fun PlayerArchiveDialog(
         listState.scrollToItem((safeSlot - 3).coerceAtLeast(0))
     }
 
-    fun dayLabel(offset: Int): String = when (offset) {
-        0 -> stringResource(R.string.player_archive_day_today)
-        1 -> stringResource(R.string.player_archive_day_yesterday)
-        else -> stringResource(R.string.player_archive_day_ago, offset)
-    }
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -227,8 +221,13 @@ internal fun PlayerArchiveDialog(
                 ) {
                     for (offset in 0 until maxDays) {
                         val selected = offset == dayIndex
+                        val dayText = when (offset) {
+                            0 -> stringResource(R.string.player_archive_day_today)
+                            1 -> stringResource(R.string.player_archive_day_yesterday)
+                            else -> stringResource(R.string.player_archive_day_ago, offset)
+                        }
                         Text(
-                            text = dayLabel(offset),
+                            text = dayText,
                             color = if (selected) ImColors.Text else ImColors.TextDim,
                             fontFamily = FontFamily.SansSerif,
                             fontSize = 12.sp,
