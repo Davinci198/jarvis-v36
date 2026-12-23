@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 object StalkerEpgParser {
-    private const val DEFAULT_MAX_PROGRAMS = 8
+    private const val DEFAULT_MAX_PROGRAMS = 24
     private const val TITLE_MAX_CHARS = 200
     private const val DESC_MAX_CHARS = 400
     private const val FALLBACK_DURATION_MS = 60L * 60 * 1000

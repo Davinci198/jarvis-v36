@@ -212,7 +212,29 @@ class SourceRepositoryTest {
             seasonsError?.let { throw it }
             return seasons
         }
+
+        var archiveLink: String = ""
+        val archiveCalls = mutableListOf<ArchiveCall>()
+
+        override suspend fun resolveArchiveLink(
+            portalRaw: String,
+            macRaw: String,
+            cmd: String,
+            startMs: Long,
+            endMs: Long,
+        ): String {
+            archiveCalls += ArchiveCall(portalRaw, macRaw, cmd, startMs, endMs)
+            return archiveLink
+        }
     }
+
+    data class ArchiveCall(
+        val portal: String,
+        val mac: String,
+        val cmd: String,
+        val startMs: Long,
+        val endMs: Long,
+    )
 
     private fun channel(
         id: String,
@@ -1184,5 +1206,86 @@ class SourceRepositoryTest {
         val names = repo.state.value.savedLists.map { it.name }.sorted()
         assertEquals(expectedNames, names)
         assertEquals(expectedNames, storage.data.savedLists.map { it.name }.sorted())
+    }
+
+    @Test
+    fun resolveStreamArchiveUsesArchiveLink() = runTest {
+        val stalker = FakeStalker().apply { archiveLink = "http://archive.example/play" }
+        val source = SourceConfig.Stalker(
+            portal = "http://portal.test/c/",
+            mac = "AA:BB:CC:DD:EE:FF",
+            sourceId = "src-s",
+        )
+        val storage = FakeStorage(PersistedData(source, emptyList(), emptySet(), null))
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+        val archiveChannel = Channel(
+            id = "archive-1",
+            name = "One",
+            kind = ChannelKind.LIVE,
+            cmd = "ffmpeg http://portal/ch",
+            stalker = true,
+            archiveDays = 3,
+            archiveStartMs = 1000L,
+            archiveEndMs = 2000L,
+        )
+
+        assertEquals("http://archive.example/play", repo.resolveStream(archiveChannel))
+        assertEquals(1, stalker.archiveCalls.size)
+        assertEquals(1000L, stalker.archiveCalls.single().startMs)
+        assertEquals(2000L, stalker.archiveCalls.single().endMs)
+        assertTrue(stalker.resolveCalls.isEmpty())
+    }
+
+    @Test
+    fun refreshActiveReloadsM3uAndUpdatesSavedList() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/list.m3u", null, "Main").isSuccess)
+        val sourceId = repo.state.value.source?.sourceId
+        assertEquals(2, repo.state.value.channels.size)
+
+        m3u.content = m3uContent + "\n#EXTINF:-1 tvg-id=\"three\",Three\nhttp://example.com/three\n"
+        assertTrue(repo.refreshActive().isSuccess)
+
+        assertEquals(sourceId, repo.state.value.source?.sourceId)
+        assertEquals(3, repo.state.value.channels.size)
+        assertEquals(3, repo.state.value.savedLists.single().channelCount)
+        assertEquals(2, m3u.calls.size)
+    }
+
+    @Test
+    fun backupRoundTripRestoresStateAndListChannels() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/list.m3u", null, "Main").isSuccess)
+        val channelId = repo.state.value.channels.first().id
+        repo.toggleFavorite(channelId)
+        repo.setHiddenGroups(ChannelKind.LIVE, listOf("News"))
+        repo.recordPlaybackPosition("vod-1", 5000L)
+        advanceUntilIdle()
+
+        val payload = repo.buildBackup(com.jarvis.iptv.data.settings.AppSettings(bufferMs = 60_000))
+        assertEquals(2, payload.channels.size)
+        assertEquals(1, payload.savedLists.size)
+        assertEquals(2, payload.savedLists.single().channels.size)
+        assertTrue(channelId in payload.favorites)
+        assertEquals(listOf("News"), payload.hiddenGroups.live)
+        assertEquals(60_000, payload.settings?.bufferMs)
+
+        val targetStorage = FakeStorage()
+        val target = SourceRepository(targetStorage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        target.hydrate()
+        assertTrue(target.restoreBackup(payload).isSuccess)
+
+        assertEquals(payload.channels, target.state.value.channels)
+        assertTrue(channelId in target.state.value.favorites)
+        assertEquals(listOf("News"), target.state.value.hiddenGroups.live)
+        assertEquals(5000L, target.playbackPosition("vod-1"))
+        assertEquals(1, target.state.value.savedLists.size)
+        val listId = target.state.value.savedLists.single().id
+        assertEquals(2, targetStorage.listFiles[listId]?.channels?.size)
     }
 }

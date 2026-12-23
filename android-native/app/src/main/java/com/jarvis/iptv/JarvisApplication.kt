@@ -11,7 +11,9 @@ import com.jarvis.iptv.data.remote.XtreamClient
 import com.jarvis.iptv.data.remote.XtreamRemote
 import com.jarvis.iptv.data.epg.EpgClient
 import com.jarvis.iptv.data.epg.EpgController
+import com.jarvis.iptv.data.epg.EpgDiskCache
 import com.jarvis.iptv.data.repository.SourceRepository
+import com.jarvis.iptv.data.settings.SharedPrefsAppSettingsStore
 import com.jarvis.iptv.data.storage.EncryptedSourceStorage
 import com.jarvis.iptv.data.storage.KeystoreCrypto
 import com.jarvis.iptv.data.storage.SharedPrefsKeyValueStore
@@ -34,8 +36,12 @@ class AppContainer(context: Context) {
     val xtream: XtreamRemote = XtreamClient(http)
     val stalker: StalkerRemote = StalkerClient(http)
     val repo: SourceRepository = SourceRepository(storage, m3u, xtream, stalker)
-    val epg: EpgController = EpgController(EpgClient())
+    val epg: EpgController = EpgController(
+        remote = EpgClient(),
+        cache = EpgDiskCache(java.io.File(appContext.filesDir, "epg-cache.json")),
+    )
     val updater: AppUpdater = AndroidAppUpdater(appContext)
+    val settingsStore: SharedPrefsAppSettingsStore = SharedPrefsAppSettingsStore(appContext)
 
     init {
         JarvisLog.i("APP container initialized")

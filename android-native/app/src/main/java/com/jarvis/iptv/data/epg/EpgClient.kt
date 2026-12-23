@@ -140,7 +140,7 @@ class EpgClient(
                 "type" to "itv",
                 "action" to "get_short_epg",
                 "ch_id" to rawId,
-                "size" to "6",
+                "size" to "24",
             ),
         )
         StalkerEpgParser.parse(payload, nowMs)

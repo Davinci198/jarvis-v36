@@ -13,7 +13,7 @@
     <string name="player_pip_unavailable">Picture-in-Picture nu este disponibil pe acest dispozitiv.</string>
     <string name="player_uncategorized">NECATEGORISIT</string>
     <string name="player_hint_episodes">← EPISOADE · → SEZOANE · ↑↓ EPISOD · OK BARĂ · OK×2 MENIU</string>
-    <string name="player_hint_live">← CANALE · → ISTORIC · ↑↓ CANAL · OK BARĂ · OK×2 MENIU</string>
+    <string name="player_hint_live">← CANALE · → ISTORIC · ↑↓ CANAL · 0-9 SARI · ȚINE OK = ANTERIOR</string>
     <string name="player_hint_default">← CANALE · ↑↓ CANAL · OK BARĂ · OK×2 MENIU</string>
     <string name="player_pause">PAUZĂ</string>
     <string name="player_play">REDĂ</string>
@@ -53,4 +53,24 @@
     <string name="player_history_empty">NICIUN CANAL ÎN ISTORIC</string>
     <string name="player_now_playing">▶ ACUM</string>
     <string name="player_choose_player">Alege player</string>
+    <string name="player_audio">AUDIO: %1$s</string>
+    <string name="player_subtitle">SUB: %1$s</string>
+    <string name="player_aspect">ASPECT: %1$s</string>
+    <string name="player_speed">VITEZĂ: %1$s</string>
+    <string name="player_archive">ARHIVĂ</string>
+    <string name="player_previous">↩ ANTERIOR</string>
+    <string name="player_reconnecting">SE RECONECTEAZĂ... (%1$d/%2$d)</string>
+    <string name="player_next_episode">URMĂTORUL EPISOD</string>
+    <string name="player_next_in">Se redă în %1$d s</string>
+    <string name="player_play_now">REDĂ ACUM</string>
+    <string name="player_cancel">ANULEAZĂ</string>
+    <string name="player_track_auto">AUTO</string>
+    <string name="player_track_off">OFF</string>
+    <string name="player_zap_number">CANAL %1$s</string>
+    <string name="player_archive_title">ARHIVĂ CANAL</string>
+    <string name="player_archive_hint">↑↓ oră · ←→ zi · OK redă · BACK închide</string>
+    <string name="player_archive_day_today">Astăzi</string>
+    <string name="player_archive_day_yesterday">Ieri</string>
+    <string name="player_archive_day_ago">Acum %1$d zile</string>
+    <string name="player_archive_play">▶ REDĂ</string>
 </resources>

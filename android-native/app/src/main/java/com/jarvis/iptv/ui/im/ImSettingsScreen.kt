@@ -56,9 +56,13 @@ import com.jarvis.iptv.util.AppLocale
 import com.jarvis.iptv.util.findActivity
 
 private const val SECTION_LANGUAGE = 0
-private const val SECTION_UPDATE = 1
-private const val SECTION_GROUPS = 2
-private const val SECTION_ABOUT = 3
+private const val SECTION_PLAYER = 1
+private const val SECTION_PARENTAL = 2
+private const val SECTION_PLAYLISTS = 3
+private const val SECTION_UPDATE = 4
+private const val SECTION_GROUPS = 5
+private const val SECTION_DIAGNOSTICS = 6
+private const val SECTION_ABOUT = 7
 
 @Composable
 internal fun ImSettingsScreen(
@@ -72,8 +76,12 @@ internal fun ImSettingsScreen(
 
     val sections = listOf(
         Triple(SECTION_LANGUAGE, R.drawable.ic_globe, stringResource(R.string.im_settings_general)),
+        Triple(SECTION_PLAYER, R.drawable.ic_play_im, stringResource(R.string.im_settings_player)),
+        Triple(SECTION_PARENTAL, R.drawable.ic_settings_menu, stringResource(R.string.im_settings_parental)),
+        Triple(SECTION_PLAYLISTS, R.drawable.ic_playlist, stringResource(R.string.im_settings_playlists)),
         Triple(SECTION_UPDATE, R.drawable.ic_download, stringResource(R.string.im_settings_update)),
         Triple(SECTION_GROUPS, R.drawable.ic_series, stringResource(R.string.im_settings_groups)),
+        Triple(SECTION_DIAGNOSTICS, R.drawable.ic_refresh_im, stringResource(R.string.im_settings_diagnostics)),
         Triple(SECTION_ABOUT, R.drawable.ic_settings_menu, stringResource(R.string.im_settings_about)),
     )
 
@@ -188,6 +196,9 @@ private fun SectionContent(
 ) {
     when (section) {
         SECTION_LANGUAGE -> LanguagePane(modifier)
+        SECTION_PLAYER -> ImPlaybackSettingsPane(ui = ui, viewModel = viewModel, modifier = modifier)
+        SECTION_PARENTAL -> ImParentalPane(ui = ui, viewModel = viewModel, modifier = modifier)
+        SECTION_PLAYLISTS -> ImPlaylistsBackupPane(ui = ui, viewModel = viewModel, modifier = modifier)
         SECTION_UPDATE -> UpdatePane(
             update = ui.update,
             onCheck = viewModel::checkForUpdate,
@@ -200,6 +211,7 @@ private fun SectionContent(
             onSetHidden = viewModel::setHiddenGroups,
             modifier = modifier,
         )
+        SECTION_DIAGNOSTICS -> ImDiagnosticsPane(ui = ui, viewModel = viewModel, modifier = modifier)
         else -> AboutPane(update = ui.update, modifier = modifier)
     }
 }

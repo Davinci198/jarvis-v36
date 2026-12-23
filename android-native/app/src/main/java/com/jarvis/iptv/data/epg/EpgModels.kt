@@ -1,7 +1,9 @@
 package com.jarvis.iptv.data.epg
 
 import com.jarvis.iptv.data.model.Channel
+import kotlinx.serialization.Serializable
 
+@Serializable
 data class EpgProgram(
     val startMs: Long,
     val endMs: Long,

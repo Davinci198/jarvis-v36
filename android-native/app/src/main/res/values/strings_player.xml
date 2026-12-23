@@ -13,7 +13,7 @@
     <string name="player_pip_unavailable">Picture-in-Picture is not available on this device.</string>
     <string name="player_uncategorized">UNCATEGORIZED</string>
     <string name="player_hint_episodes">← EPISODES · → SEASONS · ↑↓ EPISODE · OK BAR · OK×2 MENU</string>
-    <string name="player_hint_live">← CHANNELS · → HISTORY · ↑↓ CHANNEL · OK BAR · OK×2 MENU</string>
+    <string name="player_hint_live">← CHANNELS · → HISTORY · ↑↓ CHANNEL · 0-9 JUMP · HOLD OK = PREVIOUS</string>
     <string name="player_hint_default">← CHANNELS · ↑↓ CHANNEL · OK BAR · OK×2 MENU</string>
     <string name="player_pause">PAUSE</string>
     <string name="player_play">PLAY</string>
@@ -53,4 +53,24 @@
     <string name="player_history_empty">NO CHANNELS IN HISTORY</string>
     <string name="player_now_playing">▶ NOW</string>
     <string name="player_choose_player">Choose player</string>
+    <string name="player_audio">AUDIO: %1$s</string>
+    <string name="player_subtitle">SUB: %1$s</string>
+    <string name="player_aspect">ASPECT: %1$s</string>
+    <string name="player_speed">SPEED: %1$s</string>
+    <string name="player_archive">ARCHIVE</string>
+    <string name="player_previous">↩ PREVIOUS</string>
+    <string name="player_reconnecting">RECONNECTING... (%1$d/%2$d)</string>
+    <string name="player_next_episode">NEXT EPISODE</string>
+    <string name="player_next_in">Playing in %1$d s</string>
+    <string name="player_play_now">PLAY NOW</string>
+    <string name="player_cancel">CANCEL</string>
+    <string name="player_track_auto">AUTO</string>
+    <string name="player_track_off">OFF</string>
+    <string name="player_zap_number">CHANNEL %1$s</string>
+    <string name="player_archive_title">CHANNEL ARCHIVE</string>
+    <string name="player_archive_hint">↑↓ hour · ←→ day · OK play · BACK close</string>
+    <string name="player_archive_day_today">Today</string>
+    <string name="player_archive_day_yesterday">Yesterday</string>
+    <string name="player_archive_day_ago">%1$d days ago</string>
+    <string name="player_archive_play">▶ PLAY</string>
 </resources>

@@ -19,12 +19,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jarvis.iptv.R
+import com.jarvis.iptv.data.epg.EpgReminderScheduler
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.settings.ParentalControl
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.channels.ChannelFilters
 import com.jarvis.iptv.ui.player.PlayerChannels
@@ -44,6 +47,9 @@ fun ImApp(viewModel: JarvisViewModel) {
     var seriesDetail by remember { mutableStateOf<Channel?>(null) }
     var quickSeries by remember { mutableStateOf<Channel?>(null) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsUnlocked by rememberSaveable { mutableStateOf(false) }
+    var settingsPinOpen by rememberSaveable { mutableStateOf(false) }
+    val appContext = LocalContext.current
 
     val showingPlayer = playerOpen && ui.activeChannel != null
     val routeKind = when (route) {
@@ -83,6 +89,9 @@ fun ImApp(viewModel: JarvisViewModel) {
     LaunchedEffect(playerOpen, ui.activeChannel) {
         if (playerOpen && ui.activeChannel == null) playerOpen = false
     }
+    LaunchedEffect(ui.settings.reminders) {
+        EpgReminderScheduler.sync(appContext, ui.settings.reminders)
+    }
     LaunchedEffect(toastMessage) {
         if (toastMessage != null) {
             delay(TOAST_MS)
@@ -114,11 +123,13 @@ fun ImApp(viewModel: JarvisViewModel) {
 
     BackHandler(
         enabled = menuOpen || showingPlayer || detailChannel != null ||
-            seriesDetail != null || quickSeries != null || route != ImRoute.LIVE,
+            seriesDetail != null || quickSeries != null || route != ImRoute.LIVE ||
+            settingsPinOpen,
     ) {
         when {
             menuOpen -> menuOpen = false
             showingPlayer -> playerOpen = false
+            settingsPinOpen -> settingsPinOpen = false
             quickSeries != null -> quickSeries = null
             detailChannel != null -> detailChannel = null
             seriesDetail != null -> seriesDetail = null
@@ -212,6 +223,16 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onToggleFavorite = viewModel::toggleFavorite,
                 onToggleGroupHidden = viewModel::toggleGroupHidden,
                 onSetHiddenGroups = viewModel::setHiddenGroups,
+                onToggleReminder = { channel, program -> viewModel.toggleReminder(channel, program) },
+                onPlay = { channel -> play(channel) },
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            route == ImRoute.GUIDE -> ImGuideScreen(
+                ui = ui,
+                onOpenMenu = { openMenu() },
+                onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
+                onRequestEpg = { channel -> viewModel.ensureEpg(channel) },
                 onPlay = { channel -> play(channel) },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -322,7 +343,13 @@ fun ImApp(viewModel: JarvisViewModel) {
                     detailChannel = null
                     seriesDetail = null
                     quickSeries = null
-                    if (selected != route) {
+                    val settingsLocked = selected == ImRoute.SETTINGS &&
+                        ui.settings.parentalLockEnabled &&
+                        !ui.settings.parentalPinHash.isNullOrBlank() &&
+                        !settingsUnlocked
+                    if (settingsLocked) {
+                        settingsPinOpen = true
+                    } else if (selected != route) {
                         activeGroup = ChannelFilters.ALL
                         routeName = selected.name
                     }
@@ -336,7 +363,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                     } else {
                         activeGroup = ChannelFilters.ALL
                         routeName = ImRoute.LIVE.name
-                        viewModel.submit()
+                        viewModel.refreshPlaylist()
                     }
                 },
                 onDismiss = { menuOpen = false },
@@ -349,6 +376,25 @@ fun ImApp(viewModel: JarvisViewModel) {
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            )
+        }
+
+        if (settingsPinOpen) {
+            ImPinDialog(
+                title = stringResource(R.string.im_parental_locked_title),
+                hint = stringResource(R.string.im_parental_locked_hint),
+                onPin = { pin ->
+                    if (ParentalControl.verifyPin(pin, ui.settings.parentalPinHash)) {
+                        settingsUnlocked = true
+                        settingsPinOpen = false
+                        activeGroup = ChannelFilters.ALL
+                        routeName = ImRoute.SETTINGS.name
+                        true
+                    } else {
+                        false
+                    }
+                },
+                onDismiss = { settingsPinOpen = false },
             )
         }
     }

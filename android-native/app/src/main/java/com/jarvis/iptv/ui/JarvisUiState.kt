@@ -5,6 +5,7 @@ import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.repository.SourceState
+import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.update.UpdateInfo
 
 data class DraftState(
@@ -41,4 +42,8 @@ data class JarvisUiState(
     val activeSeries: Channel? = null,
     val activeSeriesEpisodes: List<SeriesEpisode> = emptyList(),
     val update: UpdateState = UpdateState(),
+    val settings: AppSettings = AppSettings(),
+    val refreshingPlaylist: Boolean = false,
+    val refreshingEpg: Boolean = false,
+    val backupBusy: Boolean = false,
 )

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,6 +45,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,12 +84,18 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -95,6 +104,7 @@ import com.jarvis.iptv.data.epg.EpgState
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.seasonsForEpisodes
+import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.channels.ChannelFilters
 import com.jarvis.iptv.ui.channels.ChannelHistory
@@ -121,6 +131,49 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 private const val STREAM_USER_AGENT = "VLC/3.0.21 LibVLC/3.0.21"
+private const val MAX_RECONNECT_ATTEMPTS = 3
+private const val STALL_RECONNECT_MS = 20_000L
+private const val NEXT_EPISODE_COUNTDOWN_S = 10
+private const val ZAP_DIGIT_TIMEOUT_MS = 1_500L
+private val PLAYBACK_SPEEDS = listOf(1f, 1.25f, 1.5f, 2f)
+
+private data class TrackChoice(
+    val group: TrackGroup,
+    val trackIndex: Int,
+    val label: String,
+)
+
+private fun collectTrackChoices(tracks: Tracks, type: Int): List<TrackChoice> {
+    val result = mutableListOf<TrackChoice>()
+    for (group in tracks.groups) {
+        if (group.type != type) continue
+        for (index in 0 until group.length) {
+            if (!group.isTrackSupported(index)) continue
+            val format = group.getTrackFormat(index)
+            val label = trackLabel(format, result.size + 1)
+            result += TrackChoice(
+                group = group.mediaTrackGroup,
+                trackIndex = index,
+                label = label,
+            )
+        }
+    }
+    return result
+}
+
+private fun trackLabel(format: Format, fallbackIndex: Int): String {
+    val label = format.label?.trim().orEmpty()
+    if (label.isNotEmpty()) return label
+    val language = format.language?.trim().orEmpty()
+    if (language.isNotEmpty() && !language.equals("und", ignoreCase = true)) {
+        return language.uppercase()
+    }
+    val mime = format.sampleMimeType?.substringAfterLast('/')?.trim().orEmpty()
+    return if (mime.isNotEmpty()) "$mime $fallbackIndex" else "Track $fallbackIndex"
+}
+
+private fun formatSpeed(speed: Float): String =
+    if (speed == speed.toInt().toFloat()) "${speed.toInt()}.0x" else "${speed}x"
 
 private fun Modifier.playerBackKey(onBack: () -> Unit): Modifier = onPreviewKeyEvent { event ->
     val native = event.nativeKeyEvent
@@ -292,6 +345,7 @@ private fun PlayerContent(
     val localView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.ui.collectAsStateWithLifecycle()
+    val settings = uiState.settings
     val isFavorite = channel.id in uiState.source.favorites
     val uncategorizedLabel = stringResource(R.string.player_uncategorized)
 
@@ -412,6 +466,35 @@ private fun PlayerContent(
     val rootFocus = remember { FocusRequester() }
     val activity = remember(context) { context.findActivity() }
     var isInPip by remember { mutableStateOf(activity?.isInPictureInPictureMode == true) }
+    var aspectMode by remember(channel.id) { mutableStateOf(settings.videoAspect) }
+    var playbackSpeed by remember(channel.id) { mutableFloatStateOf(1f) }
+    var audioTracks by remember { mutableStateOf<List<TrackChoice>>(emptyList()) }
+    var textTracks by remember { mutableStateOf<List<TrackChoice>>(emptyList()) }
+    var audioSelection by remember { mutableIntStateOf(-1) }
+    var textSelection by remember { mutableIntStateOf(-1) }
+    var reconnectAttempt by remember(channel.id) { mutableIntStateOf(0) }
+    var reconnectMessage by remember { mutableStateOf<String?>(null) }
+    var reconnectRequest by remember { mutableIntStateOf(0) }
+    var nextCountdown by remember(channel.id) { mutableIntStateOf(0) }
+    var previousChannel by remember { mutableStateOf<Channel?>(null) }
+    var centerLongConsumed by remember { mutableStateOf(false) }
+    var zapDigits by remember { mutableStateOf("") }
+    var archiveOpen by remember { mutableStateOf(false) }
+    val nextFocus = remember { FocusRequester() }
+    val nextEpisodeChannel = remember(channel.id, uiState.activeSeriesEpisodes, zapChannels) {
+        if (channel.kind != ChannelKind.SERIES || channel.episodeNumber == null) {
+            null
+        } else {
+            val episodes = uiState.activeSeriesEpisodes
+                .map { it.channel }
+                .sortedWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }))
+            val source = episodes.ifEmpty { zapChannels }
+            val index = source.indexOfFirst { it.id == channel.id }
+            if (index >= 0) source.getOrNull(index + 1) else null
+        }
+    }
+    val latestNextEpisode by rememberUpdatedState(nextEpisodeChannel)
+    val latestSettings by rememberUpdatedState(settings)
 
     val httpClient = remember(streamUrl, streamHeaders) {
         OkHttpClient.Builder()
@@ -428,10 +511,10 @@ private fun PlayerContent(
             }
             .build()
     }
-    val exoPlayer = remember(streamUrl, streamHeaders, httpClient) {
+    val exoPlayer = remember(streamUrl, streamHeaders, httpClient, settings.bufferMs) {
         JarvisLog.i(
             "PLAYER setup id=${channel.id} url=${PlayerUrls.maskStreamUrl(streamUrl)} " +
-                "headers=${streamHeaders.keys.sorted()}"
+                "headers=${streamHeaders.keys.sorted()} bufferMs=${settings.bufferMs}"
         )
         val requestHeaders = buildMap {
             putAll(streamHeaders)
@@ -445,13 +528,27 @@ private fun PlayerContent(
         val dataSourceFactory = OkHttpDataSource.Factory(httpClient)
             .setDefaultRequestProperties(requestHeaders)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-        ExoPlayer.Builder(context, mediaSourceFactory).build().apply {
+        val bufferMs = settings.bufferMs.coerceIn(10_000, 120_000)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                minOf(15_000, bufferMs),
+                bufferMs,
+                1_500,
+                3_000,
+            )
+            .build()
+        ExoPlayer.Builder(context, mediaSourceFactory)
+            .setLoadControl(loadControl)
+            .build().apply {
             setMediaItem(MediaItem.fromUri(streamUrl))
             if (isResumable && savedPositionMs > 0L) {
                 seekTo(savedPositionMs)
                 JarvisLog.i("PLAYER resume seek id=${channel.id} savedMs=$savedPositionMs")
             }
             setPlayWhenReady(true)
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
             prepare()
         }
     }
@@ -483,6 +580,8 @@ private fun PlayerContent(
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     playbackError = null
+                    reconnectAttempt = 0
+                    reconnectMessage = null
                     val duration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
                     durationMs = duration
                     JarvisLog.i("PLAYER ready durationMs=$durationMs")
@@ -511,8 +610,30 @@ private fun PlayerContent(
                 if (playbackState == Player.STATE_ENDED && isResumable) {
                     viewModel.clearPlaybackPosition(channel.id)
                     JarvisLog.i("PLAYER ended clear position id=${channel.id}")
+                    if (
+                        channel.kind == ChannelKind.SERIES &&
+                        channel.episodeNumber != null &&
+                        latestSettings.autoplayNext &&
+                        latestNextEpisode != null
+                    ) {
+                        nextCountdown = NEXT_EPISODE_COUNTDOWN_S
+                        controlsVisible = true
+                        JarvisLog.i(
+                            "PLAYER next episode countdown id=${channel.id} next=${latestNextEpisode?.id}"
+                        )
+                    }
                 }
                 isPlaying = exoPlayer.isPlaying
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val audios = collectTrackChoices(tracks, C.TRACK_TYPE_AUDIO)
+                val texts = collectTrackChoices(tracks, C.TRACK_TYPE_TEXT)
+                audioTracks = audios
+                textTracks = texts
+                if (audioSelection >= audios.size) audioSelection = -1
+                if (textSelection >= texts.size) textSelection = -1
+                JarvisLog.i("PLAYER tracks audio=${audios.size} text=${texts.size}")
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -532,10 +653,30 @@ private fun PlayerContent(
                     error,
                 )
                 val httpCode = (cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-                playbackError = if (httpCode != null) {
+                val errorText = if (httpCode != null) {
                     context.getString(R.string.player_playback_error_http, httpCode, error.errorCodeName)
                 } else {
                     context.getString(R.string.player_playback_error, error.errorCodeName)
+                }
+                if (
+                    channel.kind == ChannelKind.LIVE &&
+                    !channel.isArchivePlayback &&
+                    latestSettings.autoReconnect &&
+                    reconnectAttempt < MAX_RECONNECT_ATTEMPTS
+                ) {
+                    reconnectAttempt += 1
+                    reconnectMessage = context.getString(
+                        R.string.player_reconnecting,
+                        reconnectAttempt,
+                        MAX_RECONNECT_ATTEMPTS,
+                    )
+                    playbackError = null
+                    reconnectRequest += 1
+                    JarvisLog.i(
+                        "PLAYER reconnect schedule attempt=$reconnectAttempt reason=error id=${channel.id}"
+                    )
+                } else {
+                    playbackError = errorText
                 }
             }
         }
@@ -656,10 +797,55 @@ private fun PlayerContent(
         }
     }
 
-    LaunchedEffect(isFullscreen, controlsVisible, playbackError, interactionTick, isPlayWhenReady) {
-        if (isFullscreen && controlsVisible && playbackError == null && isPlayWhenReady) {
+    LaunchedEffect(isFullscreen, controlsVisible, playbackError, interactionTick, isPlayWhenReady, nextCountdown) {
+        if (isFullscreen && controlsVisible && playbackError == null && isPlayWhenReady && nextCountdown <= 0) {
             delay(6000)
             controlsVisible = false
+        }
+    }
+
+    LaunchedEffect(exoPlayer, playbackSpeed) {
+        exoPlayer.setPlaybackSpeed(playbackSpeed)
+    }
+
+    LaunchedEffect(reconnectRequest) {
+        if (reconnectRequest > 0) {
+            delay(3000)
+            if (playbackError == null) {
+                JarvisLog.i("PLAYER reconnect attempt=$reconnectAttempt id=${channel.id}")
+                runCatching {
+                    exoPlayer.prepare()
+                    exoPlayer.play()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(isBuffering, reconnectRequest, channel.id) {
+        if (
+            !isBuffering ||
+            channel.kind != ChannelKind.LIVE ||
+            channel.isArchivePlayback ||
+            !settings.autoReconnect
+        ) {
+            return@LaunchedEffect
+        }
+        delay(STALL_RECONNECT_MS)
+        if (
+            exoPlayer.playbackState == Player.STATE_BUFFERING &&
+            reconnectAttempt < MAX_RECONNECT_ATTEMPTS &&
+            playbackError == null
+        ) {
+            reconnectAttempt += 1
+            reconnectMessage = context.getString(
+                R.string.player_reconnecting,
+                reconnectAttempt,
+                MAX_RECONNECT_ATTEMPTS,
+            )
+            reconnectRequest += 1
+            JarvisLog.i(
+                "PLAYER reconnect schedule attempt=$reconnectAttempt reason=stall id=${channel.id}"
+            )
         }
     }
 
@@ -898,7 +1084,119 @@ private fun PlayerContent(
         seriesPanelOpen = false
         controlsVisible = false
         if (target.id != channel.id) {
+            previousChannel = channel
             viewModel.playChannel(target)
+        }
+    }
+
+    fun applyAudioSelection(index: Int) {
+        audioSelection = index
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+        if (index in audioTracks.indices) {
+            val choice = audioTracks[index]
+            builder.setOverrideForType(TrackSelectionOverride(choice.group, choice.trackIndex))
+        }
+        exoPlayer.trackSelectionParameters = builder.build()
+        JarvisLog.i(
+            "PLAYER audio select index=$index label=${audioTracks.getOrNull(index)?.label ?: "auto"}"
+        )
+    }
+
+    fun cycleAudioSelection() {
+        if (audioTracks.isEmpty()) return
+        val next = when {
+            audioSelection < 0 -> 0
+            audioSelection >= audioTracks.lastIndex -> -1
+            else -> audioSelection + 1
+        }
+        applyAudioSelection(next)
+    }
+
+    fun applyTextSelection(index: Int) {
+        textSelection = index
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        if (index in textTracks.indices) {
+            val choice = textTracks[index]
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            builder.setOverrideForType(TrackSelectionOverride(choice.group, choice.trackIndex))
+        } else {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        }
+        exoPlayer.trackSelectionParameters = builder.build()
+        JarvisLog.i(
+            "PLAYER text select index=$index label=${textTracks.getOrNull(index)?.label ?: "off"}"
+        )
+    }
+
+    fun cycleTextSelection() {
+        val next = when {
+            textTracks.isEmpty() -> -1
+            textSelection >= textTracks.lastIndex -> -1
+            else -> textSelection + 1
+        }
+        applyTextSelection(next)
+    }
+
+    fun cycleAspect() {
+        aspectMode = aspectMode.next()
+        JarvisLog.i("PLAYER aspect=${aspectMode.key}")
+    }
+
+    fun cycleSpeed() {
+        if (channel.kind == ChannelKind.LIVE) return
+        val index = PLAYBACK_SPEEDS.indexOfFirst { it == playbackSpeed }
+        val next = PLAYBACK_SPEEDS[(index + 1) % PLAYBACK_SPEEDS.size]
+        playbackSpeed = next
+        JarvisLog.i("PLAYER speed=${formatSpeed(next)}")
+    }
+
+    fun playArchive(startMs: Long, endMs: Long) {
+        archiveOpen = false
+        val archiveChannel = channel.copy(
+            id = "${channel.id}-archive-$startMs",
+            name = "${channel.name} · ${ImFormat.dateTime(startMs)}",
+            archiveStartMs = startMs,
+            archiveEndMs = endMs,
+        )
+        JarvisLog.i("PLAYER archive play id=${channel.id} startMs=$startMs endMs=$endMs")
+        selectChannel(archiveChannel)
+    }
+
+    LaunchedEffect(nextCountdown > 0) {
+        if (nextCountdown > 0) {
+            controlsVisible = true
+            withFrameNanos { }
+            runCatching { nextFocus.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(nextCountdown) {
+        if (nextCountdown > 0) {
+            delay(1000)
+            if (nextCountdown <= 1) {
+                nextCountdown = 0
+                val next = latestNextEpisode
+                if (next != null) {
+                    JarvisLog.i("PLAYER next episode auto id=${next.id}")
+                    selectChannel(next)
+                }
+            } else {
+                nextCountdown -= 1
+            }
+        }
+    }
+
+    LaunchedEffect(zapDigits) {
+        if (zapDigits.isEmpty()) return@LaunchedEffect
+        delay(ZAP_DIGIT_TIMEOUT_MS)
+        val number = zapDigits.toIntOrNull() ?: 0
+        zapDigits = ""
+        val target = zapChannels.getOrNull(number - 1)
+        if (target != null && target.id != channel.id) {
+            JarvisLog.i("PLAYER zap number=$number id=${target.id}")
+            selectChannel(target)
         }
     }
 
@@ -1189,6 +1487,37 @@ private fun PlayerContent(
                     return@onPreviewKeyEvent true
                 }
 
+                val isDigitKey = keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9
+                val isNumpadDigitKey = keyCode in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9
+                if (
+                    !isInPip &&
+                    isFullscreen &&
+                    channel.kind == ChannelKind.LIVE &&
+                    !channel.isArchivePlayback &&
+                    (isDigitKey || isNumpadDigitKey)
+                ) {
+                    if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                        val digit = if (isDigitKey) {
+                            keyCode - KeyEvent.KEYCODE_0
+                        } else {
+                            keyCode - KeyEvent.KEYCODE_NUMPAD_0
+                        }
+                        val nextDigits = (zapDigits + digit.toString()).takeLast(4)
+                        zapDigits = if (nextDigits == "0") "" else nextDigits
+                        controlsVisible = false
+                    }
+                    return@onPreviewKeyEvent true
+                }
+
+                if (!isInPip && isFullscreen && nextCountdown > 0 && isBackKey) {
+                    if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
+                        nextCountdown = 0
+                        controlsVisible = false
+                        JarvisLog.i("PLAYER next episode cancelled id=${channel.id}")
+                    }
+                    return@onPreviewKeyEvent true
+                }
+
                 if (!isInPip && isFullscreen && !controlsVisible && seekHudVisible && isBackKey) {
                     if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
                         seekHudVisible = false
@@ -1198,7 +1527,12 @@ private fun PlayerContent(
 
                 if (!isInPip && isFullscreen && controlsVisible && isBackKey) {
                     if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
-                        controlsVisible = false
+                        if (settings.backHidesControlsFirst) {
+                            controlsVisible = false
+                        } else {
+                            JarvisLog.i("UI player back id=${channel.id}")
+                            onBack()
+                        }
                     }
                     return@onPreviewKeyEvent true
                 }
@@ -1215,14 +1549,32 @@ private fun PlayerContent(
                     interactionTick += 1
                 }
                 if (!isInPip && isFullscreen && !controlsVisible && isCenterKey) {
-                    if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
-                        interactionTick += 1
-                        if (seekHudVisible) {
-                            controlsVisible = true
-                        } else {
-                            seekHudVisible = true
-                            seekHudTick += 1
+                    if (action == KeyEvent.ACTION_DOWN) {
+                        if (native.repeatCount >= 1 && !centerLongConsumed) {
+                            val prev = previousChannel
+                            if (prev != null && prev.id != channel.id) {
+                                centerLongConsumed = true
+                                JarvisLog.i("PLAYER previous channel id=${prev.id}")
+                                selectChannel(prev)
+                            }
                         }
+                        return@onPreviewKeyEvent true
+                    }
+                    if (action == KeyEvent.ACTION_UP) {
+                        if (centerLongConsumed) {
+                            centerLongConsumed = false
+                            return@onPreviewKeyEvent true
+                        }
+                        if (native.repeatCount == 0) {
+                            interactionTick += 1
+                            if (seekHudVisible) {
+                                controlsVisible = true
+                            } else {
+                                seekHudVisible = true
+                                seekHudTick += 1
+                            }
+                        }
+                        return@onPreviewKeyEvent true
                     }
                     return@onPreviewKeyEvent true
                 }
@@ -1296,7 +1648,7 @@ private fun PlayerContent(
             },
     ) {
         if (isFullscreen || isInPip) {
-            PlayerVideoSurface(exoPlayer = exoPlayer, modifier = Modifier.fillMaxSize())
+            PlayerVideoSurface(exoPlayer = exoPlayer, aspectMode = aspectMode, modifier = Modifier.fillMaxSize())
             if (!isInPip) {
             Box(
                 modifier = Modifier
@@ -1316,6 +1668,7 @@ private fun PlayerContent(
             PlayerStatusOverlay(
                 playbackError = playbackError,
                 isBuffering = isBuffering,
+                reconnectMessage = reconnectMessage,
                 modifier = Modifier.fillMaxSize(),
             )
             resumeNotice?.takeIf { !seekHudVisible }?.let { notice ->
@@ -1690,6 +2043,22 @@ private fun PlayerContent(
                             onClick = { launchExternal(useVlc = false) },
                             compact = true,
                         )
+                        previousChannel?.let { prev ->
+                            if (prev.id != channel.id) {
+                                HudButton(
+                                    label = stringResource(R.string.player_previous),
+                                    onClick = { selectChannel(prev) },
+                                    compact = true,
+                                )
+                            }
+                        }
+                        if (channel.hasArchive && !channel.isArchivePlayback) {
+                            HudButton(
+                                label = stringResource(R.string.player_archive),
+                                onClick = { archiveOpen = true },
+                                compact = true,
+                            )
+                        }
                         HudButton(
                             label = stringResource(R.string.player_normal),
                             onClick = {
@@ -1698,6 +2067,42 @@ private fun PlayerContent(
                             },
                             compact = true,
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        HudButton(
+                            label = stringResource(R.string.player_aspect, aspectMode.label),
+                            onClick = { cycleAspect() },
+                            compact = true,
+                        )
+                        if (channel.kind != ChannelKind.LIVE) {
+                            HudButton(
+                                label = stringResource(R.string.player_speed, formatSpeed(playbackSpeed)),
+                                onClick = { cycleSpeed() },
+                                compact = true,
+                            )
+                        }
+                        if (audioTracks.isNotEmpty()) {
+                            val trackLabel = audioTracks.getOrNull(audioSelection)?.label
+                                ?: stringResource(R.string.player_track_auto)
+                            HudButton(
+                                label = stringResource(R.string.player_audio, trackLabel.take(14)),
+                                onClick = { cycleAudioSelection() },
+                                compact = true,
+                            )
+                        }
+                        if (textTracks.isNotEmpty()) {
+                            val trackLabel = textTracks.getOrNull(textSelection)?.label
+                                ?: stringResource(R.string.player_track_off)
+                            HudButton(
+                                label = stringResource(R.string.player_subtitle, trackLabel.take(14)),
+                                onClick = { cycleTextSelection() },
+                                compact = true,
+                            )
+                        }
                     }
                 }
             }
@@ -1832,10 +2237,15 @@ private fun PlayerContent(
                         .fillMaxWidth()
                         .background(Color.Black),
                 ) {
-                    PlayerVideoSurface(exoPlayer = exoPlayer, modifier = Modifier.fillMaxSize())
+                    PlayerVideoSurface(
+                        exoPlayer = exoPlayer,
+                        aspectMode = aspectMode,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                     PlayerStatusOverlay(
                         playbackError = playbackError,
                         isBuffering = isBuffering,
+                        reconnectMessage = reconnectMessage,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -1921,6 +2331,22 @@ private fun PlayerContent(
                             label = stringResource(R.string.player_other_players),
                             onClick = { launchExternal(useVlc = false) },
                         )
+                        previousChannel?.let { prev ->
+                            if (prev.id != channel.id) {
+                                HudButton(
+                                    label = stringResource(R.string.player_previous),
+                                    onClick = { selectChannel(prev) },
+                                    compact = true,
+                                )
+                            }
+                        }
+                        if (channel.hasArchive && !channel.isArchivePlayback) {
+                            HudButton(
+                                label = stringResource(R.string.player_archive),
+                                onClick = { archiveOpen = true },
+                                compact = true,
+                            )
+                        }
                         HudButton(
                             label = stringResource(R.string.player_fullscreen),
                             onClick = {
@@ -1931,8 +2357,125 @@ private fun PlayerContent(
                             compact = true,
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        HudButton(
+                            label = stringResource(R.string.player_aspect, aspectMode.label),
+                            onClick = { cycleAspect() },
+                            compact = true,
+                        )
+                        if (channel.kind != ChannelKind.LIVE) {
+                            HudButton(
+                                label = stringResource(R.string.player_speed, formatSpeed(playbackSpeed)),
+                                onClick = { cycleSpeed() },
+                                compact = true,
+                            )
+                        }
+                        if (audioTracks.isNotEmpty()) {
+                            val trackLabel = audioTracks.getOrNull(audioSelection)?.label
+                                ?: stringResource(R.string.player_track_auto)
+                            HudButton(
+                                label = stringResource(R.string.player_audio, trackLabel.take(14)),
+                                onClick = { cycleAudioSelection() },
+                                compact = true,
+                            )
+                        }
+                        if (textTracks.isNotEmpty()) {
+                            val trackLabel = textTracks.getOrNull(textSelection)?.label
+                                ?: stringResource(R.string.player_track_off)
+                            HudButton(
+                                label = stringResource(R.string.player_subtitle, trackLabel.take(14)),
+                                onClick = { cycleTextSelection() },
+                                compact = true,
+                            )
+                        }
+                    }
                 }
             }
+        }
+        if (zapDigits.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.player_zap_number, zapDigits),
+                color = ImColors.Text,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 18.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ImColors.Accent)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            )
+        }
+        if (nextCountdown > 0 && !isInPip) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .widthIn(max = 540.dp)
+                    .fillMaxWidth(0.86f)
+                    .clip(RoundedCornerShape(ImDimens.CardRadius))
+                    .background(ImColors.Dialog)
+                    .border(1.dp, ImColors.Outline, RoundedCornerShape(ImDimens.CardRadius))
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.player_next_episode),
+                    color = ImColors.Accent,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp,
+                )
+                Text(
+                    text = nextEpisodeChannel?.name.orEmpty(),
+                    color = ImColors.Text,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = stringResource(R.string.player_next_in, nextCountdown),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 13.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HudButton(
+                        label = stringResource(R.string.player_play_now),
+                        onClick = {
+                            val next = nextEpisodeChannel
+                            nextCountdown = 0
+                            if (next != null) selectChannel(next)
+                        },
+                        modifier = Modifier.focusRequester(nextFocus),
+                        primary = true,
+                    )
+                    HudButton(
+                        label = stringResource(R.string.player_cancel),
+                        onClick = {
+                            nextCountdown = 0
+                            controlsVisible = false
+                        },
+                    )
+                }
+            }
+        }
+        if (archiveOpen && !isInPip && channel.hasArchive) {
+            PlayerArchiveDialog(
+                channel = channel,
+                onDismiss = { archiveOpen = false },
+                onPlay = { startMs, endMs -> playArchive(startMs, endMs) },
+            )
         }
     }
 }
@@ -2551,29 +3094,56 @@ private fun ChannelPickerPanel(
 }
 
 @Composable
-private fun PlayerVideoSurface(exoPlayer: ExoPlayer, modifier: Modifier = Modifier) {
-    AndroidView(
-        factory = { viewContext ->
-            PlayerView(viewContext).apply {
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                useController = false
-                player = exoPlayer
-            }
-        },
-        update = { view ->
-            view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            view.useController = false
-            view.player = exoPlayer
-        },
-        modifier = modifier,
-    )
+private fun PlayerVideoSurface(
+    exoPlayer: ExoPlayer,
+    aspectMode: VideoAspect = VideoAspect.FIT,
+    modifier: Modifier = Modifier,
+) {
+    val resizeMode = when (aspectMode) {
+        VideoAspect.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        VideoAspect.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        VideoAspect.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        VideoAspect.RATIO_16_9 -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+    }
+    val surfaceModifier = if (aspectMode == VideoAspect.RATIO_16_9) {
+        Modifier.aspectRatio(16f / 9f)
+    } else {
+        Modifier.fillMaxSize()
+    }
+    val content: @Composable () -> Unit = {
+        AndroidView(
+            factory = { viewContext ->
+                PlayerView(viewContext).apply {
+                    this.resizeMode = resizeMode
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    useController = false
+                    player = exoPlayer
+                }
+            },
+            update = { view ->
+                view.resizeMode = resizeMode
+                view.useController = false
+                view.player = exoPlayer
+            },
+            modifier = surfaceModifier,
+        )
+    }
+    if (aspectMode == VideoAspect.RATIO_16_9) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            content()
+        }
+    } else {
+        Box(modifier = modifier) {
+            content()
+        }
+    }
 }
 
 @Composable
 private fun PlayerStatusOverlay(
     playbackError: String?,
     isBuffering: Boolean,
+    reconnectMessage: String? = null,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier) {
@@ -2607,7 +3177,7 @@ private fun PlayerStatusOverlay(
                     textAlign = TextAlign.Center,
                 )
             }
-        } else if (isBuffering) {
+        } else if (isBuffering || reconnectMessage != null) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -2623,7 +3193,7 @@ private fun PlayerStatusOverlay(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    text = stringResource(R.string.player_buffering_stream),
+                    text = reconnectMessage ?: stringResource(R.string.player_buffering_stream),
                     color = ImColors.Accent,
                     fontFamily = FontFamily.SansSerif,
                     fontSize = 10.sp,
