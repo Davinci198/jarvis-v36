@@ -51,13 +51,14 @@ data class AppSettings(
 
     fun withReminder(reminder: EpgReminder): AppSettings {
         val existing = reminders.firstOrNull { it.id == reminder.id }
-        val next = if (existing != null) {
-            reminders.filterNot { it.id == reminder.id }
-        } else {
-            (reminders.filter { it.startMs > System.currentTimeMillis() - 60_000L } + reminder)
-                .sortedBy { it.startMs }
-                .take(MAX_REMINDERS)
+        if (existing != null) {
+            return copy(reminders = reminders.filterNot { it.id == reminder.id })
         }
+        if (reminder.startMs <= System.currentTimeMillis()) return this
+        val now = System.currentTimeMillis()
+        val next = (reminders.filter { it.startMs > now - 60_000L } + reminder)
+            .sortedBy { it.startMs }
+            .take(MAX_REMINDERS)
         return copy(reminders = next)
     }
 

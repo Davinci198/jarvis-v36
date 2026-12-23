@@ -23,9 +23,13 @@ class PlayerArchiveDialogTest {
         val yesterdayStart = archiveDayStart(now, 1, utc)
         assertEquals(millis(2026, Calendar.DECEMBER, 22, 0, 0), yesterdayStart)
 
-        val (start, end) = archiveSlotRange(now, 0, 14, utc)
-        assertEquals(millis(2026, Calendar.DECEMBER, 23, 14, 0), start)
-        assertEquals(millis(2026, Calendar.DECEMBER, 23, 15, 0), end)
+        val (start, end) = archiveSlotRange(now, 0, 10, utc)
+        assertEquals(millis(2026, Calendar.DECEMBER, 23, 10, 0), start)
+        assertEquals(millis(2026, Calendar.DECEMBER, 23, 11, 0), end)
+
+        val (currentStart, currentEnd) = archiveSlotRange(now, 0, 14, utc)
+        assertEquals(millis(2026, Calendar.DECEMBER, 23, 14, 0), currentStart)
+        assertEquals(now, currentEnd)
 
         val (pastStart, pastEnd) = archiveSlotRange(now, 1, 20, utc)
         assertEquals(millis(2026, Calendar.DECEMBER, 22, 20, 0), pastStart)
