@@ -69,6 +69,8 @@ class AppSettingsTest {
         aspect = aspect.next()
         assertEquals(VideoAspect.RATIO_16_9, aspect)
         aspect = aspect.next()
+        assertEquals(VideoAspect.RATIO_4_3, aspect)
+        aspect = aspect.next()
         assertEquals(VideoAspect.FIT, aspect)
         assertEquals(VideoAspect.ZOOM, VideoAspect.fromKey("zoom"))
         assertEquals(VideoAspect.FIT, VideoAspect.fromKey("bogus"))

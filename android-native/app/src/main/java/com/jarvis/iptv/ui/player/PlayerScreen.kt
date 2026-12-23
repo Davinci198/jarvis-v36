@@ -7,6 +7,8 @@ import android.content.ContextWrapper
 import android.os.Build
 import android.util.Rational
 import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -57,6 +59,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -3093,6 +3096,8 @@ private fun ChannelPickerPanel(
     }
 }
 
+private const val ZOOM_ASPECT_SCALE = 1.25f
+
 @Composable
 private fun PlayerVideoSurface(
     exoPlayer: ExoPlayer,
@@ -3100,20 +3105,27 @@ private fun PlayerVideoSurface(
     modifier: Modifier = Modifier,
 ) {
     val resizeMode = when (aspectMode) {
-        VideoAspect.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        VideoAspect.FIT, VideoAspect.RATIO_16_9, VideoAspect.RATIO_4_3 ->
+            AspectRatioFrameLayout.RESIZE_MODE_FIT
         VideoAspect.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
         VideoAspect.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-        VideoAspect.RATIO_16_9 -> AspectRatioFrameLayout.RESIZE_MODE_FIT
     }
-    val surfaceModifier = if (aspectMode == VideoAspect.RATIO_16_9) {
-        Modifier.aspectRatio(16f / 9f)
-    } else {
-        Modifier.fillMaxSize()
+    val zoom = aspectMode == VideoAspect.ZOOM
+    val forcedRatio = when (aspectMode) {
+        VideoAspect.RATIO_16_9 -> 16f / 9f
+        VideoAspect.RATIO_4_3 -> 4f / 3f
+        else -> null
     }
     val content: @Composable () -> Unit = {
         AndroidView(
             factory = { viewContext ->
-                PlayerView(viewContext).apply {
+                val view = LayoutInflater.from(viewContext)
+                    .inflate(R.layout.view_player_surface, null) as PlayerView
+                view.apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
                     this.resizeMode = resizeMode
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     useController = false
@@ -3124,16 +3136,32 @@ private fun PlayerVideoSurface(
                 view.resizeMode = resizeMode
                 view.useController = false
                 view.player = exoPlayer
+                val surface = view.videoSurfaceView
+                val scale = if (zoom) ZOOM_ASPECT_SCALE else 1f
+                surface?.scaleX = scale
+                surface?.scaleY = scale
+                (surface?.parent as? ViewGroup)?.clipChildren = true
+                view.clipChildren = true
             },
-            modifier = surfaceModifier,
+            modifier = Modifier.fillMaxSize(),
         )
     }
-    if (aspectMode == VideoAspect.RATIO_16_9) {
-        Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            content()
-        }
-    } else {
-        Box(modifier = modifier) {
+    Box(
+        modifier = modifier
+            .background(Color.Black)
+            .clipToBounds(),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (forcedRatio != null) {
+            Box(
+                modifier = Modifier
+                    .aspectRatio(forcedRatio)
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center,
+            ) {
+                content()
+            }
+        } else {
             content()
         }
     }
