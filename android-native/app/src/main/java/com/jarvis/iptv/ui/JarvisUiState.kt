@@ -17,6 +17,7 @@ data class DraftState(
     val password: String = "",
     val portal: String = "",
     val mac: String = "",
+    val serial: String = "",
     val listName: String = "",
     val formReady: Boolean = false,
     val toast: String? = null,

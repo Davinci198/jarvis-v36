@@ -47,6 +47,7 @@ interface StalkerRemote {
     suspend fun load(
         portalRaw: String,
         macRaw: String,
+        serial: String? = null,
         onProgress: (String, String?) -> Unit = { _, _ -> },
     ): StalkerLoadResult
 
@@ -76,6 +77,7 @@ interface StalkerRemote {
 object StalkerUtils {
     private const val INVALID_MAC = "MAC invalid (format AA:BB:CC:DD:EE:FF)"
     private val SCHEME_RE = Regex("^[a-z][a-z0-9+.-]*://", RegexOption.IGNORE_CASE)
+    private val SERIAL_REGEX = Regex("^[A-Za-z0-9]{4,32}$")
 
     fun normalizeMac(mac: String): String = try {
         MacUtils.normalize(mac)
@@ -111,11 +113,20 @@ object StalkerUtils {
         )
     }
 
-    fun deviceIds(mac: String): Triple<String, String, String> {
-        val sn = md5Hex(mac).uppercase().take(13)
+    fun deviceIds(mac: String, serial: String? = null): Triple<String, String, String> {
+        val sn = normalizeSerial(serial) ?: md5Hex(mac).uppercase().take(13)
         val deviceId = sha256Hex(mac).uppercase()
         val deviceId2 = sha256Hex(mac + sn).uppercase()
         return Triple(sn, deviceId, deviceId2)
+    }
+
+    fun normalizeSerial(raw: String?): String? {
+        val value = raw?.trim().orEmpty()
+        if (value.isEmpty()) return null
+        if (!SERIAL_REGEX.matches(value)) {
+            throw StalkerException("Serial number invalid (4-32 letters or digits)")
+        }
+        return value.uppercase(Locale.US)
     }
 
     private fun md5Hex(input: String): String =
@@ -140,17 +151,20 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
     override suspend fun load(
         portalRaw: String,
         macRaw: String,
+        serial: String?,
         onProgress: (String, String?) -> Unit,
     ): StalkerLoadResult {
         val mac = StalkerUtils.normalizeMac(macRaw)
         val portal = StalkerUtils.normalizePortal(portalRaw)
+        val normalizedSerial = StalkerUtils.normalizeSerial(serial)
         JarvisLog.i(
-            "STALKER load start portal=${UrlSafety.maskUrl(portal.root)} mac=${UrlSafety.maskMac(mac)}"
+            "STALKER load start portal=${UrlSafety.maskUrl(portal.root)} " +
+                "mac=${UrlSafety.maskMac(mac)} serialSet=${normalizedSerial != null}"
         )
         onProgress("STALKER_STEP", "handshake")
         val token = getToken(portal, mac, force = true)
         onProgress("STALKER_STEP", "profile")
-        getProfile(portal, mac, token)
+        getProfile(portal, mac, token, normalizedSerial)
         JarvisLog.i("STALKER handshake+profile ok")
 
         val warnings = mutableListOf<String>()
@@ -535,8 +549,13 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         return token
     }
 
-    private suspend fun getProfile(portal: StalkerPortal, mac: String, token: String): JsonObject {
-        val (sn, deviceId, deviceId2) = StalkerUtils.deviceIds(mac)
+    private suspend fun getProfile(
+        portal: StalkerPortal,
+        mac: String,
+        token: String,
+        serial: String?,
+    ): JsonObject {
+        val (sn, deviceId, deviceId2) = StalkerUtils.deviceIds(mac, serial)
         val payload = portalCall(
             portal,
             mac,

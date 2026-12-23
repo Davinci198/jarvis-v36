@@ -107,6 +107,11 @@
 
     <string name="im_add_playlist_title">Adăugați o listă nouă</string>
     <string name="im_add_list_cta">+ Adăugați o listă nouă</string>
+    <string name="im_reorder_lists">Reordonați listele de redare</string>
+    <string name="im_reorder_done">Gata</string>
+    <string name="im_reorder_hint">Schimbă ordinea listelor cu săgețile.</string>
+    <string name="im_move_up">Mută mai sus</string>
+    <string name="im_move_down">Mută mai jos</string>
     <string name="im_playlist_manager_desc">Adăugați, editați sau eliminați listele de redare.</string>
     <string name="im_playlist_type_label">Tipul listei de redare</string>
     <string name="im_playlist_mode_m3u">M3U și EPG</string>
@@ -115,12 +120,14 @@
     <string name="im_playlist_field_name">Numele listei de redare</string>
     <string name="im_playlist_field_url">URL listă de redare / server</string>
     <string name="im_playlist_field_mac">Adresă MAC</string>
+    <string name="im_playlist_field_serial">Număr de serie (opțional)</string>
     <string name="im_playlist_field_mac_optional">Adresă MAC (opțional)</string>
     <string name="im_playlist_field_user">Utilizator</string>
     <string name="im_playlist_field_pass">Parolă</string>
     <string name="im_playlist_name_hint">Opțional. Lista se salvează automat cu acest nume.</string>
     <string name="im_playlist_mac_hint">Completează doar pentru M3U cu MAC (portal/MAG).</string>
-    <string name="im_playlist_stalker_hint">Portalul MAG/Stalker se autentifică cu adresa MAC.</string>
+    <string name="im_playlist_stalker_hint">Portalul MAG/Stalker se autentifică cu adresa MAC. Numărul de serie este opțional.</string>
+    <string name="im_playlist_serial_invalid">Număr de serie invalid (4–32 litere sau cifre).</string>
     <string name="im_playlist_kind_m3u">Listă M3U</string>
     <string name="im_playlist_kind_m3u_file">Fișier M3U local</string>
     <string name="im_playlist_kind_xtream">Xtream</string>

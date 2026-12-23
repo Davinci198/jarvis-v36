@@ -52,6 +52,7 @@ class EpgControllerTest {
             mac: String,
             channelId: String,
             nowMs: Long,
+            serial: String?,
         ): List<EpgProgram> {
             stalkerCalls += 1
             return stalkerByChannel[channelId].orEmpty()
@@ -239,6 +240,7 @@ class EpgControllerTest {
                 mac: String,
                 channelId: String,
                 nowMs: Long,
+                serial: String?,
             ): List<EpgProgram> {
                 calls += 1
                 if (calls == 1) error("boom")
@@ -285,6 +287,7 @@ class EpgControllerTest {
                 mac: String,
                 channelId: String,
                 nowMs: Long,
+                serial: String?,
             ): List<EpgProgram> = emptyList()
         }
         val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
@@ -317,6 +320,7 @@ class EpgControllerTest {
                 mac: String,
                 channelId: String,
                 nowMs: Long,
+                serial: String?,
             ): List<EpgProgram> {
                 calls += 1
                 return listOf(program("P$calls"))

@@ -207,11 +207,18 @@ class SourceRepository(
         LoadedSource(source, loaded.channels, groups)
     }
 
-    suspend fun loadStalker(portal: String, mac: String, listName: String? = null): Result<Unit> = persistLoad("stalker", listName) {
+    suspend fun loadStalker(
+        portal: String,
+        mac: String,
+        listName: String? = null,
+        serial: String? = null,
+    ): Result<Unit> = persistLoad("stalker", listName) {
+        val normalizedSerial = StalkerUtils.normalizeSerial(serial)
         JarvisLog.i(
-            "REPO loadStalker start portal=${UrlSafety.maskUrl(portal)} mac=${UrlSafety.maskMac(mac)}"
+            "REPO loadStalker start portal=${UrlSafety.maskUrl(portal)} " +
+                "mac=${UrlSafety.maskMac(mac)} serialSet=${normalizedSerial != null}"
         )
-        val loaded = stalker.load(portal, mac)
+        val loaded = stalker.load(portal, mac, serial = normalizedSerial)
         JarvisLog.i("REPO loadStalker parsed channels=${loaded.channels.size} warnings=${loaded.warnings.size}")
         if (loaded.channels.isEmpty()) {
             val warning = loaded.warnings.firstOrNull()
@@ -227,6 +234,7 @@ class SourceRepository(
             portal = loaded.portal.ifBlank { portal },
             mac = loaded.mac.ifBlank { StalkerUtils.normalizeMac(mac) },
             sourceId = newSourceId("stalker"),
+            serial = normalizedSerial,
         )
         val groups = if (loaded.groups.isEmpty()) deriveProviderGroups(loaded.channels) else loaded.groups
         LoadedSource(source, loaded.channels, groups)
@@ -529,7 +537,7 @@ class SourceRepository(
                 }
 
                 is SourceConfig.Stalker -> {
-                    val result = stalker.load(source.portal, source.mac)
+                    val result = stalker.load(source.portal, source.mac, serial = source.serial)
                     if (result.channels.isEmpty()) {
                         val warning = result.warnings.firstOrNull()
                         throw IllegalStateException(
@@ -759,6 +767,32 @@ class SourceRepository(
             throw error
         } catch (error: Exception) {
             JarvisLog.e("REPO activateSavedList failed", error)
+            Result.failure(error)
+        }
+    }
+
+    suspend fun moveSavedList(id: String, delta: Int): Result<Unit> = sourceMutex.withLock {
+        val current = _state.value.savedLists
+        val index = current.indexOfFirst { it.id == id }
+        if (index < 0) {
+            return@withLock Result.failure(
+                IllegalStateException(AppMessages.t("The saved list does not exist.", "Lista salvată nu există.")),
+            )
+        }
+        val target = index + delta
+        if (delta == 0 || target !in current.indices) {
+            return@withLock Result.success(Unit)
+        }
+        val updated = current.toMutableList().apply { add(target, removeAt(index)) }
+        try {
+            storage.saveSavedLists(updated)
+            _state.update { it.copy(savedLists = updated) }
+            JarvisLog.i("REPO moveSavedList id=$id from=$index to=$target")
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            JarvisLog.e("REPO moveSavedList failed", error)
             Result.failure(error)
         }
     }

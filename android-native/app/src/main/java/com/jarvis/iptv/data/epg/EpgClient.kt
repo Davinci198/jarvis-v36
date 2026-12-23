@@ -43,6 +43,7 @@ interface EpgRemote {
         mac: String,
         channelId: String,
         nowMs: Long,
+        serial: String? = null,
     ): List<EpgProgram>
 }
 
@@ -125,12 +126,13 @@ class EpgClient(
         macRaw: String,
         channelId: String,
         nowMs: Long,
+        serial: String?,
     ): List<EpgProgram> = withContext(Dispatchers.IO) {
         val portal = StalkerUtils.normalizePortal(portalRaw)
         val mac = StalkerUtils.normalizeMac(macRaw)
         val rawId = EpgSourceUrls.stalkerRawChannelId(channelId)
         if (rawId.isEmpty()) return@withContext emptyList()
-        val token = ensureAuth(portal, mac)
+        val token = ensureAuth(portal, mac, serial)
         JarvisLog.i("EPG stalker request action=get_short_epg")
         val payload = portalCall(
             portal,
@@ -146,16 +148,17 @@ class EpgClient(
         StalkerEpgParser.parse(payload, nowMs)
     }
 
-    private suspend fun ensureAuth(portal: StalkerPortal, mac: String): String =
+    private suspend fun ensureAuth(portal: StalkerPortal, mac: String, serial: String?): String =
         authMutex.withLock {
-            val key = "${portal.apiUrl}|$mac"
+            val normalizedSerial = StalkerUtils.normalizeSerial(serial)
+            val key = "${portal.apiUrl}|$mac|${normalizedSerial.orEmpty()}"
             val now = System.currentTimeMillis()
             val existing = cachedToken
             if (cachedAuthKey == key && existing != null && now < cachedExpiryMs) {
                 return@withLock existing
             }
             val token = handshake(portal, mac)
-            getProfile(portal, mac, token)
+            getProfile(portal, mac, token, normalizedSerial)
             cachedAuthKey = key
             cachedToken = token
             cachedExpiryMs = now + TOKEN_TTL_MS
@@ -183,8 +186,13 @@ class EpgClient(
         return token
     }
 
-    private suspend fun getProfile(portal: StalkerPortal, mac: String, token: String) {
-        val (sn, deviceId, deviceId2) = StalkerUtils.deviceIds(mac)
+    private suspend fun getProfile(
+        portal: StalkerPortal,
+        mac: String,
+        token: String,
+        serial: String?,
+    ) {
+        val (sn, deviceId, deviceId2) = StalkerUtils.deviceIds(mac, serial)
         val payload = portalCall(
             portal,
             mac,
