@@ -22,6 +22,7 @@ class EpgController(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val clock: () -> Long = System::currentTimeMillis,
     private val maxStalkerChannels: Int = 96,
+    private val cache: EpgDiskCache? = null,
 ) {
     private data class Active(
         val sourceId: String,
@@ -82,7 +83,14 @@ class EpgController(
             active = newActive
             current = newActive
         }
-        _state.value = EpgState(sourceId = current?.sourceId, status = EpgStatus.IDLE)
+        val cached = current?.let { cache?.load(it.sourceId) }
+        _state.value = cached ?: EpgState(sourceId = current?.sourceId, status = EpgStatus.IDLE)
+        if (cached != null) {
+            JarvisLog.i(
+                "EPG cache loaded channels=${cached.channelPrograms.size} " +
+                    "programs=${cached.channelPrograms.values.sumOf { it.size }}"
+            )
+        }
         if (current != null) {
             JarvisLog.i(
                 "EPG prepare source=${current.source.javaClass.simpleName} " +
@@ -91,6 +99,41 @@ class EpgController(
         } else {
             JarvisLog.i("EPG prepare source=none")
         }
+    }
+
+    fun refresh(): Job? {
+        val current: Active
+        val job: Job?
+        synchronized(lock) {
+            val activeNow = active ?: return null
+            current = activeNow
+            generation += 1
+            bulkJob?.cancel()
+            bulkJob = null
+            stalkerJobs.values.forEach { it.cancel() }
+            stalkerJobs.clear()
+            stalkerAttempted.clear()
+            stalkerFailures.clear()
+            stalkerOrder.clear()
+            lastStalkerRequestChannelId = null
+            lastStalkerRequestAtMs = Long.MIN_VALUE
+            bulkStarted = false
+            _state.update { state ->
+                if (state.sourceId == current.sourceId) {
+                    state.copy(status = EpgStatus.IDLE, loadingChannelIds = emptySet())
+                } else {
+                    state
+                }
+            }
+            if (current.source is SourceConfig.Stalker) {
+                job = null
+            } else {
+                ensureBulk(current)
+                job = bulkJob
+            }
+        }
+        JarvisLog.i("EPG refresh source=${current.source.javaClass.simpleName}")
+        return job
     }
 
     fun request(channel: Channel?) {
@@ -201,13 +244,15 @@ class EpgController(
                 if (programs.isNotEmpty()) channelPrograms[channel.id] = programs
             }
             if (!isCurrent(current.sourceId, gen)) return
+            val nowSaved = clock()
             _state.value = EpgState(
                 sourceId = current.sourceId,
                 status = EpgStatus.READY,
                 channelPrograms = channelPrograms,
                 loadingChannelIds = emptySet(),
-                updatedAtMs = clock(),
+                updatedAtMs = nowSaved,
             )
+            cache?.save(current.sourceId, channelPrograms, nowSaved)
             JarvisLog.i(
                 "EPG xmltv ready channels=${channelPrograms.size} " +
                     "programs=${channelPrograms.values.sumOf { it.size }}"
@@ -322,6 +367,10 @@ class EpgController(
                         updatedAtMs = clock(),
                     )
                 }
+            }
+            val snapshot = _state.value
+            if (snapshot.sourceId == sourceId && programs.isNotEmpty()) {
+                cache?.save(sourceId, snapshot.channelPrograms, clock())
             }
         }
     }

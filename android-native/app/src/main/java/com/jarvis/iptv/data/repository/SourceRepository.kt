@@ -1,5 +1,7 @@
 package com.jarvis.iptv.data.repository
 
+import com.jarvis.iptv.data.backup.BackupListEntry
+import com.jarvis.iptv.data.backup.BackupPayload
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
@@ -22,6 +24,7 @@ import com.jarvis.iptv.data.remote.StalkerUtils
 import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.data.remote.XtreamRemote
 import com.jarvis.iptv.data.remote.magHeadersFor
+import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.data.storage.SourceStorage
 import com.jarvis.iptv.util.AppMessages
 import com.jarvis.iptv.util.JarvisLog
@@ -257,8 +260,35 @@ class SourceRepository(
 
     suspend fun resolveStream(channel: Channel): String {
         JarvisLog.i(
-            "REPO resolveStream id=${channel.id} kind=${channel.kind} stalker=${channel.stalker} hasUrl=${channel.url.isNotBlank()}"
+            "REPO resolveStream id=${channel.id} kind=${channel.kind} stalker=${channel.stalker} " +
+                "hasUrl=${channel.url.isNotBlank()} archive=${channel.isArchivePlayback}"
         )
+        if (channel.isArchivePlayback && channel.stalker && !channel.cmd.isNullOrBlank()) {
+            val source = _state.value.source
+            if (source !is SourceConfig.Stalker) {
+                JarvisLog.w("REPO resolveStream failed: Stalker source not active for archive")
+                throw IllegalStateException(AppMessages.t("The Stalker source is not active — reload the portal from SRC.", "Sursa Stalker nu este activă — reîncarcă portalul din SRC."))
+            }
+            val startMs = channel.archiveStartMs
+            val endMs = channel.archiveEndMs
+            if (startMs == null || endMs == null || endMs <= startMs) {
+                JarvisLog.w("REPO resolveStream failed: invalid archive interval")
+                throw IllegalStateException(AppMessages.t("The archive interval is not valid.", "Intervalul din arhivă nu este valid."))
+            }
+            val resolved = stalker.resolveArchiveLink(
+                source.portal,
+                source.mac,
+                channel.cmd,
+                startMs,
+                endMs,
+            )
+            if (resolved.isBlank()) {
+                JarvisLog.w("REPO resolveStream failed: blank Stalker archive link")
+                throw IllegalStateException(AppMessages.t("The portal did not return an archive link.", "Portalul nu a returnat un link de arhivă."))
+            }
+            JarvisLog.i("REPO resolveStream Stalker archive link=${UrlSafety.maskUrl(resolved)}")
+            return resolved
+        }
         if (channel.url.isNotBlank()) {
             JarvisLog.i("REPO resolveStream direct url=${UrlSafety.maskUrl(channel.url)}")
             return channel.url
@@ -438,6 +468,216 @@ class SourceRepository(
             id.startsWith(STALKER_SERIES_PREFIX) -> id.removePrefix(STALKER_SERIES_PREFIX)
             id.startsWith(XTREAM_SERIES_PREFIX) -> id.removePrefix(XTREAM_SERIES_PREFIX)
             else -> ""
+        }
+    }
+
+    suspend fun refreshActive(): Result<Unit> = sourceMutex.withLock {
+        val state = _state.value
+        val source = state.source
+            ?: return@withLock Result.failure(
+                IllegalStateException(
+                    AppMessages.t(
+                        "There is no active playlist to refresh.",
+                        "Nu există nicio listă activă de actualizat.",
+                    ),
+                ),
+            )
+        if (source is SourceConfig.M3uFile) {
+            return@withLock Result.failure(
+                IllegalStateException(
+                    AppMessages.t(
+                        "Local file playlists cannot be refreshed automatically.",
+                        "Listele din fișier local nu pot fi actualizate automat.",
+                    ),
+                ),
+            )
+        }
+        JarvisLog.i("REPO refreshActive start type=${source.javaClass.simpleName}")
+        _state.update { it.copy(loading = true, error = null) }
+        try {
+            val loaded: LoadedSource = when (source) {
+                is SourceConfig.M3uUrl -> {
+                    val content = m3u.fetch(source.url, source.mac)
+                    val channels = M3uParser.parse(content)
+                    if (channels.isEmpty()) {
+                        throw IllegalStateException(
+                            AppMessages.t(
+                                "The M3U playlist contains no channels.",
+                                "Playlist-ul M3U nu conține niciun canal.",
+                            ),
+                        )
+                    }
+                    LoadedSource(source, channels, deriveProviderGroups(channels))
+                }
+
+                is SourceConfig.Xtream -> {
+                    val result = xtream.load(source.host, source.username, source.password)
+                    if (result.channels.isEmpty()) {
+                        throw IllegalStateException(
+                            AppMessages.t(
+                                "The provider returned no channels.",
+                                "Furnizorul nu a returnat niciun canal.",
+                            ),
+                        )
+                    }
+                    val groups = if (result.groups.isEmpty()) {
+                        deriveProviderGroups(result.channels)
+                    } else {
+                        result.groups
+                    }
+                    LoadedSource(source, result.channels, groups)
+                }
+
+                is SourceConfig.Stalker -> {
+                    val result = stalker.load(source.portal, source.mac)
+                    if (result.channels.isEmpty()) {
+                        val warning = result.warnings.firstOrNull()
+                        throw IllegalStateException(
+                            if (warning != null) {
+                                AppMessages.t(
+                                    "The portal returned no channels: $warning",
+                                    "Portalul nu a returnat canale: $warning",
+                                )
+                            } else {
+                                AppMessages.t(
+                                    "The portal returned no channels for this MAC.",
+                                    "Portalul nu a returnat niciun canal pentru acest MAC.",
+                                )
+                            },
+                        )
+                    }
+                    val updatedSource = source.copy(
+                        portal = result.portal.ifBlank { source.portal },
+                        mac = result.mac.ifBlank { source.mac },
+                    )
+                    val groups = if (result.groups.isEmpty()) {
+                        deriveProviderGroups(result.channels)
+                    } else {
+                        result.groups
+                    }
+                    LoadedSource(updatedSource, result.channels, groups)
+                }
+
+                is SourceConfig.M3uFile -> throw IllegalStateException(
+                    AppMessages.t(
+                        "Local file playlists cannot be refreshed automatically.",
+                        "Listele din fișier local nu pot fi actualizate automat.",
+                    ),
+                )
+            }
+            val now = System.currentTimeMillis()
+            var listsChanged = false
+            val updatedLists = state.savedLists.map { list ->
+                if (list.source.sourceId == loaded.source.sourceId) {
+                    listsChanged = true
+                    val entry = list.copy(
+                        source = loaded.source,
+                        channelCount = loaded.channels.size,
+                        updatedAt = now,
+                    )
+                    storage.saveListChannels(entry, loaded.channels, loaded.groups)
+                    entry
+                } else {
+                    list
+                }
+            }
+            storage.saveChannels(loaded.source, loaded.channels, loaded.groups)
+            storage.saveSource(loaded.source)
+            if (listsChanged) storage.saveSavedLists(updatedLists)
+            _state.update {
+                it.copy(
+                    source = loaded.source,
+                    channels = loaded.channels,
+                    providerGroups = loaded.groups,
+                    savedLists = updatedLists,
+                    loading = false,
+                    error = null,
+                )
+            }
+            JarvisLog.i("REPO refreshActive ok channels=${loaded.channels.size}")
+            Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            _state.update { it.copy(loading = false) }
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.e("REPO refreshActive failed", error)
+            _state.update { it.copy(loading = false, error = error.message) }
+            Result.failure(error)
+        }
+    }
+
+    suspend fun buildBackup(settings: AppSettings): BackupPayload = sourceMutex.withLock {
+        val state = _state.value
+        val listEntries = state.savedLists.map { list ->
+            val stored = runCatching { storage.loadListChannels(list) }.getOrNull()
+            BackupListEntry(
+                list = list,
+                channels = stored?.channels.orEmpty(),
+                groups = stored?.groups ?: ProviderGroups(),
+            )
+        }
+        JarvisLog.i(
+            "REPO buildBackup source=${state.source?.javaClass?.simpleName ?: "none"} " +
+                "channels=${state.channels.size} lists=${listEntries.size}"
+        )
+        BackupPayload(
+            createdAtMs = System.currentTimeMillis(),
+            source = state.source,
+            channels = state.channels,
+            favorites = state.favorites,
+            providerGroups = state.providerGroups,
+            savedLists = listEntries,
+            hiddenGroups = state.hiddenGroups,
+            history = state.history,
+            playbackPositions = state.playbackPositions,
+            settings = settings,
+        )
+    }
+
+    suspend fun restoreBackup(payload: BackupPayload): Result<Unit> = sourceMutex.withLock {
+        JarvisLog.i(
+            "REPO restoreBackup start source=${payload.source?.javaClass?.simpleName ?: "none"} " +
+                "channels=${payload.channels.size} lists=${payload.savedLists.size}"
+        )
+        try {
+            if (payload.source != null) {
+                storage.saveSource(payload.source)
+                storage.saveChannels(payload.source, payload.channels, payload.providerGroups)
+            } else {
+                storage.saveSource(null)
+                storage.clearSourceAndChannels()
+            }
+            storage.saveFavorites(payload.favorites)
+            storage.saveHiddenGroups(payload.hiddenGroups)
+            storage.saveHistory(payload.history)
+            storage.savePlaybackPositions(payload.playbackPositions)
+            val lists = payload.savedLists.map { it.list }
+            for (entry in payload.savedLists) {
+                storage.saveListChannels(entry.list, entry.channels, entry.groups)
+            }
+            storage.saveSavedLists(lists)
+            _state.update {
+                it.copy(
+                    source = payload.source,
+                    channels = payload.channels,
+                    providerGroups = payload.providerGroups,
+                    favorites = payload.favorites,
+                    savedLists = lists,
+                    hiddenGroups = payload.hiddenGroups,
+                    history = payload.history,
+                    playbackPositions = payload.playbackPositions,
+                    loading = false,
+                    error = null,
+                )
+            }
+            JarvisLog.i("REPO restoreBackup ok")
+            Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.e("REPO restoreBackup failed", error)
+            _state.update { it.copy(error = error.message) }
+            Result.failure(error)
         }
     }
 

@@ -103,6 +103,7 @@ internal fun ImSideMenu(
     val rootFocus = remember { FocusRequester() }
     val entries = listOf(
         Triple(ImRoute.LIVE, R.drawable.ic_live_tv, stringResource(R.string.im_menu_live)),
+        Triple(ImRoute.GUIDE, R.drawable.ic_clock, stringResource(R.string.im_menu_guide)),
         Triple(ImRoute.MOVIES, R.drawable.ic_movie, stringResource(R.string.im_menu_movies)),
         Triple(ImRoute.SERIES, R.drawable.ic_series, stringResource(R.string.im_menu_series)),
         Triple(ImRoute.FAVORITES, R.drawable.ic_star_menu, stringResource(R.string.im_menu_favorites)),

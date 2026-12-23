@@ -20,7 +20,13 @@ data class Channel(
     val episodeNumber: Int? = null,
     val cmd: String? = null,
     val stalker: Boolean = false,
-)
+    val archiveDays: Int = 0,
+    val archiveStartMs: Long? = null,
+    val archiveEndMs: Long? = null,
+) {
+    val hasArchive: Boolean get() = archiveDays > 0 && stalker && !cmd.isNullOrBlank()
+    val isArchivePlayback: Boolean get() = archiveStartMs != null && archiveEndMs != null
+}
 
 @Serializable
 sealed interface SourceConfig {

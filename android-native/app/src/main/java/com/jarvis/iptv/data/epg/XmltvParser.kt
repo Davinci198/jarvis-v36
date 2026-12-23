@@ -13,8 +13,8 @@ import org.xml.sax.XMLReader
 import org.xml.sax.helpers.DefaultHandler
 
 object XmltvParser {
-    const val DEFAULT_WINDOW_MS = 6L * 60 * 60 * 1000
-    const val DEFAULT_MAX_PER_CHANNEL = 8
+    const val DEFAULT_WINDOW_MS = 24L * 60 * 60 * 1000
+    const val DEFAULT_MAX_PER_CHANNEL = 24
     private const val MAX_TOTAL_PROGRAMS = 250_000
     private const val TITLE_MAX_CHARS = 200
     private const val DESC_MAX_CHARS = 400

@@ -76,7 +76,8 @@ private const val TOP_MOVIES = 3
 private const val TOP_SERIES = 4
 private const val TOP_SEARCH = 5
 private const val TOP_FAV = 6
-private const val TOP_ACTION_COUNT = 7
+private const val TOP_REMINDER = 7
+private const val TOP_ACTION_COUNT = 8
 
 private enum class GuideZone { TOP, ROWS }
 
@@ -93,6 +94,7 @@ internal fun ImLiveTvScreen(
     onToggleFavorite: (String) -> Unit,
     onToggleGroupHidden: (ChannelKind, String) -> Unit,
     onSetHiddenGroups: (ChannelKind, List<String>) -> Unit,
+    onToggleReminder: (Channel, EpgProgram) -> Unit,
     onPlay: (Channel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -225,6 +227,11 @@ internal fun ImLiveTvScreen(
                         TOP_GROUP -> groupsOpen = true
                         TOP_SEARCH -> onOpenSearch()
                         TOP_FAV -> focusedChannel?.let { onToggleFavorite(it.id) }
+                        TOP_REMINDER -> {
+                            if (focusedChannel != null && displayProgram != null && displayProgram.startMs > now) {
+                                onToggleReminder(focusedChannel, displayProgram)
+                            }
+                        }
                     }
                     GuideZone.ROWS -> focusedChannel?.let { onPlay(it) }
                 }
@@ -312,6 +319,11 @@ internal fun ImLiveTvScreen(
                     now = now,
                     groupLabel = stringResource(R.string.im_group_label, groupLabelText),
                     favorite = focusedChannel?.id in ui.source.favorites,
+                    canRemind = displayProgram != null &&
+                        displayProgram.startMs > now &&
+                        focusedChannel != null,
+                    hasReminder = focusedChannel != null && displayProgram != null &&
+                        ui.settings.hasReminder(focusedChannel.id, displayProgram.startMs),
                     focusZone = focusZone,
                     topIndex = topIndex,
                     onOpenMenu = onOpenMenu,
@@ -319,6 +331,11 @@ internal fun ImLiveTvScreen(
                     onOpenGroups = { groupsOpen = true },
                     onOpenSearch = onOpenSearch,
                     onToggleFavorite = { focusedChannel?.let { onToggleFavorite(it.id) } },
+                    onToggleReminder = {
+                        if (focusedChannel != null && displayProgram != null) {
+                            onToggleReminder(focusedChannel, displayProgram)
+                        }
+                    },
                 )
                 GuideTimelineHeader(
                     now = now,
@@ -561,6 +578,8 @@ private fun GuideInfoPane(
     now: Long,
     groupLabel: String,
     favorite: Boolean,
+    canRemind: Boolean,
+    hasReminder: Boolean,
     focusZone: GuideZone,
     topIndex: Int,
     onOpenMenu: () -> Unit,
@@ -568,6 +587,7 @@ private fun GuideInfoPane(
     onOpenGroups: () -> Unit,
     onOpenSearch: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleReminder: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -707,6 +727,17 @@ private fun GuideInfoPane(
                     onClick = { onOpenRoute(ImRoute.SERIES) },
                     height = 30.dp,
                 )
+                if (canRemind) {
+                    ImPill(
+                        text = stringResource(
+                            if (hasReminder) R.string.im_live_reminder_set else R.string.im_live_reminder
+                        ),
+                        focused = focusZone == GuideZone.TOP && topIndex == TOP_REMINDER,
+                        selected = hasReminder,
+                        onClick = onToggleReminder,
+                        height = 30.dp,
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 Box(
                     modifier = Modifier

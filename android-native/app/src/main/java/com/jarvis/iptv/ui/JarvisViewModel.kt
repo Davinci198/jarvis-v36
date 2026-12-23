@@ -2,7 +2,9 @@ package com.jarvis.iptv.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.jarvis.iptv.data.backup.BackupCodec
 import com.jarvis.iptv.data.epg.EpgController
+import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
@@ -12,6 +14,11 @@ import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.data.repository.SourceRepository
+import com.jarvis.iptv.data.repository.SourceState
+import com.jarvis.iptv.data.settings.AppSettings
+import com.jarvis.iptv.data.settings.AppSettingsStore
+import com.jarvis.iptv.data.settings.EpgReminder
+import com.jarvis.iptv.data.settings.ParentalControl
 import com.jarvis.iptv.update.AppUpdater
 import com.jarvis.iptv.update.InstallPermissionRequiredException
 import com.jarvis.iptv.update.UpdateInfo
@@ -33,6 +40,7 @@ class JarvisViewModel(
     private val repo: SourceRepository,
     private val updater: AppUpdater? = null,
     private val epg: EpgController? = null,
+    private val settingsStore: AppSettingsStore? = null,
 ) : ViewModel() {
     private enum class DraftField {
         MODE, M3U_URL, M3U_MAC, HOST, USERNAME, PASSWORD, PORTAL, MAC, LIST_NAME,
@@ -51,12 +59,19 @@ class JarvisViewModel(
     private var draftSaveJob: Job? = null
     private var downloadedUpdate: Pair<Int, File>? = null
     private val touchedBeforeHydration = mutableSetOf<DraftField>()
+    @Volatile
+    private var lastRepoState: SourceState = SourceState()
 
     init {
         JarvisLog.i("UI ViewModel init")
+        val initialSettings = settingsStore?.load() ?: AppSettings()
+        _ui.update { it.copy(settings = initialSettings) }
         viewModelScope.launch {
             repo.state.collect { sourceState ->
-                _ui.update { it.copy(source = sourceState) }
+                lastRepoState = sourceState
+                _ui.update { state ->
+                    state.copy(source = filterParental(sourceState, state.settings))
+                }
                 epg?.prepare(sourceState.source, sourceState.channels)
             }
         }
@@ -65,12 +80,16 @@ class JarvisViewModel(
             viewModelScope.launch {
                 epgController.state.collect { epgState ->
                     _ui.update { it.copy(epg = epgState) }
+                    if (epgState.updatedAtMs > 0 && epgState.updatedAtMs != _ui.value.settings.lastEpgRefreshAtMs) {
+                        updateSettings { it.copy(lastEpgRefreshAtMs = epgState.updatedAtMs) }
+                    }
                 }
             }
         }
         viewModelScope.launch {
             repo.hydrate()
             restoreDraft()
+            maybeAutoRefresh()
             JarvisLog.i(
                 "UI init ready formReady=${_ui.value.draft.formReady} " +
                     "channels=${_ui.value.source.channels.size} favorites=${_ui.value.source.favorites.size}"
@@ -78,6 +97,21 @@ class JarvisViewModel(
         }
         if (updater != null) {
             checkForUpdateInternal(silent = true)
+        }
+    }
+
+    private fun maybeAutoRefresh() {
+        val settings = _ui.value.settings
+        val hours = settings.autoRefreshHours
+        if (hours <= 0) return
+        val source = repo.state.value.source ?: return
+        if (source is SourceConfig.M3uFile) return
+        val staleAfterMs = hours * 60L * 60L * 1000L
+        val now = System.currentTimeMillis()
+        val last = settings.lastPlaylistRefreshAtMs
+        if (last <= 0L || now - last >= staleAfterMs) {
+            JarvisLog.i("UI auto refresh playlist stale hours=$hours")
+            refreshPlaylist(silent = true)
         }
     }
 
@@ -482,6 +516,33 @@ class JarvisViewModel(
         }
     }
 
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        val updated = transform(_ui.value.settings)
+        if (updated == _ui.value.settings) return
+        _ui.update { state ->
+            state.copy(
+                settings = updated,
+                source = filterParental(lastRepoState, updated),
+            )
+        }
+        settingsStore?.save(updated)
+        JarvisLog.i(
+            "UI settings updated buffer=${updated.bufferMs} aspect=${updated.aspectMode} " +
+                "autoplay=${updated.autoplayNext} reconnect=${updated.autoReconnect} " +
+                "parental=${updated.parentalLockEnabled} reminders=${updated.reminders.size}"
+        )
+    }
+
+    private fun filterParental(sourceState: SourceState, settings: AppSettings): SourceState {
+        if (!settings.parentalLockEnabled) return sourceState
+        val visible = sourceState.channels.filterNot { ParentalControl.isAdultChannel(it) }
+        return if (visible.size == sourceState.channels.size) {
+            sourceState
+        } else {
+            sourceState.copy(channels = visible)
+        }
+    }
+
     fun consumeToast() {
         _ui.update { it.copy(draft = it.draft.copy(toast = null)) }
     }
@@ -497,6 +558,118 @@ class JarvisViewModel(
 
     fun ensureEpg(channel: Channel? = null) {
         epg?.request(channel)
+    }
+
+    fun toggleReminder(channel: Channel, program: EpgProgram) {
+        if (program.startMs <= System.currentTimeMillis()) {
+            showToast(AppMessages.t("This program has already started.", "Această emisiune a început deja."))
+            return
+        }
+        val reminder = EpgReminder(
+            id = EpgReminder.idFor(channel.id, program.startMs),
+            channelId = channel.id,
+            channelName = channel.name,
+            programTitle = program.title,
+            startMs = program.startMs,
+        )
+        val hadReminder = _ui.value.settings.hasReminder(channel.id, program.startMs)
+        updateSettings { it.withReminder(reminder) }
+        showToast(
+            if (hadReminder) {
+                AppMessages.t("Reminder removed.", "Memento șters.")
+            } else {
+                AppMessages.t("Reminder set.", "Memento setat.")
+            },
+        )
+    }
+
+    fun refreshPlaylist(silent: Boolean = false) {
+        if (_ui.value.refreshingPlaylist) return
+        if (_ui.value.source.source == null) {
+            if (!silent) showToast(AppMessages.t("There is no active playlist.", "Nu există o listă activă."))
+            return
+        }
+        JarvisLog.i("UI refreshPlaylist start silent=$silent")
+        _ui.update { it.copy(refreshingPlaylist = true) }
+        viewModelScope.launch {
+            val result = repo.refreshActive()
+            val now = System.currentTimeMillis()
+            _ui.update { it.copy(refreshingPlaylist = false) }
+            result.onSuccess {
+                updateSettings { it.copy(lastPlaylistRefreshAtMs = now) }
+                if (!silent) showToast(AppMessages.t("Playlist updated.", "Lista a fost actualizată."))
+            }.onFailure { error ->
+                if (!silent) {
+                    showToast(
+                        error.message ?: AppMessages.t("Playlist update failed.", "Actualizarea listei a eșuat."),
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshEpg() {
+        val controller = epg ?: return
+        if (_ui.value.refreshingEpg) return
+        JarvisLog.i("UI refreshEpg start")
+        _ui.update { it.copy(refreshingEpg = true) }
+        viewModelScope.launch {
+            val job = controller.refresh()
+            if (job != null) runCatching { job.join() }
+            val now = System.currentTimeMillis()
+            _ui.update { it.copy(refreshingEpg = false) }
+            updateSettings { it.copy(lastEpgRefreshAtMs = now) }
+            showToast(AppMessages.t("EPG refreshed.", "EPG a fost actualizat."))
+        }
+    }
+
+    suspend fun createBackup(passphrase: String): Result<ByteArray> {
+        _ui.update { it.copy(backupBusy = true) }
+        return try {
+            val payload = repo.buildBackup(_ui.value.settings)
+            val bytes = withContext(Dispatchers.Default) {
+                BackupCodec.encode(payload, passphrase)
+            }
+            JarvisLog.i("UI backup created bytes=${bytes.size}")
+            Result.success(bytes)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.e("UI backup create failed", error)
+            Result.failure(error)
+        } finally {
+            _ui.update { it.copy(backupBusy = false) }
+        }
+    }
+
+    suspend fun restoreBackup(bytes: ByteArray, passphrase: String): Result<Unit> {
+        _ui.update { it.copy(backupBusy = true) }
+        return try {
+            val payload = withContext(Dispatchers.Default) {
+                BackupCodec.decode(bytes, passphrase)
+            }
+            val result = repo.restoreBackup(payload)
+            result.onSuccess {
+                val restoredSettings = payload.settings
+                if (restoredSettings != null) {
+                    updateSettings { current ->
+                        restoredSettings.copy(
+                            lastPlaylistRefreshAtMs = current.lastPlaylistRefreshAtMs,
+                            lastEpgRefreshAtMs = current.lastEpgRefreshAtMs,
+                        )
+                    }
+                }
+                JarvisLog.i("UI backup restored")
+            }
+            result
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.e("UI backup restore failed", error)
+            Result.failure(error)
+        } finally {
+            _ui.update { it.copy(backupBusy = false) }
+        }
     }
 
     fun clearHistory() {

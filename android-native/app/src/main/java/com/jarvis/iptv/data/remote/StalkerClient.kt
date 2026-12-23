@@ -15,6 +15,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 data class StalkerPortal(
     val root: String,
@@ -59,6 +63,14 @@ interface StalkerRemote {
         macRaw: String,
         seriesId: String,
     ): List<StalkerSeason>
+
+    suspend fun resolveArchiveLink(
+        portalRaw: String,
+        macRaw: String,
+        cmd: String,
+        startMs: Long,
+        endMs: Long,
+    ): String = throw StalkerException("Archive is not supported by this portal")
 }
 
 object StalkerUtils {
@@ -263,6 +275,76 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
                 "episodes=${seasons.sumOf { it.episodes.size }}"
         )
         return seasons
+    }
+
+    override suspend fun resolveArchiveLink(
+        portalRaw: String,
+        macRaw: String,
+        cmd: String,
+        startMs: Long,
+        endMs: Long,
+    ): String {
+        val mac = StalkerUtils.normalizeMac(macRaw)
+        val portal = StalkerUtils.normalizePortal(portalRaw)
+        if (cmd.isBlank() || cmd.length > 4096) {
+            throw StalkerException("Invalid channel command")
+        }
+        if (endMs <= startMs) {
+            throw StalkerException("Invalid archive interval")
+        }
+        val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+            timeZone = TimeZone.getDefault()
+        }
+        val start = formatter.format(Date(startMs))
+        val end = formatter.format(Date(endMs))
+        JarvisLog.i(
+            "STALKER resolveArchive start=$start end=$end portal=${UrlSafety.maskUrl(portal.root)}"
+        )
+        var lastError: StalkerException? = null
+        for (attempt in 0..1) {
+            val payload = try {
+                val token = getToken(portal, mac, force = attempt == 1)
+                portalCall(
+                    portal,
+                    mac,
+                    token,
+                    linkedMapOf(
+                        "type" to "itv",
+                        "action" to "create_link",
+                        "cmd" to cmd.trim(),
+                        "series" to "",
+                        "forced_storage" to "archive",
+                        "disable_ad" to "0",
+                        "download" to "0",
+                        "force_ch_link_check" to "0",
+                        "start" to start,
+                        "end" to end,
+                    ),
+                )
+            } catch (error: StalkerException) {
+                lastError = error
+                continue
+            }
+            val link: String? = when (payload) {
+                is JsonObject -> payload["cmd"].truthyString()
+                    ?: payload["url"].truthyString()
+                    ?: payload["link"].truthyString()
+
+                is JsonPrimitive -> if (payload.isString) payload.content.ifEmpty { null } else null
+                else -> null
+            }
+            if (link == null) {
+                lastError = StalkerException("Portal did not return a playable archive link")
+                continue
+            }
+            val linkStr = link.trim().replace(LINK_PREFIX_RE, "").trim()
+            if (!HTTP_URL_RE.containsMatchIn(linkStr)) {
+                throw StalkerException("Portal returned an archive link with an unsupported scheme")
+            }
+            JarvisLog.i("STALKER resolveArchive ok url=${UrlSafety.maskUrl(linkStr)}")
+            return linkStr
+        }
+        throw lastError ?: StalkerException("Could not resolve the archive link")
     }
 
     private fun mapSeason(item: JsonObject, index: Int): StalkerSeason? {
@@ -661,6 +743,14 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         } else {
             null
         }
+        val archiveFlag = item["tv_archive"].isTruthy() || item["has_archive"].isTruthy()
+        val archiveDays = if (kind == ChannelKind.LIVE && archiveFlag) {
+            listOf("tv_archive_duration", "archive_duration", "archive_days")
+                .firstNotNullOfOrNull { key -> asInt(item[key]).takeIf { it > 0 } }
+                ?: 1
+        } else {
+            0
+        }
         return Channel(
             id = channelId,
             name = name,
@@ -672,6 +762,7 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
             seriesId = seriesId,
             cmd = cmd,
             stalker = true,
+            archiveDays = archiveDays,
         )
     }
 

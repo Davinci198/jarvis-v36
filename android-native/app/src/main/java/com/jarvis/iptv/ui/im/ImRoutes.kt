@@ -2,6 +2,7 @@ package com.jarvis.iptv.ui.im
 
 internal enum class ImRoute {
     LIVE,
+    GUIDE,
     MOVIES,
     SERIES,
     FAVORITES,
