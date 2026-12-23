@@ -9,7 +9,8 @@ enum class VideoAspect(val key: String, val label: String) {
     FIT("FIT", "Fit"),
     FILL("FILL", "Fill"),
     ZOOM("ZOOM", "Zoom"),
-    RATIO_16_9("RATIO_16_9", "16:9");
+    RATIO_16_9("RATIO_16_9", "16:9"),
+    RATIO_4_3("RATIO_4_3", "4:3");
 
     fun next(): VideoAspect = entries[(ordinal + 1) % entries.size]
 

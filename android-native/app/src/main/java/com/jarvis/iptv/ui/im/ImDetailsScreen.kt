@@ -376,6 +376,7 @@ internal fun ImSeriesDetailScreen(
 ) {
     val rootFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
+    val seasonsState = rememberLazyListState()
     val isTv = LocalConfiguration.current.screenWidthDp >= 720
     val loadError = stringResource(R.string.guide_series_error_load)
     var state by remember(series.id) { mutableStateOf<EpisodesState>(EpisodesState.Loading) }
@@ -443,6 +444,16 @@ internal fun ImSeriesDetailScreen(
             val last = visible.lastOrNull()?.index ?: 0
             if (episodeIndex < first || episodeIndex > last) {
                 listState.scrollToItem((episodeIndex - 2).coerceAtLeast(0))
+            }
+        }
+    }
+    LaunchedEffect(zone, seasonIndex, seasons.size) {
+        if (zone == SeriesZone.SEASONS && seasons.isNotEmpty()) {
+            val visible = seasonsState.layoutInfo.visibleItemsInfo
+            val first = visible.firstOrNull()?.index ?: 0
+            val last = visible.lastOrNull()?.index ?: 0
+            if (seasonIndex < first || seasonIndex > last) {
+                seasonsState.scrollToItem((seasonIndex - 1).coerceAtLeast(0))
             }
         }
     }
@@ -568,41 +579,45 @@ internal fun ImSeriesDetailScreen(
                 Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Column(
                         modifier = Modifier
-                            .width(270.dp)
+                            .width(280.dp)
                             .fillMaxHeight(),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .width(130.dp)
-                                .height(195.dp)
-                                .clip(RoundedCornerShape(ImDimens.CardRadius))
-                                .background(ImColors.Menu)
-                                .border(1.dp, ImColors.Outline, RoundedCornerShape(ImDimens.CardRadius)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            ImLogo(
-                                logoUrl = series.logo,
-                                name = series.name,
-                                modifier = Modifier.fillMaxSize().padding(12.dp),
-                                letterSize = 34,
-                            )
+                        Row(verticalAlignment = Alignment.Top) {
+                            Box(
+                                modifier = Modifier
+                                    .width(100.dp)
+                                    .height(150.dp)
+                                    .clip(RoundedCornerShape(ImDimens.CardRadius))
+                                    .background(ImColors.Menu)
+                                    .border(1.dp, ImColors.Outline, RoundedCornerShape(ImDimens.CardRadius)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ImLogo(
+                                    logoUrl = series.logo,
+                                    name = series.name,
+                                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                                    letterSize = 26,
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = series.name,
+                                    color = ImColors.Text,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                ImChip(
+                                    text = series.group?.takeIf { it.isNotBlank() }
+                                        ?: stringResource(R.string.guide_uncategorized)
+                                )
+                            }
                         }
                         Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = series.name,
-                            color = ImColors.Text,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        ImChip(
-                            text = series.group?.takeIf { it.isNotBlank() }
-                                ?: stringResource(R.string.guide_uncategorized)
-                        )
-                        Spacer(Modifier.height(10.dp))
                         SeriesActionsRow(
                             canWatch = canWatchFirst,
                             watchLabel = if (firstEpisode != null) {
@@ -622,18 +637,31 @@ internal fun ImSeriesDetailScreen(
                             onFavorite = onToggleFavorite,
                         )
                         if (multiSeason) {
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = stringResource(R.string.im_series_seasons),
-                                color = ImColors.Text,
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.im_series_seasons),
+                                    color = ImColors.Text,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = seasons.size.toString(),
+                                    color = ImColors.TextDim,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 11.sp,
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
                             LazyColumn(
+                                state = seasonsState,
                                 modifier = Modifier.fillMaxWidth().weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 itemsIndexed(seasons, key = { _, s -> s.seasonNumber }) { index, season ->
                                     SeasonRow(
