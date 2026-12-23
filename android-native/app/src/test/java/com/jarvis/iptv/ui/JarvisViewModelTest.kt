@@ -175,15 +175,18 @@ class JarvisViewModelTest {
         var result: StalkerLoadResult = StalkerLoadResult("", "", emptyList(), emptyList())
         var error: Throwable? = null
         val loadCalls = mutableListOf<Pair<String, String>>()
+        val loadSerials = mutableListOf<String?>()
         var seasons: List<StalkerSeason> = emptyList()
 
         override suspend fun load(
             portalRaw: String,
             macRaw: String,
             onProgress: (String, String?) -> Unit,
+            serial: String?,
         ): StalkerLoadResult {
             events?.add("stalker.load")
             loadCalls += portalRaw to macRaw
+            loadSerials += serial
             error?.let { throw it }
             return result
         }
@@ -459,6 +462,87 @@ class JarvisViewModelTest {
         runCurrent()
 
         assertEquals("Digi", storage.savedDrafts.last().listName)
+    }
+
+    @Test
+    fun stalkerSerialIsPrefilledPersistedAndSubmitted() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val storedDraft = FormDraft(
+            mode = SourceMode.STALKER,
+            portal = portal,
+            mac = mac,
+            serial = "7ad8a00bf1039",
+        )
+        val storage = FakeStorage(
+            PersistedData(null, emptyList(), emptySet(), storedDraft),
+        )
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = portal,
+                mac = mac,
+                channels = listOf(
+                    Channel(
+                        id = "stalker-live-1",
+                        name = "One",
+                        kind = ChannelKind.LIVE,
+                        cmd = "create_link x",
+                        stalker = true,
+                    ),
+                ),
+                warnings = emptyList(),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        assertEquals("7ad8a00bf1039", vm.ui.value.draft.serial)
+
+        vm.onSerialChange("bad serial!")
+        vm.submit()
+        advanceUntilIdle()
+        assertTrue(vm.ui.value.draft.toast.orEmpty().contains("Număr de serie invalid"))
+        assertTrue(stalker.loadCalls.isEmpty())
+
+        vm.onSerialChange("7ad8a00bf1039")
+        advanceTimeBy(301)
+        runCurrent()
+        assertEquals("7ad8a00bf1039", storage.savedDrafts.last().serial)
+        vm.submit()
+        advanceUntilIdle()
+
+        val source = vm.ui.value.source.source as SourceConfig.Stalker
+        assertEquals("7AD8A00BF1039", source.serial)
+        assertEquals(listOf<String?>("7AD8A00BF1039"), stalker.loadSerials)
+    }
+
+    @Test
+    fun moveSavedListDelegatesToRepository() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one" }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.onM3uUrlChange("http://example.com/a.m3u")
+        vm.onListNameChange("A")
+        vm.submit()
+        advanceUntilIdle()
+        vm.onM3uUrlChange("http://example.com/b.m3u")
+        vm.onListNameChange("B")
+        vm.submit()
+        advanceUntilIdle()
+        val second = vm.ui.value.source.savedLists.first { it.name == "B" }
+
+        vm.moveSavedList(second.id, -1)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("B", "A"),
+            vm.ui.value.source.savedLists.map { it.name },
+        )
+        assertEquals(listOf("B", "A"), storage.data.savedLists.map { it.name })
     }
 
     @Test

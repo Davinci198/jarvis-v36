@@ -94,6 +94,46 @@ class StalkerClientTest {
     }
 
     @Test
+    fun normalizeSerialAndUsesCustomSnInProfile() = runBlocking {
+        assertNull(StalkerUtils.normalizeSerial(null))
+        assertNull(StalkerUtils.normalizeSerial("  "))
+        assertEquals("7AD8A00BF1039", StalkerUtils.normalizeSerial(" 7ad8a00bf1039 "))
+        for (bad in listOf("abc", "abc!", "a".repeat(33), "AB CD")) {
+            assertStalkerException("normalizeSerial('$bad')") { StalkerUtils.normalizeSerial(bad) }
+        }
+        val (sn, deviceId, deviceId2) = StalkerUtils.deviceIds("00:1A:79:AA:BB:CC", "7ad8a00bf1039")
+        assertEquals("7AD8A00BF1039", sn)
+        assertEquals("21DA59C248805FDF0F36FA2C4CA4569E10D1F80268D8104C7AF8BB776D657ED8", deviceId)
+        assertEquals("645EFE5805AEBB53E341CC6100EA837CF16D12979628121A99341A9132DA08FC", deviceId2)
+
+        var profileSn: String? = null
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl ?: return MockResponse().setResponseCode(400)
+                val stype = url.queryParameter("type")
+                val action = url.queryParameter("action")
+                return when {
+                    stype == "stb" && action == "handshake" ->
+                        json("""{"js":{"token":"TOKEN123"}}""")
+                    stype == "stb" && action == "get_profile" -> {
+                        profileSn = url.queryParameter("sn")
+                        json("""{"js":{"id":"42","status":"Active","blocked":"0"}}""")
+                    }
+                    else -> json("""{"js":[]}""")
+                }
+            }
+        }
+        val base = server.url("/").toString().trimEnd('/')
+        val result = StalkerClient(HttpFetcher()).load(
+            "$base/c/",
+            "00-1A-79-AA-BB-CC",
+            serial = "7ad8a00bf1039",
+        )
+        assertEquals("7AD8A00BF1039", profileSn)
+        assertEquals("00:1A:79:AA:BB:CC", result.mac)
+    }
+
+    @Test
     fun normalizePortalStripsKnownSuffixes() {
         val cases = listOf(
             "portal.test:8080" to "http://portal.test:8080",

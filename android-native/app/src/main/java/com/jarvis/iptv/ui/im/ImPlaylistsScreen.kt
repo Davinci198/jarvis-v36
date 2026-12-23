@@ -27,12 +27,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -52,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -82,6 +86,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val IM_MAC_REGEX = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
+private val IM_SERIAL_REGEX = Regex("^[A-Za-z0-9]{4,32}$")
 private const val IM_TOAST_MS = 2600L
 
 private const val VIEW_MANAGER = 0
@@ -180,6 +185,7 @@ internal fun ImPlaylistsScreen(
                 onPasswordChange = viewModel::onPasswordChange,
                 onPortalChange = viewModel::onPortalChange,
                 onMacChange = viewModel::onMacChange,
+                onSerialChange = viewModel::onSerialChange,
                 onPickFile = launchPicker,
             )
         } else {
@@ -191,6 +197,7 @@ internal fun ImPlaylistsScreen(
                 onSaveCurrent = viewModel::saveCurrentList,
                 onActivate = viewModel::activateSavedList,
                 onDelete = viewModel::deleteSavedList,
+                onMove = viewModel::moveSavedList,
                 onPurge = viewModel::clearSource,
                 onAdd = { view = VIEW_ADD },
             )
@@ -207,6 +214,7 @@ private fun PlaylistManagerView(
     onSaveCurrent: () -> Unit,
     onActivate: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onMove: (String, Int) -> Unit,
     onPurge: () -> Unit,
     onAdd: () -> Unit,
 ) {
@@ -275,6 +283,7 @@ private fun PlaylistManagerView(
                     onSaveCurrent = onSaveCurrent,
                     onActivate = onActivate,
                     onDelete = onDelete,
+                    onMove = onMove,
                     onAdd = onAdd,
                     showCacheCard = false,
                     onPurge = onPurge,
@@ -334,6 +343,7 @@ private fun PlaylistManagerView(
                 onSaveCurrent = onSaveCurrent,
                 onActivate = onActivate,
                 onDelete = onDelete,
+                onMove = onMove,
                 onAdd = onAdd,
                 showCacheCard = true,
                 onPurge = onPurge,
@@ -399,6 +409,7 @@ private fun ManagerListPane(
     onSaveCurrent: () -> Unit,
     onActivate: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onMove: (String, Int) -> Unit,
     onAdd: () -> Unit,
     showCacheCard: Boolean,
     onPurge: () -> Unit,
@@ -412,17 +423,44 @@ private fun ManagerListPane(
         stringResource(R.string.settings_save_named, trimmedName.take(28))
     }
     val canSave = activeSource != null && source.channels.isNotEmpty() && !busy
+    val reorderable = saved.size >= 2
+    var reorderMode by rememberSaveable { mutableStateOf(false) }
+    val reordering = reorderMode && reorderable
     val totalRows = saved.size + if (unsavedActive) 1 else 0
 
     Column(modifier = modifier) {
-        PlaylistPillButton(
-            label = saveLabel,
-            onClick = onSaveCurrent,
-            enabled = canSave,
-            modifier = Modifier.fillMaxWidth(),
-            height = 50.dp,
-        )
-        Spacer(Modifier.height(14.dp))
+        if (reorderable) {
+            PlaylistPillButton(
+                label = if (reordering) {
+                    stringResource(R.string.im_reorder_done)
+                } else {
+                    stringResource(R.string.im_reorder_lists)
+                },
+                onClick = { reorderMode = !reorderMode },
+                selected = reordering,
+                modifier = Modifier.fillMaxWidth(),
+                height = 50.dp,
+                leadingIcon = { tint ->
+                    Icon(
+                        painter = painterResource(R.drawable.ic_reorder_im),
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+        if (!reordering && unsavedActive) {
+            PlaylistPillButton(
+                label = saveLabel,
+                onClick = onSaveCurrent,
+                enabled = canSave,
+                modifier = Modifier.fillMaxWidth(),
+                height = 50.dp,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = stringResource(R.string.im_all_lists, totalRows),
@@ -441,7 +479,19 @@ private fun ManagerListPane(
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
+        if (reordering) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.im_reorder_hint),
+                color = Color(0xCCFFFFFF),
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+        } else {
+            Spacer(Modifier.height(14.dp))
+        }
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
@@ -449,7 +499,7 @@ private fun ManagerListPane(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 8.dp),
         ) {
-            if (showCacheCard && activeSource != null) {
+            if (!reordering && showCacheCard && activeSource != null) {
                 item(key = "cache") {
                     PlaylistCacheCard(
                         ui = ui,
@@ -506,19 +556,36 @@ private fun ManagerListPane(
                     }
                 }
             }
-            items(saved, key = { it.id }) { list ->
-                val isActive = activeSource != null &&
-                    list.source.sourceId == activeSource.sourceId
-                PlaylistRow(
-                    name = list.name,
-                    subtitle = savedSubtitle(list),
-                    active = isActive,
-                    expanded = expandedId == list.id,
-                    onClick = { onToggleExpand(list.id) },
-                    onActivate = if (isActive) null else ({ onActivate(list.id) }),
-                    onDelete = { onDelete(list.id) },
-                    busy = busy,
-                )
+            if (reordering) {
+                itemsIndexed(saved, key = { _, list -> list.id }) { index, list ->
+                    val isActive = activeSource != null &&
+                        list.source.sourceId == activeSource.sourceId
+                    PlaylistReorderRow(
+                        name = list.name,
+                        subtitle = savedSubtitle(list),
+                        active = isActive,
+                        canMoveUp = index > 0,
+                        canMoveDown = index < saved.lastIndex,
+                        busy = busy,
+                        onMoveUp = { onMove(list.id, -1) },
+                        onMoveDown = { onMove(list.id, 1) },
+                    )
+                }
+            } else {
+                items(saved, key = { it.id }) { list ->
+                    val isActive = activeSource != null &&
+                        list.source.sourceId == activeSource.sourceId
+                    PlaylistRow(
+                        name = list.name,
+                        subtitle = savedSubtitle(list),
+                        active = isActive,
+                        expanded = expandedId == list.id,
+                        onClick = { onToggleExpand(list.id) },
+                        onActivate = if (isActive) null else ({ onActivate(list.id) }),
+                        onDelete = { onDelete(list.id) },
+                        busy = busy,
+                    )
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -666,6 +733,150 @@ private fun PlaylistRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlaylistReorderRow(
+    name: String,
+    subtitle: String,
+    active: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    busy: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+) {
+    val shape = RoundedCornerShape(30.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clip(shape)
+            .background(PlaylistGlass)
+            .border(1.dp, PlaylistGlassBorder, shape)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(Color(0x26FFFFFF))
+                .border(1.dp, PlaylistGlassBorder, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_playlist),
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(17.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = name,
+                    color = Color.White,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (active) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.im_list_active),
+                        color = PlaylistFocusText,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(PlaylistCyan)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = Color(0xFFFFFFFF).copy(alpha = 0.75f),
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PlaylistMoveButton(
+                icon = Icons.Filled.KeyboardArrowUp,
+                description = stringResource(R.string.im_move_up),
+                enabled = canMoveUp && !busy,
+                onClick = onMoveUp,
+            )
+            PlaylistMoveButton(
+                icon = Icons.Filled.KeyboardArrowDown,
+                description = stringResource(R.string.im_move_down),
+                enabled = canMoveDown && !busy,
+                onClick = onMoveDown,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistMoveButton(
+    icon: ImageVector,
+    description: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(
+                when {
+                    !enabled -> Color(0x14FFFFFF)
+                    focused -> PlaylistFocusBg
+                    else -> PlaylistGlass
+                },
+            )
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = when {
+                    focused -> PlaylistCyan
+                    enabled -> PlaylistGlassBorder
+                    else -> Color(0x33FFFFFF)
+                },
+                shape = CircleShape,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = when {
+                !enabled -> Color(0x4DFFFFFF)
+                focused -> PlaylistFocusText
+                else -> Color.White
+            },
+            modifier = Modifier.size(24.dp),
+        )
     }
 }
 
@@ -818,12 +1029,14 @@ private fun AddPlaylistView(
     onPasswordChange: (String) -> Unit,
     onPortalChange: (String) -> Unit,
     onMacChange: (String) -> Unit,
+    onSerialChange: (String) -> Unit,
     onPickFile: () -> Unit,
 ) {
     val draft = ui.draft
     val title = stringResource(R.string.im_add_playlist_title)
     val m3uMacInvalid = draft.m3uMac.isNotBlank() && !IM_MAC_REGEX.matches(draft.m3uMac.trim())
     val stalkerMacInvalid = draft.mac.isNotBlank() && !IM_MAC_REGEX.matches(draft.mac.trim())
+    val stalkerSerialInvalid = draft.serial.isNotBlank() && !IM_SERIAL_REGEX.matches(draft.serial.trim())
 
     Column(modifier = Modifier.fillMaxSize()) {
         PlaylistAddHeader(title = title, isWide = isWide, onBack = onBack)
@@ -849,6 +1062,7 @@ private fun AddPlaylistView(
                     fileToast = fileToast,
                     m3uMacInvalid = m3uMacInvalid,
                     stalkerMacInvalid = stalkerMacInvalid,
+                    stalkerSerialInvalid = stalkerSerialInvalid,
                     showLocalImport = false,
                     onSubmit = onSubmit,
                     onListNameChange = onListNameChange,
@@ -860,6 +1074,7 @@ private fun AddPlaylistView(
                     onPasswordChange = onPasswordChange,
                     onPortalChange = onPortalChange,
                     onMacChange = onMacChange,
+                    onSerialChange = onSerialChange,
                     onPickFile = onPickFile,
                     modifier = Modifier
                         .weight(0.60f)
@@ -874,6 +1089,7 @@ private fun AddPlaylistView(
                 fileToast = fileToast,
                 m3uMacInvalid = m3uMacInvalid,
                 stalkerMacInvalid = stalkerMacInvalid,
+                stalkerSerialInvalid = stalkerSerialInvalid,
                 showLocalImport = true,
                 onSubmit = onSubmit,
                 onListNameChange = onListNameChange,
@@ -885,6 +1101,7 @@ private fun AddPlaylistView(
                 onPasswordChange = onPasswordChange,
                 onPortalChange = onPortalChange,
                 onMacChange = onMacChange,
+                onSerialChange = onSerialChange,
                 onPickFile = onPickFile,
                 modifier = Modifier
                     .fillMaxSize()
@@ -1012,6 +1229,7 @@ private fun AddFormPane(
     fileToast: String?,
     m3uMacInvalid: Boolean,
     stalkerMacInvalid: Boolean,
+    stalkerSerialInvalid: Boolean,
     showLocalImport: Boolean,
     onSubmit: () -> Unit,
     onListNameChange: (String) -> Unit,
@@ -1023,6 +1241,7 @@ private fun AddFormPane(
     onPasswordChange: (String) -> Unit,
     onPortalChange: (String) -> Unit,
     onMacChange: (String) -> Unit,
+    onSerialChange: (String) -> Unit,
     onPickFile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1037,7 +1256,7 @@ private fun AddFormPane(
     val submitEnabled = draft.formReady && !busy && when (draft.mode) {
         SourceMode.M3U_URL -> !m3uMacInvalid
         SourceMode.XTREAM -> true
-        SourceMode.STALKER -> !stalkerMacInvalid
+        SourceMode.STALKER -> !stalkerMacInvalid && !stalkerSerialInvalid
     }
 
     Column(modifier = modifier) {
@@ -1200,11 +1419,24 @@ private fun AddFormPane(
                             isError = stalkerMacInvalid,
                         )
                     }
+                    item(key = "stalker_serial") {
+                        PlaylistField(
+                            label = stringResource(R.string.im_playlist_field_serial),
+                            value = draft.serial,
+                            onValueChange = { onSerialChange(it.take(32)) },
+                            placeholder = "7AD8A00BF1039",
+                            capitalization = KeyboardCapitalization.Characters,
+                            isError = stalkerSerialInvalid,
+                        )
+                    }
                     item(key = "stalker_hint") {
-                        if (stalkerMacInvalid) {
-                            PlaylistHint(macInvalidText, error = true)
-                        } else {
-                            PlaylistHint(stringResource(R.string.im_playlist_stalker_hint))
+                        when {
+                            stalkerMacInvalid -> PlaylistHint(macInvalidText, error = true)
+                            stalkerSerialInvalid -> PlaylistHint(
+                                stringResource(R.string.im_playlist_serial_invalid),
+                                error = true,
+                            )
+                            else -> PlaylistHint(stringResource(R.string.im_playlist_stalker_hint))
                         }
                     }
                 }
@@ -1432,6 +1664,7 @@ private fun PlaylistPillButton(
     enabled: Boolean = true,
     height: Dp = 50.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
+    leadingIcon: (@Composable (Color) -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
@@ -1471,6 +1704,10 @@ private fun PlaylistPillButton(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
+        leadingIcon?.let { icon ->
+            icon(fg)
+            Spacer(Modifier.width(8.dp))
+        }
         Text(
             text = label,
             color = fg,

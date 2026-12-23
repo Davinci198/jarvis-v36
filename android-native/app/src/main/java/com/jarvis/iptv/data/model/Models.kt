@@ -62,6 +62,7 @@ sealed interface SourceConfig {
         val portal: String,
         val mac: String,
         override val sourceId: String,
+        val serial: String? = null,
     ) : SourceConfig
 }
 
@@ -87,6 +88,7 @@ data class FormDraft(
     val password: String = "",
     val portal: String = "",
     val mac: String = "",
+    val serial: String = "",
     val listName: String = "",
 )
 
