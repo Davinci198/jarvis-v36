@@ -321,7 +321,6 @@ class EpgController(
                 mac = source.mac,
                 channelId = target.id,
                 nowMs = clock(),
-                serial = source.serial,
             )
             synchronized(lock) { stalkerFailures.remove(target.id) }
             applyStalker(current.sourceId, target.id, programs, gen)

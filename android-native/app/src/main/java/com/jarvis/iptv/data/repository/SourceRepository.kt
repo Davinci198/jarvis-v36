@@ -207,18 +207,11 @@ class SourceRepository(
         LoadedSource(source, loaded.channels, groups)
     }
 
-    suspend fun loadStalker(
-        portal: String,
-        mac: String,
-        listName: String? = null,
-        serial: String? = null,
-    ): Result<Unit> = persistLoad("stalker", listName) {
-        val normalizedSerial = StalkerUtils.normalizeSerial(serial)
+    suspend fun loadStalker(portal: String, mac: String, listName: String? = null): Result<Unit> = persistLoad("stalker", listName) {
         JarvisLog.i(
-            "REPO loadStalker start portal=${UrlSafety.maskUrl(portal)} " +
-                "mac=${UrlSafety.maskMac(mac)} serialSet=${normalizedSerial != null}"
+            "REPO loadStalker start portal=${UrlSafety.maskUrl(portal)} mac=${UrlSafety.maskMac(mac)}"
         )
-        val loaded = stalker.load(portal, mac, serial = normalizedSerial)
+        val loaded = stalker.load(portal, mac)
         JarvisLog.i("REPO loadStalker parsed channels=${loaded.channels.size} warnings=${loaded.warnings.size}")
         if (loaded.channels.isEmpty()) {
             val warning = loaded.warnings.firstOrNull()
@@ -234,7 +227,6 @@ class SourceRepository(
             portal = loaded.portal.ifBlank { portal },
             mac = loaded.mac.ifBlank { StalkerUtils.normalizeMac(mac) },
             sourceId = newSourceId("stalker"),
-            serial = normalizedSerial,
         )
         val groups = if (loaded.groups.isEmpty()) deriveProviderGroups(loaded.channels) else loaded.groups
         LoadedSource(source, loaded.channels, groups)
@@ -537,7 +529,7 @@ class SourceRepository(
                 }
 
                 is SourceConfig.Stalker -> {
-                    val result = stalker.load(source.portal, source.mac, serial = source.serial)
+                    val result = stalker.load(source.portal, source.mac)
                     if (result.channels.isEmpty()) {
                         val warning = result.warnings.firstOrNull()
                         throw IllegalStateException(
