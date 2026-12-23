@@ -529,7 +529,10 @@ class JarvisViewModel(
         JarvisLog.i(
             "UI settings updated buffer=${updated.bufferMs} aspect=${updated.aspectMode} " +
                 "autoplay=${updated.autoplayNext} reconnect=${updated.autoReconnect} " +
-                "parental=${updated.parentalLockEnabled} reminders=${updated.reminders.size}"
+                "parental=${updated.parentalLockEnabled} reminders=${updated.reminders.size} " +
+                "groups=live:${updated.liveGroup.ifBlank { "-" }} " +
+                "movies:${updated.moviesGroup.ifBlank { "-" }} " +
+                "series:${updated.seriesGroup.ifBlank { "-" }}"
         )
     }
 
