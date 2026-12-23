@@ -64,6 +64,9 @@ class BackupCodecTest {
             settings = AppSettings(
                 bufferMs = 60_000,
                 aspectMode = VideoAspect.ZOOM.key,
+                liveGroup = "News",
+                moviesGroup = "Filme",
+                seriesGroup = "Seriale",
                 autoplayNext = false,
                 autoReconnect = false,
                 backHidesControlsFirst = false,

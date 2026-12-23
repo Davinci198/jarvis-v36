@@ -146,8 +146,10 @@ internal fun ImBrowseScreen(
 
     val focusedItem = filtered.getOrNull(gridIndex)
 
-    LaunchedEffect(selectedGroup, kind) {
-        if (kind != null && activeGroup !in groups) onGroupSelected(ChannelFilters.ALL)
+    LaunchedEffect(selectedGroup, activeGroup, ui.source.hydrated, kind, groups) {
+        if (kind != null && ui.source.hydrated && activeGroup !in groups) {
+            onGroupSelected(ChannelFilters.ALL)
+        }
     }
     LaunchedEffect(filtered.size, selectedGroup, kind) {
         gridIndex = 0

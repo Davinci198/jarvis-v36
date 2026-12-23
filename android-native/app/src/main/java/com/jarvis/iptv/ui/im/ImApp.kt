@@ -41,7 +41,12 @@ fun ImApp(viewModel: JarvisViewModel) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     var routeName by rememberSaveable { mutableStateOf(ImRoute.LIVE.name) }
     val route = ImRoute.entries.firstOrNull { it.name == routeName } ?: ImRoute.LIVE
-    var activeGroup by rememberSaveable { mutableStateOf(ChannelFilters.ALL) }
+    val activeGroup = when (route) {
+        ImRoute.LIVE -> ui.settings.liveGroup
+        ImRoute.MOVIES -> ui.settings.moviesGroup
+        ImRoute.SERIES -> ui.settings.seriesGroup
+        else -> ""
+    }.ifBlank { ChannelFilters.ALL }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var detailChannel by remember { mutableStateOf<Channel?>(null) }
     var seriesDetail by remember { mutableStateOf<Channel?>(null) }
@@ -109,10 +114,21 @@ fun ImApp(viewModel: JarvisViewModel) {
         playerOpen = true
     }
 
+    fun selectGroup(group: String) {
+        val normalized = if (group == ChannelFilters.ALL) "" else group
+        viewModel.updateSettings { settings ->
+            when (route) {
+                ImRoute.LIVE -> settings.copy(liveGroup = normalized)
+                ImRoute.MOVIES -> settings.copy(moviesGroup = normalized)
+                ImRoute.SERIES -> settings.copy(seriesGroup = normalized)
+                else -> settings
+            }
+        }
+    }
+
     fun switchRoute(target: ImRoute) {
         quickSeries = null
         if (target != route) {
-            activeGroup = ChannelFilters.ALL
             routeName = target.name
         }
     }
@@ -134,7 +150,6 @@ fun ImApp(viewModel: JarvisViewModel) {
             detailChannel != null -> detailChannel = null
             seriesDetail != null -> seriesDetail = null
             route != ImRoute.LIVE -> {
-                activeGroup = ChannelFilters.ALL
                 routeName = ImRoute.LIVE.name
             }
         }
@@ -214,7 +229,7 @@ fun ImApp(viewModel: JarvisViewModel) {
             route == ImRoute.LIVE -> ImLiveTvScreen(
                 ui = ui,
                 activeGroup = activeGroup,
-                onGroupSelected = { activeGroup = it },
+                onGroupSelected = { group -> selectGroup(group) },
                 onOpenMenu = { openMenu() },
                 onOpenSearch = { routeName = ImRoute.SEARCH.name },
                 onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
@@ -241,7 +256,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 kind = ChannelKind.VOD,
                 ui = ui,
                 activeGroup = activeGroup,
-                onGroupSelected = { activeGroup = it },
+                onGroupSelected = { group -> selectGroup(group) },
                 onOpenMenu = { openMenu() },
                 onOpenSearch = { routeName = ImRoute.SEARCH.name },
                 onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
@@ -257,7 +272,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 kind = ChannelKind.SERIES,
                 ui = ui,
                 activeGroup = activeGroup,
-                onGroupSelected = { activeGroup = it },
+                onGroupSelected = { group -> selectGroup(group) },
                 onOpenMenu = { openMenu() },
                 onOpenSearch = { routeName = ImRoute.SEARCH.name },
                 onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
@@ -276,7 +291,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 kind = null,
                 ui = ui,
                 activeGroup = activeGroup,
-                onGroupSelected = { activeGroup = it },
+                onGroupSelected = { group -> selectGroup(group) },
                 onOpenMenu = { openMenu() },
                 onOpenSearch = { routeName = ImRoute.SEARCH.name },
                 onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
@@ -350,7 +365,6 @@ fun ImApp(viewModel: JarvisViewModel) {
                     if (settingsLocked) {
                         settingsPinOpen = true
                     } else if (selected != route) {
-                        activeGroup = ChannelFilters.ALL
                         routeName = selected.name
                     }
                 },
@@ -361,7 +375,6 @@ fun ImApp(viewModel: JarvisViewModel) {
                     if (ui.source.source == null || !ui.draft.formReady) {
                         routeName = ImRoute.PLAYLISTS.name
                     } else {
-                        activeGroup = ChannelFilters.ALL
                         routeName = ImRoute.LIVE.name
                         viewModel.refreshPlaylist()
                     }
@@ -387,7 +400,6 @@ fun ImApp(viewModel: JarvisViewModel) {
                     if (ParentalControl.verifyPin(pin, ui.settings.parentalPinHash)) {
                         settingsUnlocked = true
                         settingsPinOpen = false
-                        activeGroup = ChannelFilters.ALL
                         routeName = ImRoute.SETTINGS.name
                         true
                     } else {

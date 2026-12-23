@@ -37,6 +37,9 @@ data class EpgReminder(
 data class AppSettings(
     val bufferMs: Int = DEFAULT_BUFFER_MS,
     val aspectMode: String = VideoAspect.FIT.key,
+    val liveGroup: String = "",
+    val moviesGroup: String = "",
+    val seriesGroup: String = "",
     val autoplayNext: Boolean = true,
     val autoReconnect: Boolean = true,
     val backHidesControlsFirst: Boolean = true,

@@ -139,11 +139,11 @@ internal fun ImLiveTvScreen(
             focusedProgIndex = -1
         }
     }
-    LaunchedEffect(selectedGroup) {
+    LaunchedEffect(selectedGroup, activeGroup, ui.source.hydrated) {
         focusedIndex = 0
         focusedProgIndex = -1
         focusZone = GuideZone.ROWS
-        if (selectedGroup != activeGroup) onGroupSelected(selectedGroup)
+        if (selectedGroup != activeGroup && ui.source.hydrated) onGroupSelected(selectedGroup)
     }
     val focusedChannel = filtered.getOrNull(focusedIndex)
     LaunchedEffect(focusedChannel?.id) {
