@@ -1242,8 +1242,8 @@ class SourceRepositoryTest {
         assertEquals(listOf("C", "A", "B"), repo.state.value.savedLists.map { it.name })
 
         val writesBeforeNoop = storage.savedListsWrites.size
-        assertTrue(repo.moveSavedList(ids[1], -1).isSuccess)
-        assertTrue(repo.moveSavedList(ids[2], 1).isSuccess)
+        assertTrue(repo.moveSavedList(ids[2], -1).isSuccess)
+        assertTrue(repo.moveSavedList(ids[1], 1).isSuccess)
         assertEquals(writesBeforeNoop, storage.savedListsWrites.size)
         assertEquals(listOf("C", "A", "B"), repo.state.value.savedLists.map { it.name })
 

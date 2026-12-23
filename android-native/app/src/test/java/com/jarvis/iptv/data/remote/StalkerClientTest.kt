@@ -106,7 +106,7 @@ class StalkerClientTest {
         assertEquals("21DA59C248805FDF0F36FA2C4CA4569E10D1F80268D8104C7AF8BB776D657ED8", deviceId)
         assertEquals("645EFE5805AEBB53E341CC6100EA837CF16D12979628121A99341A9132DA08FC", deviceId2)
 
-        var profileSn: String? = null
+        val profileSn = AtomicReference<String?>()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val url = request.requestUrl ?: return MockResponse().setResponseCode(400)
@@ -116,7 +116,7 @@ class StalkerClientTest {
                     stype == "stb" && action == "handshake" ->
                         json("""{"js":{"token":"TOKEN123"}}""")
                     stype == "stb" && action == "get_profile" -> {
-                        profileSn = url.queryParameter("sn")
+                        profileSn.set(url.queryParameter("sn"))
                         json("""{"js":{"id":"42","status":"Active","blocked":"0"}}""")
                     }
                     else -> json("""{"js":[]}""")
@@ -129,7 +129,7 @@ class StalkerClientTest {
             "00-1A-79-AA-BB-CC",
             serial = "7ad8a00bf1039",
         )
-        assertEquals("7AD8A00BF1039", profileSn)
+        assertEquals("7AD8A00BF1039", profileSn.get())
         assertEquals("00:1A:79:AA:BB:CC", result.mac)
     }
 
