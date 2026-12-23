@@ -47,8 +47,8 @@ interface StalkerRemote {
     suspend fun load(
         portalRaw: String,
         macRaw: String,
-        onProgress: (String, String?) -> Unit = { _, _ -> },
         serial: String? = null,
+        onProgress: (String, String?) -> Unit = { _, _ -> },
     ): StalkerLoadResult
 
     suspend fun resolveLink(
@@ -151,8 +151,8 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
     override suspend fun load(
         portalRaw: String,
         macRaw: String,
-        onProgress: (String, String?) -> Unit,
         serial: String?,
+        onProgress: (String, String?) -> Unit,
     ): StalkerLoadResult {
         val mac = StalkerUtils.normalizeMac(macRaw)
         val portal = StalkerUtils.normalizePortal(portalRaw)

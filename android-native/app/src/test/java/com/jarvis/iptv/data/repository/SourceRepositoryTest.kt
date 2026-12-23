@@ -186,8 +186,8 @@ class SourceRepositoryTest {
         override suspend fun load(
             portalRaw: String,
             macRaw: String,
-            onProgress: (String, String?) -> Unit,
             serial: String?,
+            onProgress: (String, String?) -> Unit,
         ): StalkerLoadResult {
             loadCalls += portalRaw to macRaw
             loadSerials += serial
