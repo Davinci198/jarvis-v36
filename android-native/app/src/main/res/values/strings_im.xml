@@ -120,14 +120,12 @@
     <string name="im_playlist_field_name">Playlist name</string>
     <string name="im_playlist_field_url">Playlist URL / server</string>
     <string name="im_playlist_field_mac">MAC address</string>
-    <string name="im_playlist_field_serial">Serial number (optional)</string>
     <string name="im_playlist_field_mac_optional">MAC address (optional)</string>
     <string name="im_playlist_field_user">Username</string>
     <string name="im_playlist_field_pass">Password</string>
     <string name="im_playlist_name_hint">Optional. The list is saved automatically with this name.</string>
     <string name="im_playlist_mac_hint">Complete only for M3U with MAC (portal/MAG).</string>
-    <string name="im_playlist_stalker_hint">The MAG/Stalker portal authenticates with the MAC address. The serial number is optional.</string>
-    <string name="im_playlist_serial_invalid">Invalid serial number (4-32 letters or digits).</string>
+    <string name="im_playlist_stalker_hint">The MAG/Stalker portal authenticates with the MAC address.</string>
     <string name="im_playlist_kind_m3u">M3U list</string>
     <string name="im_playlist_kind_m3u_file">Local M3U file</string>
     <string name="im_playlist_kind_xtream">Xtream</string>

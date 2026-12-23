@@ -43,7 +43,7 @@ class JarvisViewModel(
     private val settingsStore: AppSettingsStore? = null,
 ) : ViewModel() {
     private enum class DraftField {
-        MODE, M3U_URL, M3U_MAC, HOST, USERNAME, PASSWORD, PORTAL, MAC, SERIAL, LIST_NAME,
+        MODE, M3U_URL, M3U_MAC, HOST, USERNAME, PASSWORD, PORTAL, MAC, LIST_NAME,
     }
 
     private val _ui = MutableStateFlow(
@@ -156,11 +156,6 @@ class JarvisViewModel(
         updateDraft { it.copy(mac = v) }
     }
 
-    fun onSerialChange(v: String) {
-        markTouched(DraftField.SERIAL)
-        updateDraft { it.copy(serial = v.take(32)) }
-    }
-
     fun onListNameChange(v: String) {
         markTouched(DraftField.LIST_NAME)
         updateDraft { it.copy(listName = v.take(60)) }
@@ -205,16 +200,11 @@ class JarvisViewModel(
                 SourceMode.STALKER -> {
                     val portal = snapshot.portal.trim()
                     val mac = snapshot.mac.trim()
-                    val serial = snapshot.serial.trim().ifEmpty { null }
                     if (portal.isEmpty() || !MAC_REGEX.matches(mac)) {
                         showToast(AppMessages.t("Fill in the portal and a valid MAC (AA:BB:CC:DD:EE:FF).", "Completează portalul și un MAC valid (AA:BB:CC:DD:EE:FF)."))
                         return@launch
                     }
-                    if (serial != null && !SERIAL_REGEX.matches(serial)) {
-                        showToast(AppMessages.t("Serial number invalid (4-32 letters or digits).", "Număr de serie invalid (4–32 litere sau cifre)."))
-                        return@launch
-                    }
-                    repo.loadStalker(portal, mac, listName, serial)
+                    repo.loadStalker(portal, mac, listName)
                 }
             }
             result.onSuccess {
@@ -767,7 +757,6 @@ class JarvisViewModel(
                 password = stored.password,
                 portal = stored.portal,
                 mac = stored.mac,
-                serial = stored.serial,
                 listName = stored.listName,
             )
         } else {
@@ -801,7 +790,6 @@ class JarvisViewModel(
         if (DraftField.PASSWORD in touchedBeforeHydration) merged = merged.copy(password = edited.password)
         if (DraftField.PORTAL in touchedBeforeHydration) merged = merged.copy(portal = edited.portal)
         if (DraftField.MAC in touchedBeforeHydration) merged = merged.copy(mac = edited.mac)
-        if (DraftField.SERIAL in touchedBeforeHydration) merged = merged.copy(serial = edited.serial)
         if (DraftField.LIST_NAME in touchedBeforeHydration) merged = merged.copy(listName = edited.listName)
         return merged
     }
@@ -824,7 +812,6 @@ class JarvisViewModel(
             mode = SourceMode.STALKER,
             portal = source.portal,
             mac = source.mac,
-            serial = source.serial.orEmpty(),
         )
 
         is SourceConfig.M3uFile, null -> DraftState(mode = SourceMode.M3U_URL)
@@ -871,7 +858,7 @@ class JarvisViewModel(
                 "host=${UrlSafety.maskUrl(draft.host.trim())} userSet=${draft.username.isNotBlank()} passSet=${draft.password.isNotBlank()}"
 
             SourceMode.STALKER ->
-                "portal=${UrlSafety.maskUrl(draft.portal.trim())} mac=${UrlSafety.maskMac(draft.mac.trim())} serialSet=${draft.serial.isNotBlank()}"
+                "portal=${UrlSafety.maskUrl(draft.portal.trim())} mac=${UrlSafety.maskMac(draft.mac.trim())}"
         }
         JarvisLog.i("SOURCES $label mode=${draft.mode} $detail")
     }
@@ -885,13 +872,11 @@ class JarvisViewModel(
         password = password,
         portal = portal,
         mac = mac,
-        serial = serial,
         listName = listName,
     )
 
     private companion object {
         const val DEBOUNCE_MS = 300L
         val MAC_REGEX = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
-        val SERIAL_REGEX = Regex("^[A-Za-z0-9]{4,32}$")
     }
 }

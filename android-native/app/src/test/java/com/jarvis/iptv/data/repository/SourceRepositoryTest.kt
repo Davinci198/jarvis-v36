@@ -177,7 +177,6 @@ class SourceRepositoryTest {
         var error: Throwable? = null
         var resolvedLink: String = ""
         val loadCalls = mutableListOf<Pair<String, String>>()
-        val loadSerials = mutableListOf<String?>()
         val resolveCalls = mutableListOf<ResolveCall>()
         var seasons: List<StalkerSeason> = emptyList()
         var seasonsError: Throwable? = null
@@ -186,11 +185,9 @@ class SourceRepositoryTest {
         override suspend fun load(
             portalRaw: String,
             macRaw: String,
-            serial: String?,
             onProgress: (String, String?) -> Unit,
         ): StalkerLoadResult {
             loadCalls += portalRaw to macRaw
-            loadSerials += serial
             error?.let { throw it }
             return result
         }
@@ -1008,63 +1005,7 @@ class SourceRepositoryTest {
         assertEquals(channels, state.channels)
         assertNull(state.error)
         assertEquals(listOf("portal.example/c/" to "00-1a-79-aa-bb-cc"), stalker.loadCalls)
-        assertEquals(listOf<String?>(null), stalker.loadSerials)
         assertEquals(listOf("channels", "source"), storage.order)
-    }
-
-    @Test
-    fun loadStalkerPassesOptionalSerialAndStoresNormalizedValue() = runTest {
-        val storage = FakeStorage()
-        val channels = listOf(
-            channel("stalker-live-1", "One", kind = ChannelKind.LIVE, cmd = "create_link x", stalker = true),
-        )
-        val stalker = FakeStalker().apply {
-            result = StalkerLoadResult(
-                portal = "http://portal.example/c/",
-                mac = "00:1A:79:AA:BB:CC",
-                channels = channels,
-                warnings = emptyList(),
-            )
-        }
-        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
-
-        val result = repo.loadStalker("portal.example/c/", "00-1a-79-aa-bb-cc", "Portal", "7ad8a00bf1039")
-
-        assertTrue(result.isSuccess)
-        val source = repo.state.value.source as SourceConfig.Stalker
-        assertEquals("7AD8A00BF1039", source.serial)
-        assertEquals(listOf<String?>("7AD8A00BF1039"), stalker.loadSerials)
-        assertEquals("7AD8A00BF1039", (storage.data.source as SourceConfig.Stalker).serial)
-        assertEquals("Portal", repo.state.value.savedLists.single().name)
-        assertEquals("7AD8A00BF1039", (repo.state.value.savedLists.single().source as SourceConfig.Stalker).serial)
-
-        val invalid = repo.loadStalker("portal.example/c/", "00-1A-79-AA-BB-CC", null, "bad serial!")
-        assertTrue(invalid.isFailure)
-        assertEquals(1, stalker.loadCalls.size)
-    }
-
-    @Test
-    fun refreshActiveKeepsStalkerSerial() = runTest {
-        val storage = FakeStorage()
-        val channels = listOf(
-            channel("stalker-live-1", "One", kind = ChannelKind.LIVE, cmd = "create_link x", stalker = true),
-        )
-        val stalker = FakeStalker().apply {
-            result = StalkerLoadResult(
-                portal = "http://portal.example/c/",
-                mac = "00:1A:79:AA:BB:CC",
-                channels = channels,
-                warnings = emptyList(),
-            )
-        }
-        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
-        assertTrue(repo.loadStalker("portal.example/c/", "00:1A:79:AA:BB:CC", "Portal", "7AD8A00BF1039").isSuccess)
-
-        assertTrue(repo.refreshActive().isSuccess)
-
-        val source = repo.state.value.source as SourceConfig.Stalker
-        assertEquals("7AD8A00BF1039", source.serial)
-        assertEquals(listOf<String?>("7AD8A00BF1039", "7AD8A00BF1039"), stalker.loadSerials)
     }
 
     @Test

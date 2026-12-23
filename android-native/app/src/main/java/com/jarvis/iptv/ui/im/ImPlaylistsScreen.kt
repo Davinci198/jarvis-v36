@@ -86,7 +86,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val IM_MAC_REGEX = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
-private val IM_SERIAL_REGEX = Regex("^[A-Za-z0-9]{4,32}$")
 private const val IM_TOAST_MS = 2600L
 
 private const val VIEW_MANAGER = 0
@@ -185,7 +184,6 @@ internal fun ImPlaylistsScreen(
                 onPasswordChange = viewModel::onPasswordChange,
                 onPortalChange = viewModel::onPortalChange,
                 onMacChange = viewModel::onMacChange,
-                onSerialChange = viewModel::onSerialChange,
                 onPickFile = launchPicker,
             )
         } else {
@@ -1029,14 +1027,12 @@ private fun AddPlaylistView(
     onPasswordChange: (String) -> Unit,
     onPortalChange: (String) -> Unit,
     onMacChange: (String) -> Unit,
-    onSerialChange: (String) -> Unit,
     onPickFile: () -> Unit,
 ) {
     val draft = ui.draft
     val title = stringResource(R.string.im_add_playlist_title)
     val m3uMacInvalid = draft.m3uMac.isNotBlank() && !IM_MAC_REGEX.matches(draft.m3uMac.trim())
     val stalkerMacInvalid = draft.mac.isNotBlank() && !IM_MAC_REGEX.matches(draft.mac.trim())
-    val stalkerSerialInvalid = draft.serial.isNotBlank() && !IM_SERIAL_REGEX.matches(draft.serial.trim())
 
     Column(modifier = Modifier.fillMaxSize()) {
         PlaylistAddHeader(title = title, isWide = isWide, onBack = onBack)
@@ -1062,7 +1058,6 @@ private fun AddPlaylistView(
                     fileToast = fileToast,
                     m3uMacInvalid = m3uMacInvalid,
                     stalkerMacInvalid = stalkerMacInvalid,
-                    stalkerSerialInvalid = stalkerSerialInvalid,
                     showLocalImport = false,
                     onSubmit = onSubmit,
                     onListNameChange = onListNameChange,
@@ -1074,7 +1069,6 @@ private fun AddPlaylistView(
                     onPasswordChange = onPasswordChange,
                     onPortalChange = onPortalChange,
                     onMacChange = onMacChange,
-                    onSerialChange = onSerialChange,
                     onPickFile = onPickFile,
                     modifier = Modifier
                         .weight(0.60f)
@@ -1089,7 +1083,6 @@ private fun AddPlaylistView(
                 fileToast = fileToast,
                 m3uMacInvalid = m3uMacInvalid,
                 stalkerMacInvalid = stalkerMacInvalid,
-                stalkerSerialInvalid = stalkerSerialInvalid,
                 showLocalImport = true,
                 onSubmit = onSubmit,
                 onListNameChange = onListNameChange,
@@ -1101,7 +1094,6 @@ private fun AddPlaylistView(
                 onPasswordChange = onPasswordChange,
                 onPortalChange = onPortalChange,
                 onMacChange = onMacChange,
-                onSerialChange = onSerialChange,
                 onPickFile = onPickFile,
                 modifier = Modifier
                     .fillMaxSize()
@@ -1229,7 +1221,6 @@ private fun AddFormPane(
     fileToast: String?,
     m3uMacInvalid: Boolean,
     stalkerMacInvalid: Boolean,
-    stalkerSerialInvalid: Boolean,
     showLocalImport: Boolean,
     onSubmit: () -> Unit,
     onListNameChange: (String) -> Unit,
@@ -1241,7 +1232,6 @@ private fun AddFormPane(
     onPasswordChange: (String) -> Unit,
     onPortalChange: (String) -> Unit,
     onMacChange: (String) -> Unit,
-    onSerialChange: (String) -> Unit,
     onPickFile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1256,7 +1246,7 @@ private fun AddFormPane(
     val submitEnabled = draft.formReady && !busy && when (draft.mode) {
         SourceMode.M3U_URL -> !m3uMacInvalid
         SourceMode.XTREAM -> true
-        SourceMode.STALKER -> !stalkerMacInvalid && !stalkerSerialInvalid
+        SourceMode.STALKER -> !stalkerMacInvalid
     }
 
     Column(modifier = modifier) {
@@ -1419,24 +1409,11 @@ private fun AddFormPane(
                             isError = stalkerMacInvalid,
                         )
                     }
-                    item(key = "stalker_serial") {
-                        PlaylistField(
-                            label = stringResource(R.string.im_playlist_field_serial),
-                            value = draft.serial,
-                            onValueChange = { onSerialChange(it.take(32)) },
-                            placeholder = "7AD8A00BF1039",
-                            capitalization = KeyboardCapitalization.Characters,
-                            isError = stalkerSerialInvalid,
-                        )
-                    }
                     item(key = "stalker_hint") {
-                        when {
-                            stalkerMacInvalid -> PlaylistHint(macInvalidText, error = true)
-                            stalkerSerialInvalid -> PlaylistHint(
-                                stringResource(R.string.im_playlist_serial_invalid),
-                                error = true,
-                            )
-                            else -> PlaylistHint(stringResource(R.string.im_playlist_stalker_hint))
+                        if (stalkerMacInvalid) {
+                            PlaylistHint(macInvalidText, error = true)
+                        } else {
+                            PlaylistHint(stringResource(R.string.im_playlist_stalker_hint))
                         }
                     }
                 }
