@@ -15,8 +15,8 @@ android {
         applicationId = "com.jarvis.iptv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 61
-        versionName = "61.0.0"
+        versionCode = 62
+        versionName = "62.0.0"
     }
 
     val releaseStorePath = System.getenv("JARVIS_KEYSTORE_PATH")
