@@ -10,7 +10,7 @@ Utilizatorul folosește Jarvis IPTV zilnic pe TV box (Xiaomi TV Box S 2nd Gen, M
 1. Manager de liste mai complet: mai mulți provideri activi simultan (separați, nu contopiți), buton **Modifică** între Activează și Șterge pentru redenumire și actualizare listă.
 2. Selectorul de grupuri din meniul principal să includă și categoriile de filme și seriale; **Administrează** primul în listă; navigarea D-pad pe dreapta și butonul **Gata** să funcționeze.
 3. Pe canal: ținere lungă → meniu cu **Favorit** și **Ascunde canalul**, plus posibilitatea de reactivare.
-4. Subtitrare globală în limba română la filme/seriale/live, cu sursă gratuită, inspirată funcțional de referința iMPlayer (fără nicio referință la ea în cod/stringuri/loguri).
+4. Subtitrare globală în limba română la filme/seriale/live, cu sursă gratuită, inspirată funcțional de aplicația de referință (fără nicio referință la ea în cod/stringuri/loguri).
 5. Suport Dolby audio/video pe baza codecurilor reale ale TV box-ului.
 
 ## 2. Goals
@@ -49,7 +49,7 @@ Utilizatorul folosește Jarvis IPTV zilnic pe TV box (Xiaomi TV Box S 2nd Gen, M
 ## 4. Constraints
 
 - Android nativ, Kotlin, Jetpack Compose, Media3/ExoPlayer `1.8.1`, OkHttp `4.12.0`, kotlinx.serialization; vocabular vizual existent (ImColors, ImPill, dialoguri Compose).
-- Fără `implayer` / `iMPlayer` în cod, stringuri, loguri, comentarii, commit-uri, branch-uri sau PR-uri.
+- Fără numele aplicației de referință în cod, stringuri, loguri, comentarii, commit-uri, branch-uri sau PR-uri.
 - Fără Gradle/kotlinc local pe Termux; validare doar prin GitHub CI; branch + PR + merge după CI verde; niciodată push direct pe `main`; după fiecare push se rulează rutina Suricode și se repară toate findings `fix`/`rotate`.
 - TV box: fără input injectat (`input keyevent`, tap-uri), fără `adb reboot`/`kill-server`; lansare doar cu `am start -n com.jarvis.iptv/.MainActivity`; fără instalare în timpul redării active; fără watcher-e adb lăsate în urmă.
 - Telefonul (`emulator-5554`) e telefonul real al utilizatorului: fără dimensiuni/tap-uri de emulator.

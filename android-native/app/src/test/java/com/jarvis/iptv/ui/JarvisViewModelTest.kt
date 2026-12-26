@@ -998,4 +998,3 @@ class JarvisViewModelTest {
         assertTrue(settings.reminders.any { it.listId == currentId })
     }
 }
-
