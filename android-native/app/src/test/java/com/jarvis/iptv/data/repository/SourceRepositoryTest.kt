@@ -1583,4 +1583,21 @@ class SourceRepositoryTest {
         assertEquals(1, storage.data.savedLists.size)
         assertEquals(setOf("live-1", "live-2"), storage.data.favoritesByList[listId])
     }
+
+    @Test
+    fun lifecycleSmokeActivateDeactivateSelect() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "A").isSuccess)
+        val listA = repo.state.value.savedLists.single()
+        m3u.content = "#EXTINF:-1,Bee\nhttp://example.com/bee"
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "B").isSuccess)
+        val listB = repo.state.value.savedLists.first { it.name == "B" }
+        assertTrue(repo.activateSavedList(listA.id).isSuccess)
+        assertEquals(listA.source, repo.state.value.source)
+        assertTrue(repo.selectProvider(listA.id).isSuccess)
+        assertTrue(repo.deactivateSavedList(listB.id).isSuccess)
+        assertTrue(repo.state.value.activeListIds.contains(listA.id))
+    }
 }
