@@ -649,6 +649,10 @@ class SourceRepository(
     }
 
     suspend fun refreshActive(): Result<Unit> = sourceMutex.withLock {
+        val currentId = currentListIdState
+        if (currentId != null) {
+            return@withLock refreshSavedListLocked(currentId)
+        }
         val state = _state.value
         val source = state.source
             ?: return@withLock Result.failure(
@@ -672,76 +676,7 @@ class SourceRepository(
         JarvisLog.i("REPO refreshActive start type=${source.javaClass.simpleName}")
         _state.update { it.copy(loading = true, error = null) }
         try {
-            val loaded: LoadedSource = when (source) {
-                is SourceConfig.M3uUrl -> {
-                    val content = m3u.fetch(source.url, source.mac)
-                    val channels = M3uParser.parse(content)
-                    if (channels.isEmpty()) {
-                        throw IllegalStateException(
-                            AppMessages.t(
-                                "The M3U playlist contains no channels.",
-                                "Playlist-ul M3U nu conține niciun canal.",
-                            ),
-                        )
-                    }
-                    LoadedSource(source, channels, deriveProviderGroups(channels))
-                }
-
-                is SourceConfig.Xtream -> {
-                    val result = xtream.load(source.host, source.username, source.password)
-                    if (result.channels.isEmpty()) {
-                        throw IllegalStateException(
-                            AppMessages.t(
-                                "The provider returned no channels.",
-                                "Furnizorul nu a returnat niciun canal.",
-                            ),
-                        )
-                    }
-                    val groups = if (result.groups.isEmpty()) {
-                        deriveProviderGroups(result.channels)
-                    } else {
-                        result.groups
-                    }
-                    LoadedSource(source, result.channels, groups)
-                }
-
-                is SourceConfig.Stalker -> {
-                    val result = stalker.load(source.portal, source.mac)
-                    if (result.channels.isEmpty()) {
-                        val warning = result.warnings.firstOrNull()
-                        throw IllegalStateException(
-                            if (warning != null) {
-                                AppMessages.t(
-                                    "The portal returned no channels: $warning",
-                                    "Portalul nu a returnat canale: $warning",
-                                )
-                            } else {
-                                AppMessages.t(
-                                    "The portal returned no channels for this MAC.",
-                                    "Portalul nu a returnat niciun canal pentru acest MAC.",
-                                )
-                            },
-                        )
-                    }
-                    val updatedSource = source.copy(
-                        portal = result.portal.ifBlank { source.portal },
-                        mac = result.mac.ifBlank { source.mac },
-                    )
-                    val groups = if (result.groups.isEmpty()) {
-                        deriveProviderGroups(result.channels)
-                    } else {
-                        result.groups
-                    }
-                    LoadedSource(updatedSource, result.channels, groups)
-                }
-
-                is SourceConfig.M3uFile -> throw IllegalStateException(
-                    AppMessages.t(
-                        "Local file playlists cannot be refreshed automatically.",
-                        "Listele din fișier local nu pot fi actualizate automat.",
-                    ),
-                )
-            }
+            val loaded = loadSource(source)
             val now = System.currentTimeMillis()
             var listsChanged = false
             val updatedLists = state.savedLists.map { list ->
@@ -780,6 +715,80 @@ class SourceRepository(
             JarvisLog.e("REPO refreshActive failed", error)
             _state.update { it.copy(loading = false, error = error.message) }
             Result.failure(error)
+        }
+    }
+
+    private suspend fun loadSource(source: SourceConfig): LoadedSource {
+        JarvisLog.i("REPO loadSource start type=${source.javaClass.simpleName}")
+        return when (source) {
+            is SourceConfig.M3uUrl -> {
+                val content = m3u.fetch(source.url, source.mac)
+                val channels = M3uParser.parse(content)
+                if (channels.isEmpty()) {
+                    throw IllegalStateException(
+                        AppMessages.t(
+                            "The M3U playlist contains no channels.",
+                            "Playlist-ul M3U nu conține niciun canal.",
+                        ),
+                    )
+                }
+                LoadedSource(source, channels, deriveProviderGroups(channels))
+            }
+
+            is SourceConfig.Xtream -> {
+                val result = xtream.load(source.host, source.username, source.password)
+                if (result.channels.isEmpty()) {
+                    throw IllegalStateException(
+                        AppMessages.t(
+                            "The provider returned no channels.",
+                            "Furnizorul nu a returnat niciun canal.",
+                        ),
+                    )
+                }
+                val groups = if (result.groups.isEmpty()) {
+                    deriveProviderGroups(result.channels)
+                } else {
+                    result.groups
+                }
+                LoadedSource(source, result.channels, groups)
+            }
+
+            is SourceConfig.Stalker -> {
+                val result = stalker.load(source.portal, source.mac)
+                if (result.channels.isEmpty()) {
+                    val warning = result.warnings.firstOrNull()
+                    throw IllegalStateException(
+                        if (warning != null) {
+                            AppMessages.t(
+                                "The portal returned no channels: $warning",
+                                "Portalul nu a returnat canale: $warning",
+                            )
+                        } else {
+                            AppMessages.t(
+                                "The portal returned no channels for this MAC.",
+                                "Portalul nu a returnat niciun canal pentru acest MAC.",
+                            )
+                        },
+                    )
+                }
+                val updatedSource = source.copy(
+                    portal = result.portal.ifBlank { source.portal },
+                    mac = result.mac.ifBlank { source.mac },
+                )
+                val groups = if (result.groups.isEmpty()) {
+                    deriveProviderGroups(result.channels)
+                } else {
+                    result.groups
+                }
+                LoadedSource(updatedSource, result.channels, groups)
+            }
+
+            is SourceConfig.M3uFile -> throw IllegalStateException(
+                AppMessages.t(
+                    "Local file playlists cannot be refreshed automatically.",
+                    "Listele din fișier local nu pot fi actualizate automat.",
+                ),
+            )
         }
     }
 
@@ -1325,6 +1334,128 @@ class SourceRepository(
             throw error
         } catch (error: Exception) {
             JarvisLog.e("REPO deleteSavedList failed", error)
+            Result.failure(error)
+        }
+    }
+
+    suspend fun renameSavedList(id: String, newName: String): Result<Unit> = sourceMutex.withLock {
+        val state = _state.value
+        val list = state.savedLists.firstOrNull { it.id == id }
+            ?: return@withLock Result.failure(
+                IllegalStateException(
+                    AppMessages.t("The saved list does not exist.", "Lista salvată nu există."),
+                ),
+            )
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) {
+            return@withLock Result.failure(
+                IllegalStateException(
+                    AppMessages.t("The list name cannot be empty.", "Numele listei nu poate fi gol."),
+                ),
+            )
+        }
+        if (trimmed.length > 60) {
+            return@withLock Result.failure(
+                IllegalStateException(
+                    AppMessages.t(
+                        "The list name is too long (maximum 60 characters).",
+                        "Numele listei este prea lung (maximum 60 de caractere).",
+                    ),
+                ),
+            )
+        }
+        val duplicate = state.savedLists.any {
+            it.id != id && it.name.trim().equals(trimmed, ignoreCase = true)
+        }
+        if (duplicate) {
+            return@withLock Result.failure(
+                IllegalStateException(
+                    AppMessages.t("A list with this name already exists.", "Există deja o listă cu acest nume."),
+                ),
+            )
+        }
+        if (list.name.trim() == trimmed) {
+            return@withLock Result.success(Unit)
+        }
+        val updatedList = list.copy(name = trimmed)
+        val updatedLists = state.savedLists.map { if (it.id == id) updatedList else it }
+        try {
+            storage.saveSavedLists(updatedLists)
+            _state.update { it.copy(savedLists = updatedLists) }
+            JarvisLog.i("REPO renameSavedList id=$id name=${JarvisLog.scrub(trimmed)}")
+            Result.success(Unit)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            JarvisLog.e("REPO renameSavedList failed", error)
+            Result.failure(error)
+        }
+    }
+
+    suspend fun refreshSavedList(id: String): Result<Unit> = sourceMutex.withLock {
+        refreshSavedListLocked(id)
+    }
+
+    private suspend fun refreshSavedListLocked(id: String): Result<Unit> {
+        val state = _state.value
+        val list = state.savedLists.firstOrNull { it.id == id }
+            ?: return Result.failure(
+                IllegalStateException(
+                    AppMessages.t("The saved list does not exist.", "Lista salvată nu există."),
+                ),
+            )
+        if (list.source is SourceConfig.M3uFile) {
+            return Result.failure(
+                IllegalStateException(
+                    AppMessages.t(
+                        "Local file playlists cannot be refreshed automatically.",
+                        "Listele din fișier local nu pot fi actualizate automat.",
+                    ),
+                ),
+            )
+        }
+        _state.update { it.copy(loading = true, error = null) }
+        try {
+            val loaded = loadSource(list.source)
+            val now = System.currentTimeMillis()
+            val updatedList = list.copy(
+                source = loaded.source,
+                channelCount = loaded.channels.size,
+                updatedAt = now,
+            )
+            storage.saveListChannels(updatedList, loaded.channels, loaded.groups)
+            val updatedLists = state.savedLists.map { if (it.id == id) updatedList else it }
+            storage.saveSavedLists(updatedLists)
+            if (id == currentListIdState) {
+                storage.saveChannels(loaded.source, loaded.channels, loaded.groups)
+                storage.saveSource(loaded.source)
+                _state.update {
+                    it.copy(
+                        source = loaded.source,
+                        channels = loaded.channels,
+                        providerGroups = loaded.groups,
+                        savedLists = updatedLists,
+                        loading = false,
+                        error = null,
+                    )
+                }
+            } else {
+                _state.update {
+                    it.copy(
+                        savedLists = updatedLists,
+                        loading = false,
+                        error = null,
+                    )
+                }
+            }
+            JarvisLog.i("REPO refreshSavedList ok id=$id channels=${loaded.channels.size}")
+            Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            _state.update { it.copy(loading = false) }
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.e("REPO refreshSavedList failed", error)
+            _state.update { it.copy(loading = false, error = error.message) }
             Result.failure(error)
         }
     }

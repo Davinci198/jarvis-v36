@@ -1919,4 +1919,85 @@ class SourceRepositoryTest {
         assertTrue(repo.isChannelHidden("same"))
         assertEquals(8888L, repo.playbackPosition("same"))
     }
+
+    @Test
+    fun renameSavedListKeepsIdentityStateAndRejectsDuplicates() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "A").isSuccess)
+        val idA = repo.state.value.currentListId!!
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "B").isSuccess)
+        assertTrue(repo.activateSavedList(idA).isSuccess)
+
+        repo.toggleFavorite("fav-chan")
+        repo.toggleHiddenChannel("hid-chan")
+        repo.setHiddenGroups(ChannelKind.LIVE, listOf("News"))
+
+        val beforeSource = repo.state.value.source
+        val beforeChannels = repo.state.value.channels
+        val beforeActive = repo.state.value.activeListIds
+        val beforeCurrent = repo.state.value.currentListId
+        val beforeFavorites = repo.state.value.favorites
+        val idB = repo.state.value.savedLists.first { it.name == "B" }.id
+
+        assertTrue(repo.renameSavedList(idA, "  Renamed  ").isSuccess)
+        assertEquals(listOf("Renamed", "B"), repo.state.value.savedLists.map { it.name })
+        val renamed = repo.state.value.savedLists.first { it.id == idA }
+        assertEquals(idA, renamed.id)
+        assertEquals(beforeSource, renamed.source)
+        assertEquals(2, renamed.channelCount)
+        assertEquals(beforeActive, repo.state.value.activeListIds)
+        assertEquals(beforeCurrent, repo.state.value.currentListId)
+        assertEquals(beforeFavorites, repo.state.value.favorites)
+        assertEquals("Renamed", storage.data.savedLists.first { it.id == idA }.name)
+
+        assertTrue(repo.renameSavedList(idB, "renamed").isFailure)
+        assertEquals(listOf("Renamed", "B"), repo.state.value.savedLists.map { it.name })
+
+        assertTrue(repo.renameSavedList(idA, "   ").isFailure)
+        assertTrue(repo.renameSavedList(idA, "a".repeat(61)).isFailure)
+        assertTrue(repo.renameSavedList("missing", "X").isFailure)
+        assertEquals(listOf("Renamed", "B"), repo.state.value.savedLists.map { it.name })
+    }
+
+    @Test
+    fun refreshSavedListUpdatesOnlyTargetAndKeepsOldOnFailure() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "A").isSuccess)
+        val idA = repo.state.value.currentListId!!
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "B").isSuccess)
+        val idB = repo.state.value.currentListId!!
+        assertEquals(2, repo.state.value.channels.size)
+
+        val savedChannelsBefore = storage.savedChannels.size
+        m3u.content = m3uContent + "\n#EXTINF:-1 tvg-id=\"three\",Three\nhttp://example.com/three\n"
+        assertTrue(repo.refreshSavedList(idA).isSuccess)
+        assertEquals(3, repo.state.value.savedLists.first { it.id == idA }.channelCount)
+        assertEquals(3, storage.listFiles[idA]?.channels?.size)
+        assertEquals(idB, repo.state.value.currentListId)
+        assertEquals(2, repo.state.value.channels.size)
+        assertEquals(savedChannelsBefore, storage.savedChannels.size)
+
+        m3u.error = IllegalStateException("network down")
+        val beforeCount = repo.state.value.savedLists.first { it.id == idA }.channelCount
+        val beforeFile = storage.listFiles[idA]?.channels?.size
+        assertTrue(repo.refreshSavedList(idA).isFailure)
+        assertEquals("network down", repo.state.value.error)
+        assertEquals(beforeCount, repo.state.value.savedLists.first { it.id == idA }.channelCount)
+        assertEquals(beforeFile, storage.listFiles[idA]?.channels?.size)
+        assertEquals(2, repo.state.value.channels.size)
+        m3u.error = null
+
+        m3u.calls.clear()
+        assertTrue(repo.loadM3uRaw(m3uContent, "Local").isSuccess)
+        val idLocal = repo.state.value.currentListId!!
+        val callsBefore = m3u.calls.size
+        val result = repo.refreshSavedList(idLocal)
+        assertTrue(result.isFailure)
+        assertEquals("Listele din fișier local nu pot fi actualizate automat.", result.exceptionOrNull()?.message)
+        assertEquals(callsBefore, m3u.calls.size)
+    }
 }
