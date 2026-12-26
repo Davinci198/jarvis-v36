@@ -98,6 +98,12 @@
     <string name="im_list_active">ACTIVE</string>
     <string name="im_activate">Activate</string>
     <string name="im_delete">Delete</string>
+    <string name="im_deactivate">Deactivate</string>
+    <string name="im_modify">Modify</string>
+    <string name="im_modify_list_title">Modify list</string>
+    <string name="im_provider_name_label">Provider name</string>
+    <string name="im_save_name">Save name</string>
+    <string name="im_refresh_list">Refresh list</string>
     <string name="im_cache_empty">No active source.</string>
     <string name="im_cache_total">Total</string>
     <string name="im_cache_live">Live</string>
