@@ -101,4 +101,5 @@ data class WatchHistoryEntry(
     val seriesId: String? = null,
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
+    val listId: String? = null,
 )

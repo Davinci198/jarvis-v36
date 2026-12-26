@@ -580,13 +580,13 @@ class JarvisViewModel(
             return
         }
         val reminder = EpgReminder(
-            id = EpgReminder.idFor(channel.id, program.startMs),
+            id = EpgReminder.idFor(null, channel.id, program.startMs),
             channelId = channel.id,
             channelName = channel.name,
             programTitle = program.title,
             startMs = program.startMs,
         )
-        val hadReminder = _ui.value.settings.hasReminder(channel.id, program.startMs)
+        val hadReminder = _ui.value.settings.hasReminder(null, channel.id, program.startMs)
         updateSettings { it.withReminder(reminder) }
         showToast(
             if (hadReminder) {

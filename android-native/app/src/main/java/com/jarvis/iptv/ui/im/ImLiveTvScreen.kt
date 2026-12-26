@@ -323,7 +323,7 @@ internal fun ImLiveTvScreen(
                         displayProgram.startMs > now &&
                         focusedChannel != null,
                     hasReminder = focusedChannel != null && displayProgram != null &&
-                        ui.settings.hasReminder(focusedChannel.id, displayProgram.startMs),
+                        ui.settings.hasReminder(null, focusedChannel.id, displayProgram.startMs),
                     focusZone = focusZone,
                     topIndex = topIndex,
                     onOpenMenu = onOpenMenu,

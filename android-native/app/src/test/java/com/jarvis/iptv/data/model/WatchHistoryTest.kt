@@ -76,4 +76,23 @@ class WatchHistoryTest {
         assertEquals(1, entry.seasonNumber)
         assertEquals(2, entry.episodeNumber)
     }
+
+    @Test
+    fun historyIsIsolatedByListId() {
+        val ch = channel("same")
+        val first = WatchHistory.record(emptyList(), ch, watchedAt = 1000L, listId = "A")
+        val second = WatchHistory.record(first, ch, watchedAt = 2000L, listId = "B")
+
+        assertEquals(2, second.size)
+        assertEquals(listOf("same"), WatchHistory.forList(second, "A").map { it.channelId })
+
+        val updated = WatchHistory.record(second, ch.copy(name = "Renamed"), watchedAt = 3000L, listId = "A")
+        val aEntries = WatchHistory.forList(updated, "A")
+        assertEquals(1, aEntries.size)
+        assertEquals(3000L, aEntries.first().watchedAt)
+        assertEquals("Renamed", aEntries.first().name)
+        val bEntries = WatchHistory.forList(updated, "B")
+        assertEquals(1, bEntries.size)
+        assertEquals(2000L, bEntries.first().watchedAt)
+    }
 }
