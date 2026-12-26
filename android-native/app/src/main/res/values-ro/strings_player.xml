@@ -35,7 +35,10 @@
     <string name="player_season_number">SEZONUL %1$d</string>
     <string name="player_groups_label">GRUPURI</string>
     <string name="player_picker_groups_hint">%1$d grupuri · ↑↓ selectează · OK filtrează · → canale</string>
-    <string name="player_picker_channels_hint_groups">%1$d canale · ↑↓ selectează · OK redă · ← grupuri · → închide</string>
+    <string name="player_picker_channels_hint_groups">%1$d canale · ↑↓ selectează · OK redă · ← grupuri · → programe</string>
+    <string name="player_picker_channels_hint_programs">%1$d canale · ↑↓ selectează · OK redă · ← închide · → programe</string>
+    <string name="player_picker_programs_hint">%1$d programe · ↑↓ selectează · ← canale · Back închide</string>
+    <string name="player_epg_loading">Se încarcă EPG...</string>
     <string name="player_picker_episodes_hint">%1$d episoade · ↑↓ selectează · OK redă · ← închide</string>
     <string name="player_picker_channels_hint">%1$d canale · ↑↓ selectează · OK redă · ← închide</string>
     <string name="player_season_episode">SEZONUL %1$d · EPISODUL %2$d</string>
