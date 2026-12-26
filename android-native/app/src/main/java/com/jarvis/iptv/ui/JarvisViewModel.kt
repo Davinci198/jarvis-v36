@@ -80,13 +80,14 @@ class JarvisViewModel(
             viewModelScope.launch {
                 epgController.state.collect { epgState ->
                     _ui.update { it.copy(epg = epgState) }
-                    if (epgState.updatedAtMs > 0 && epgState.sourceId.isNotBlank()) {
-                        val current = _ui.value.settings.lastEpgRefreshBySource[epgState.sourceId]
+                    val sourceId = epgState.sourceId
+                    if (epgState.updatedAtMs > 0 && !sourceId.isNullOrBlank()) {
+                        val current = _ui.value.settings.lastEpgRefreshBySource[sourceId]
                         if (epgState.updatedAtMs != current) {
                             updateSettings {
                                 it.copy(
                                     lastEpgRefreshBySource = it.lastEpgRefreshBySource +
-                                        (epgState.sourceId to epgState.updatedAtMs),
+                                        (sourceId to epgState.updatedAtMs),
                                 )
                             }
                         }

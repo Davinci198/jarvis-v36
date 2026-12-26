@@ -1574,7 +1574,7 @@ class SourceRepository(
             )
         }
         _state.update { it.copy(loading = true, error = null) }
-        try {
+        return try {
             val loaded = loadSource(list.source)
             val now = System.currentTimeMillis()
             val updatedList = list.copy(
