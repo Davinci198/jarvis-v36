@@ -68,6 +68,10 @@ class JarvisViewModelTest {
         val events = mutableListOf<String>()
         val listFiles = mutableMapOf<String, StoredChannels>()
         val deletedListIds = mutableListOf<String>()
+        val savedActiveStates = mutableListOf<Pair<Set<String>, String?>>()
+        val savedFavoritesByList = mutableListOf<Map<String, Set<String>>>()
+        val savedHiddenGroupsByList = mutableListOf<Map<String, ProviderGroups>>()
+        val savedHiddenChannelsByList = mutableListOf<Map<String, Set<String>>>()
 
         override suspend fun loadAll(): PersistedData {
             loadAllCalls++
@@ -99,6 +103,26 @@ class JarvisViewModelTest {
 
         override suspend fun saveHiddenGroups(groups: ProviderGroups) {
             data = data.copy(hiddenGroups = groups)
+        }
+
+        override suspend fun saveActiveState(activeListIds: Set<String>, currentListId: String?) {
+            savedActiveStates += activeListIds to currentListId
+            data = data.copy(activeListIds = activeListIds, currentListId = currentListId)
+        }
+
+        override suspend fun saveFavoritesByList(favorites: Map<String, Set<String>>) {
+            savedFavoritesByList += favorites
+            data = data.copy(favoritesByList = favorites)
+        }
+
+        override suspend fun saveHiddenGroupsByList(groups: Map<String, ProviderGroups>) {
+            savedHiddenGroupsByList += groups
+            data = data.copy(hiddenGroupsByList = groups)
+        }
+
+        override suspend fun saveHiddenChannelsByList(hidden: Map<String, Set<String>>) {
+            savedHiddenChannelsByList += hidden
+            data = data.copy(hiddenChannelsByList = hidden)
         }
 
         override suspend fun saveHistory(entries: List<WatchHistoryEntry>) {

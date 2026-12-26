@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -28,6 +29,12 @@ private data class ChannelsEnvelope(
     val sourceId: String,
     val channels: List<Channel>,
     val groups: ProviderGroups = ProviderGroups(),
+)
+
+@Serializable
+private data class ActiveStateEnvelope(
+    val activeListIds: Set<String> = emptySet(),
+    val currentListId: String? = null,
 )
 
 @OptIn(ExperimentalEncodingApi::class)
@@ -57,6 +64,10 @@ class EncryptedSourceStorage(
         } ?: ProviderGroups()
         val history = readHistory()
         val playbackPositions = readPlaybackPositions()
+        val activeState = readActiveState()
+        val favoritesByList = readFavoritesByList()
+        val hiddenGroupsByList = readHiddenGroupsByList()
+        val hiddenChannelsByList = readHiddenChannelsByList()
         val stored = readChannels(source)
         val channels = stored.channels
         val providerGroups = if (stored.groups.isEmpty()) {
@@ -80,6 +91,11 @@ class EncryptedSourceStorage(
             hiddenGroups = hiddenGroups,
             history = history,
             playbackPositions = playbackPositions,
+            activeListIds = activeState.activeListIds,
+            currentListId = activeState.currentListId,
+            favoritesByList = favoritesByList,
+            hiddenGroupsByList = hiddenGroupsByList,
+            hiddenChannelsByList = hiddenChannelsByList,
         )
     }
 
@@ -136,6 +152,66 @@ class EncryptedSourceStorage(
             KEY_HIDDEN_GROUPS,
             encryptToBase64(json.encodeToString(ProviderGroups.serializer(), groups)),
         )
+    }
+
+    override suspend fun saveActiveState(activeListIds: Set<String>, currentListId: String?) = withContext(io) {
+        if (activeListIds.isEmpty() && currentListId == null) {
+            prefs.remove(KEY_ACTIVE_STATE)
+        } else {
+            val envelope = ActiveStateEnvelope(activeListIds, currentListId)
+            prefs.put(
+                KEY_ACTIVE_STATE,
+                encryptToBase64(json.encodeToString(ActiveStateEnvelope.serializer(), envelope)),
+            )
+        }
+    }
+
+    override suspend fun saveFavoritesByList(favorites: Map<String, Set<String>>) = withContext(io) {
+        if (favorites.isEmpty()) {
+            prefs.remove(KEY_FAVORITES_BY_LIST)
+        } else {
+            prefs.put(
+                KEY_FAVORITES_BY_LIST,
+                encryptToBase64(
+                    json.encodeToString(
+                        MapSerializer(String.serializer(), SetSerializer(String.serializer())),
+                        favorites,
+                    ),
+                ),
+            )
+        }
+    }
+
+    override suspend fun saveHiddenGroupsByList(groups: Map<String, ProviderGroups>) = withContext(io) {
+        if (groups.isEmpty()) {
+            prefs.remove(KEY_HIDDEN_GROUPS_BY_LIST)
+        } else {
+            prefs.put(
+                KEY_HIDDEN_GROUPS_BY_LIST,
+                encryptToBase64(
+                    json.encodeToString(
+                        MapSerializer(String.serializer(), ProviderGroups.serializer()),
+                        groups,
+                    ),
+                ),
+            )
+        }
+    }
+
+    override suspend fun saveHiddenChannelsByList(hidden: Map<String, Set<String>>) = withContext(io) {
+        if (hidden.isEmpty()) {
+            prefs.remove(KEY_HIDDEN_CHANNELS_BY_LIST)
+        } else {
+            prefs.put(
+                KEY_HIDDEN_CHANNELS_BY_LIST,
+                encryptToBase64(
+                    json.encodeToString(
+                        MapSerializer(String.serializer(), SetSerializer(String.serializer())),
+                        hidden,
+                    ),
+                ),
+            )
+        }
     }
 
     override suspend fun saveHistory(entries: List<WatchHistoryEntry>) = withContext(io) {
@@ -270,6 +346,35 @@ class EncryptedSourceStorage(
             json.decodeFromString(ListSerializer(PlaybackPositionEntry.serializer()), it)
         }.orEmpty()
 
+    private fun readActiveState(): ActiveStateEnvelope =
+        readPref(KEY_ACTIVE_STATE) {
+            json.decodeFromString(ActiveStateEnvelope.serializer(), it)
+        } ?: ActiveStateEnvelope()
+
+    private fun readFavoritesByList(): Map<String, Set<String>> =
+        readPref(KEY_FAVORITES_BY_LIST) {
+            json.decodeFromString(
+                MapSerializer(String.serializer(), SetSerializer(String.serializer())),
+                it,
+            )
+        } ?: emptyMap()
+
+    private fun readHiddenGroupsByList(): Map<String, ProviderGroups> =
+        readPref(KEY_HIDDEN_GROUPS_BY_LIST) {
+            json.decodeFromString(
+                MapSerializer(String.serializer(), ProviderGroups.serializer()),
+                it,
+            )
+        } ?: emptyMap()
+
+    private fun readHiddenChannelsByList(): Map<String, Set<String>> =
+        readPref(KEY_HIDDEN_CHANNELS_BY_LIST) {
+            json.decodeFromString(
+                MapSerializer(String.serializer(), SetSerializer(String.serializer())),
+                it,
+            )
+        } ?: emptyMap()
+
     private fun writeEnvelope(
         dir: File,
         fileName: String,
@@ -346,6 +451,10 @@ class EncryptedSourceStorage(
         const val KEY_HIDDEN_GROUPS = "jarvis.hidden.groups.v1"
         const val KEY_HISTORY = "jarvis.history.v1"
         const val KEY_PLAYBACK_POSITIONS = "jarvis.playback.v1"
+        const val KEY_ACTIVE_STATE = "jarvis.active.state.v1"
+        const val KEY_FAVORITES_BY_LIST = "jarvis.favorites.byList.v1"
+        const val KEY_HIDDEN_GROUPS_BY_LIST = "jarvis.hiddenGroups.byList.v1"
+        const val KEY_HIDDEN_CHANNELS_BY_LIST = "jarvis.hiddenChannels.byList.v1"
         const val CHANNELS_FILE = "channels.enc"
         const val LISTS_DIR = "lists"
         val LIST_ID_RE = Regex("^[A-Za-z0-9_-]{1,80}$")
