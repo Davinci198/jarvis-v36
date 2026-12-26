@@ -183,7 +183,7 @@ internal fun ImLiveTvScreen(
         ?: focusedPrograms.firstOrNull()
 
     val playlistName = ui.draft.listName.trim().ifEmpty {
-        ui.source.savedLists.firstOrNull { it.source.sourceId == ui.source.source?.sourceId }?.name
+        ui.source.savedLists.firstOrNull { it.id == ui.source.currentListId }?.name
             ?: ui.source.source?.let { ImFormat.sourceLabel(it) }
             ?: stringResource(R.string.im_menu_no_playlist)
     }
@@ -323,7 +323,7 @@ internal fun ImLiveTvScreen(
                         displayProgram.startMs > now &&
                         focusedChannel != null,
                     hasReminder = focusedChannel != null && displayProgram != null &&
-                        ui.settings.hasReminder(null, focusedChannel.id, displayProgram.startMs),
+                        ui.settings.hasReminder(ui.source.currentListId, focusedChannel.id, displayProgram.startMs),
                     focusZone = focusZone,
                     topIndex = topIndex,
                     onOpenMenu = onOpenMenu,

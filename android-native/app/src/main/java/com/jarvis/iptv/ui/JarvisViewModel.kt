@@ -80,8 +80,16 @@ class JarvisViewModel(
             viewModelScope.launch {
                 epgController.state.collect { epgState ->
                     _ui.update { it.copy(epg = epgState) }
-                    if (epgState.updatedAtMs > 0 && epgState.updatedAtMs != _ui.value.settings.lastEpgRefreshAtMs) {
-                        updateSettings { it.copy(lastEpgRefreshAtMs = epgState.updatedAtMs) }
+                    if (epgState.updatedAtMs > 0 && epgState.sourceId.isNotBlank()) {
+                        val current = _ui.value.settings.lastEpgRefreshBySource[epgState.sourceId]
+                        if (epgState.updatedAtMs != current) {
+                            updateSettings {
+                                it.copy(
+                                    lastEpgRefreshBySource = it.lastEpgRefreshBySource +
+                                        (epgState.sourceId to epgState.updatedAtMs),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -89,6 +97,7 @@ class JarvisViewModel(
         viewModelScope.launch {
             repo.hydrate()
             restoreDraft()
+            migrateSettingsForCurrentProvider()
             maybeAutoRefresh()
             JarvisLog.i(
                 "UI init ready formReady=${_ui.value.draft.formReady} " +
@@ -100,15 +109,42 @@ class JarvisViewModel(
         }
     }
 
+    private fun migrateSettingsForCurrentProvider() {
+        val listId = repo.state.value.currentListId
+        val sourceId = repo.state.value.source?.sourceId
+        if (listId == null && sourceId == null) return
+        updateSettings { it.migrateForProvider(listId, sourceId) }
+    }
+
+    private fun syncDraftFromCurrent() {
+        val state = repo.state.value
+        val list = if (state.currentListId != null) {
+            state.savedLists.firstOrNull { it.id == state.currentListId }
+        } else {
+            state.savedLists.firstOrNull { it.source.sourceId == state.source?.sourceId }
+        }
+        val prefilled = prefillFromSource(state.source).copy(
+            listName = list?.name ?: _ui.value.draft.listName,
+            formReady = _ui.value.draft.formReady,
+        )
+        updateDraft { prefilled }
+    }
+
     private fun maybeAutoRefresh() {
         val settings = _ui.value.settings
         val hours = settings.autoRefreshHours
         if (hours <= 0) return
         val source = repo.state.value.source ?: return
         if (source is SourceConfig.M3uFile) return
+        val listId = repo.state.value.currentListId
         val staleAfterMs = hours * 60L * 60L * 1000L
         val now = System.currentTimeMillis()
-        val last = settings.lastPlaylistRefreshAtMs
+        val last = if (listId != null) {
+            settings.lastPlaylistRefreshByList[listId]
+                ?: if (settings.lastPlaylistRefreshByList.isEmpty()) settings.lastPlaylistRefreshAtMs else 0L
+        } else {
+            settings.lastPlaylistRefreshAtMs
+        }
         if (last <= 0L || now - last >= staleAfterMs) {
             JarvisLog.i("UI auto refresh playlist stale hours=$hours")
             refreshPlaylist(silent = true)
@@ -239,7 +275,10 @@ class JarvisViewModel(
         JarvisLog.i("UI saveCurrentList nameSet=${requested.isNotEmpty()}")
         viewModelScope.launch {
             repo.saveCurrentList(requested.ifEmpty { null }).onSuccess {
-                val saved = if (requested.isEmpty()) {
+                val currentId = repo.state.value.currentListId
+                val saved = if (currentId != null) {
+                    repo.state.value.savedLists.firstOrNull { it.id == currentId }
+                } else if (requested.isEmpty()) {
                     repo.state.value.savedLists.maxByOrNull { it.updatedAt }
                 } else {
                     repo.state.value.savedLists.firstOrNull {
@@ -262,18 +301,13 @@ class JarvisViewModel(
         viewModelScope.launch {
             repo.activateSavedList(id).onSuccess {
                 val list = repo.state.value.savedLists.firstOrNull { it.id == id }
-                if (list != null) {
-                    val prefilled = prefillFromSource(list.source).copy(
-                        listName = list.name,
-                        formReady = _ui.value.draft.formReady,
-                    )
-                    updateDraft { prefilled }
-                }
+                syncDraftFromCurrent()
                 showToast(if (list != null) {
                     AppMessages.t("List activated: ${list.name}", "Listă activată: ${list.name}")
                 } else {
                     AppMessages.t("List activated", "Listă activată")
                 })
+                maybeAutoRefresh()
             }.onFailure { error ->
                 JarvisLog.e("UI activateSavedList failed", error)
                 showToast(error.message ?: AppMessages.t("The list could not be activated.", "Lista nu a putut fi activată."))
@@ -281,10 +315,43 @@ class JarvisViewModel(
         }
     }
 
+    fun selectProvider(id: String) {
+        if (_ui.value.source.loading) return
+        JarvisLog.i("UI selectProvider id=$id")
+        viewModelScope.launch {
+            repo.selectProvider(id).onSuccess {
+                syncDraftFromCurrent()
+                maybeAutoRefresh()
+            }.onFailure { error ->
+                JarvisLog.e("UI selectProvider failed", error)
+                showToast(error.message ?: AppMessages.t("The list could not be activated.", "Lista nu a putut fi activată."))
+            }
+        }
+    }
+
+    fun deactivateSavedList(id: String) {
+        JarvisLog.i("UI deactivateSavedList id=$id")
+        viewModelScope.launch {
+            repo.deactivateSavedList(id).onSuccess {
+                syncDraftFromCurrent()
+                maybeAutoRefresh()
+                showToast(AppMessages.t("Provider deactivated", "Provider dezactivat"))
+            }.onFailure { error ->
+                JarvisLog.e("UI deactivateSavedList failed", error)
+                error.message?.let { showToast(it) }
+            }
+        }
+    }
+
     fun deleteSavedList(id: String) {
         JarvisLog.i("UI deleteSavedList id=$id")
         viewModelScope.launch {
+            val list = repo.state.value.savedLists.firstOrNull { it.id == id }
+            val wasCurrent = repo.state.value.currentListId == id
             repo.deleteSavedList(id).onSuccess {
+                updateSettings { it.withoutProvider(id, list?.source?.sourceId) }
+                if (wasCurrent) syncDraftFromCurrent()
+                if (repo.state.value.currentListId != null) maybeAutoRefresh()
                 showToast(AppMessages.t("List deleted", "Listă ștearsă"))
             }.onFailure { error ->
                 JarvisLog.e("UI deleteSavedList failed", error)
@@ -318,6 +385,32 @@ class JarvisViewModel(
         if (current != saved.name) {
             updateDraft { it.copy(listName = saved.name) }
         }
+    }
+
+    suspend fun renameSavedList(id: String, newName: String): Result<Unit> {
+        JarvisLog.i("UI renameSavedList id=$id")
+        val result = repo.renameSavedList(id, newName)
+        result.onSuccess {
+            if (repo.state.value.currentListId == id) {
+                updateDraft { it.copy(listName = newName.trim()) }
+            }
+            showToast(AppMessages.t("Name updated", "Nume actualizat"))
+        }
+        return result
+    }
+
+    suspend fun refreshSavedList(id: String): Result<Unit> {
+        JarvisLog.i("UI refreshSavedList id=$id")
+        val result = repo.refreshSavedList(id)
+        result.onSuccess {
+            updateSettings {
+                it.copy(
+                    lastPlaylistRefreshByList = it.lastPlaylistRefreshByList + (id to System.currentTimeMillis()),
+                )
+            }
+            showToast(AppMessages.t("Playlist updated", "Listă actualizată"))
+        }
+        return result
     }
 
     fun clearSource() {
@@ -579,14 +672,16 @@ class JarvisViewModel(
             showToast(AppMessages.t("This program has already started.", "Această emisiune a început deja."))
             return
         }
+        val listId = repo.state.value.currentListId
         val reminder = EpgReminder(
-            id = EpgReminder.idFor(null, channel.id, program.startMs),
+            id = EpgReminder.idFor(listId, channel.id, program.startMs),
             channelId = channel.id,
             channelName = channel.name,
             programTitle = program.title,
             startMs = program.startMs,
+            listId = listId,
         )
-        val hadReminder = _ui.value.settings.hasReminder(null, channel.id, program.startMs)
+        val hadReminder = _ui.value.settings.hasReminder(listId, channel.id, program.startMs)
         updateSettings { it.withReminder(reminder) }
         showToast(
             if (hadReminder) {
@@ -605,12 +700,22 @@ class JarvisViewModel(
         }
         JarvisLog.i("UI refreshPlaylist start silent=$silent")
         _ui.update { it.copy(refreshingPlaylist = true) }
+        val capturedListId = repo.state.value.currentListId
         viewModelScope.launch {
             val result = repo.refreshActive()
             val now = System.currentTimeMillis()
             _ui.update { it.copy(refreshingPlaylist = false) }
             result.onSuccess {
-                updateSettings { it.copy(lastPlaylistRefreshAtMs = now) }
+                updateSettings { settings ->
+                    if (capturedListId != null) {
+                        settings.copy(
+                            lastPlaylistRefreshByList = settings.lastPlaylistRefreshByList +
+                                (capturedListId to now),
+                        )
+                    } else {
+                        settings.copy(lastPlaylistRefreshAtMs = now)
+                    }
+                }
                 if (!silent) showToast(AppMessages.t("Playlist updated.", "Lista a fost actualizată."))
             }.onFailure { error ->
                 if (!silent) {
@@ -632,7 +737,16 @@ class JarvisViewModel(
             if (job != null) runCatching { job.join() }
             val now = System.currentTimeMillis()
             _ui.update { it.copy(refreshingEpg = false) }
-            updateSettings { it.copy(lastEpgRefreshAtMs = now) }
+            val sourceId = repo.state.value.source?.sourceId
+            updateSettings { settings ->
+                if (sourceId != null) {
+                    settings.copy(
+                        lastEpgRefreshBySource = settings.lastEpgRefreshBySource + (sourceId to now),
+                    )
+                } else {
+                    settings.copy(lastEpgRefreshAtMs = now)
+                }
+            }
             showToast(AppMessages.t("EPG refreshed.", "EPG a fost actualizat."))
         }
     }
@@ -666,12 +780,10 @@ class JarvisViewModel(
             result.onSuccess {
                 val restoredSettings = payload.settings
                 if (restoredSettings != null) {
-                    updateSettings { current ->
-                        restoredSettings.copy(
-                            lastPlaylistRefreshAtMs = current.lastPlaylistRefreshAtMs,
-                            lastEpgRefreshAtMs = current.lastEpgRefreshAtMs,
-                        )
-                    }
+                    updateSettings { restoredSettings }
+                    migrateSettingsForCurrentProvider()
+                } else {
+                    migrateSettingsForCurrentProvider()
                 }
                 JarvisLog.i("UI backup restored")
             }

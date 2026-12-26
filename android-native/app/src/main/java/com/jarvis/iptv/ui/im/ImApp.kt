@@ -41,10 +41,11 @@ fun ImApp(viewModel: JarvisViewModel) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     var routeName by rememberSaveable { mutableStateOf(ImRoute.LIVE.name) }
     val route = ImRoute.entries.firstOrNull { it.name == routeName } ?: ImRoute.LIVE
+    val currentSelection = ui.settings.groupSelectionFor(ui.source.currentListId)
     val activeGroup = when (route) {
-        ImRoute.LIVE -> ui.settings.liveGroup
-        ImRoute.MOVIES -> ui.settings.moviesGroup
-        ImRoute.SERIES -> ui.settings.seriesGroup
+        ImRoute.LIVE -> currentSelection.live
+        ImRoute.MOVIES -> currentSelection.movies
+        ImRoute.SERIES -> currentSelection.series
         else -> ""
     }.ifBlank { ChannelFilters.ALL }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
@@ -85,7 +86,7 @@ fun ImApp(viewModel: JarvisViewModel) {
         )
     }
     val playlistName = ui.draft.listName.trim().ifEmpty {
-        ui.source.savedLists.firstOrNull { it.source.sourceId == ui.source.source?.sourceId }?.name
+        ui.source.savedLists.firstOrNull { it.id == ui.source.currentListId }?.name
             ?: ui.source.source?.let { ImFormat.sourceLabel(it) }
             ?: stringResource(R.string.im_menu_no_playlist)
     }
@@ -116,14 +117,15 @@ fun ImApp(viewModel: JarvisViewModel) {
 
     fun selectGroup(group: String) {
         val normalized = if (group == ChannelFilters.ALL) "" else group
-        viewModel.updateSettings { settings ->
-            when (route) {
-                ImRoute.LIVE -> settings.copy(liveGroup = normalized)
-                ImRoute.MOVIES -> settings.copy(moviesGroup = normalized)
-                ImRoute.SERIES -> settings.copy(seriesGroup = normalized)
-                else -> settings
-            }
+        val currentListId = ui.source.currentListId
+        val currentSelection = ui.settings.groupSelectionFor(currentListId)
+        val updated = when (route) {
+            ImRoute.LIVE -> currentSelection.copy(live = normalized)
+            ImRoute.MOVIES -> currentSelection.copy(movies = normalized)
+            ImRoute.SERIES -> currentSelection.copy(series = normalized)
+            else -> currentSelection
         }
+        viewModel.updateSettings { it.withGroupSelection(currentListId, updated) }
     }
 
     fun switchRoute(target: ImRoute) {
