@@ -35,7 +35,7 @@ class SubtitleScorerTest {
         val query = SubtitleQuery(title = "Film Test", year = 2020)
         val wrongYear = result("wrong", "Film Test", year = 1999, downloads = 5000)
         val good = result("good", "Film Test", year = 2020, downloads = 10)
-        val scores = mapOf("good" to SubtitleScorer.score(good, query), "wrong" to SubtitleScorer.score(wrong, query))
+        val scores = mapOf("good" to SubtitleScorer.score(good, query), "wrong" to SubtitleScorer.score(wrongYear, query))
         assertTrue(scores["good"]!! >= SubtitleScorer.AUTO_THRESHOLD)
         assertTrue(scores["good"]!! > scores["wrong"]!!)
         assertEquals(good, SubtitleScorer.pickBest(listOf(wrongYear, good), query))

@@ -26,11 +26,12 @@ class SubtitleCacheTest {
 
     @Test
     fun cacheKeyIsDeterministicAndScoped() {
-        val a = SubtitleCache.cacheKey("list-a", "Film Test", 2020, null, null, "ro", "file-1")
-        val again = SubtitleCache.cacheKey("list-a", "  film   test ", 2020, null, null, "RO", "file-1")
-        val otherList = SubtitleCache.cacheKey("list-b", "Film Test", 2020, null, null, "ro", "file-1")
-        val otherFile = SubtitleCache.cacheKey("list-a", "Film Test", 2020, null, null, "ro", "file-2")
-        val otherSeason = SubtitleCache.cacheKey("list-a", "Film Test", 2020, 1, 2, "ro", "file-1")
+        val cache = SubtitleCache(dir)
+        val a = cache.cacheKey("list-a", "Film Test", 2020, null, null, "ro", "file-1")
+        val again = cache.cacheKey("list-a", "  film   test ", 2020, null, null, "RO", "file-1")
+        val otherList = cache.cacheKey("list-b", "Film Test", 2020, null, null, "ro", "file-1")
+        val otherFile = cache.cacheKey("list-a", "Film Test", 2020, null, null, "ro", "file-2")
+        val otherSeason = cache.cacheKey("list-a", "Film Test", 2020, 1, 2, "ro", "file-1")
         assertEquals(a, again)
         assertNotEquals(a, otherList)
         assertNotEquals(a, otherFile)
