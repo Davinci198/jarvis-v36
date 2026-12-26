@@ -1076,6 +1076,89 @@ class JarvisViewModelTest {
     }
 
     @Test
+    fun activeProviderChannelsExposeActiveListsAndFollowParentalSetting() = runTest {
+        val sourceA = SourceConfig.M3uUrl(url = "http://example.com/a.m3u", sourceId = "src-a")
+        val sourceB = SourceConfig.M3uUrl(url = "http://example.com/b.m3u", sourceId = "src-b")
+        val listA = SavedList(id = "list-a", name = "Alpha", source = sourceA, channelCount = 2)
+        val listB = SavedList(id = "list-b", name = "Beta", source = sourceB, channelCount = 3)
+        val chanA = Channel(id = "a-1", name = "A1", url = "http://x/a1", kind = ChannelKind.LIVE)
+        val chanAdult = Channel(
+            id = "a-adult",
+            name = "A Adult",
+            url = "http://x/a2",
+            group = "Adult",
+            kind = ChannelKind.LIVE,
+        )
+        val chanB = Channel(id = "b-1", name = "B1", url = "http://x/b1", kind = ChannelKind.LIVE)
+        val chanBAdult = Channel(
+            id = "b-adult",
+            name = "B Adult",
+            url = "http://x/b2",
+            group = "XXX",
+            kind = ChannelKind.LIVE,
+        )
+        val chanBHidden = Channel(id = "b-hidden", name = "B Hidden", url = "http://x/bh", kind = ChannelKind.LIVE)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceA,
+                channels = listOf(chanA, chanAdult),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(listA, listB),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-a",
+                hiddenChannelsByList = mapOf("list-b" to setOf("b-hidden")),
+            ),
+        )
+        storage.listFiles["list-b"] = StoredChannels(
+            listOf(chanB, chanBAdult, chanBHidden),
+            ProviderGroups(),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        var providers = vm.ui.value.activeProviderChannels
+        assertEquals(listOf("list-a", "list-b"), providers.map { it.listId })
+        assertEquals(listOf("Alpha", "Beta"), providers.map { it.providerName })
+        assertEquals(listOf("a-1", "a-adult"), providers[0].channels.map { it.id })
+        assertEquals(listOf("b-1", "b-adult", "b-hidden"), providers[1].channels.map { it.id })
+        assertEquals(setOf("b-hidden"), providers[1].hiddenChannelIds)
+
+        vm.updateSettings { it.copy(parentalLockEnabled = true) }
+        advanceUntilIdle()
+        providers = vm.ui.value.activeProviderChannels
+        assertEquals(listOf("a-1"), providers[0].channels.map { it.id })
+        assertEquals(listOf("b-1", "b-hidden"), providers[1].channels.map { it.id })
+        assertTrue(vm.ui.value.source.channels.none { it.id == "a-adult" })
+
+        vm.updateSettings { it.copy(parentalLockEnabled = false) }
+        advanceUntilIdle()
+        assertEquals(listOf("a-1", "a-adult"), vm.ui.value.activeProviderChannels[0].channels.map { it.id })
+        assertEquals(listOf("b-1", "b-adult", "b-hidden"), vm.ui.value.activeProviderChannels[1].channels.map { it.id })
+    }
+
+    @Test
+    fun playTargetRunsCallbackAfterSwitchingProvider() = runTest {
+        val (vm, repo, chans) = categoryViewModelFixture()
+        val (chanA, chanB) = chans
+        var started = 0
+        vm.playTarget(PlaybackTarget("list-a", chanA)) { started++ }
+        assertEquals(1, started)
+        assertEquals("a-1", vm.ui.value.activeChannel?.id)
+
+        vm.playTarget(PlaybackTarget("list-b", chanB)) { started++ }
+        assertEquals(1, started)
+        advanceUntilIdle()
+        assertEquals(2, started)
+        assertEquals("list-b", repo.state.value.currentListId)
+        assertEquals("list-b", vm.ui.value.activeListId)
+        assertEquals("b-1", vm.ui.value.activeChannel?.id)
+        assertEquals(listOf("b-1"), repo.state.value.history.map { it.channelId })
+        assertEquals(listOf("list-b"), repo.state.value.history.map { it.listId })
+    }
+
+    @Test
     fun createRenameToggleDeleteCategoryThroughViewModel() = runTest {
         val (vm, repo, _) = categoryViewModelFixture()
         repo.deleteCategory("cat-1")

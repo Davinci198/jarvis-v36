@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.jarvis.iptv.data.backup.BackupCodec
 import com.jarvis.iptv.data.epg.EpgController
 import com.jarvis.iptv.data.epg.EpgProgram
+import com.jarvis.iptv.data.model.ActiveProviderChannels
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelRef
@@ -63,6 +64,8 @@ class JarvisViewModel(
 
     private var draftSaveJob: Job? = null
     private var categoriesJob: Job? = null
+    private var providerChannelsJob: Job? = null
+    private var rawProviderChannels: List<ActiveProviderChannels> = emptyList()
     private val providerSwitchMutex = Mutex()
     private var downloadedUpdate: Pair<Int, File>? = null
     private val touchedBeforeHydration = mutableSetOf<DraftField>()
@@ -83,6 +86,7 @@ class JarvisViewModel(
                     )
                 }
                 scheduleCategoriesRefresh()
+                scheduleProviderChannelsRefresh()
                 epg?.prepare(sourceState.source, sourceState.channels)
             }
         }
@@ -131,6 +135,40 @@ class JarvisViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 JarvisLog.w("UI resolveCategories failed: ${error.message}")
+            }
+        }
+    }
+
+    private fun scheduleProviderChannelsRefresh() {
+        providerChannelsJob?.cancel()
+        providerChannelsJob = viewModelScope.launch {
+            try {
+                val providers = repo.resolveActiveProviderChannels()
+                rawProviderChannels = providers
+                _ui.update { state ->
+                    state.copy(
+                        activeProviderChannels = filterParentalProviders(providers, state.settings),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                JarvisLog.w("UI resolveActiveProviderChannels failed: ${error.message}")
+            }
+        }
+    }
+
+    private fun filterParentalProviders(
+        providers: List<ActiveProviderChannels>,
+        settings: AppSettings,
+    ): List<ActiveProviderChannels> {
+        if (!settings.parentalLockEnabled) return providers
+        return providers.map { provider ->
+            val visible = provider.channels.filterNot { ParentalControl.isAdultChannel(it) }
+            if (visible.size == provider.channels.size) {
+                provider
+            } else {
+                provider.copy(channels = visible)
             }
         }
     }
@@ -674,6 +712,7 @@ class JarvisViewModel(
             state.copy(
                 settings = updated,
                 source = filterParental(lastRepoState, updated),
+                activeProviderChannels = filterParentalProviders(rawProviderChannels, updated),
             )
         }
         settingsStore?.save(updated)
@@ -797,16 +836,18 @@ class JarvisViewModel(
         return true
     }
 
-    fun playTarget(target: PlaybackTarget) {
+    fun playTarget(target: PlaybackTarget, onStarted: () -> Unit = {}) {
         val listId = target.listId
         if (listId == null || repo.state.value.currentListId == listId) {
             playChannel(target.channel)
+            onStarted()
             return
         }
         viewModelScope.launch {
             providerSwitchMutex.withLock {
                 if (switchProviderForPlayback(listId)) {
                     playChannel(target.channel)
+                    onStarted()
                 }
             }
         }

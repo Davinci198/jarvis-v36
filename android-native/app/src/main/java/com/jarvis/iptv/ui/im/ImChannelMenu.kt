@@ -56,6 +56,7 @@ data class ChannelMenuTarget(
     val channel: Channel,
     val listId: String,
     val categoryId: String? = null,
+    val refListId: String? = null,
 )
 
 enum class ImChannelMenuStage { MENU, CATEGORIES }
@@ -139,6 +140,7 @@ internal fun ImChannelMenuDialog(
 
         ImChannelMenuStage.CATEGORIES -> {
             val list = mutableListOf<ChannelMenuRow>()
+            val refListId = target.refListId
             list += ChannelMenuRow(
                 action = ChannelMenuAction.NEW_CATEGORY,
                 label = newCategoryLabel,
@@ -146,7 +148,10 @@ internal fun ImChannelMenuDialog(
             )
             ui.source.customCategories.forEach { category ->
                 val checked = category.entries.any {
-                    it.listId == target.listId && it.channelId == target.channel.id
+                    it.channelId == target.channel.id && (
+                        it.listId == target.listId ||
+                            (refListId != null && it.listId == refListId)
+                        )
                 }
                 list += ChannelMenuRow(
                     action = ChannelMenuAction.TOGGLE_CATEGORY,

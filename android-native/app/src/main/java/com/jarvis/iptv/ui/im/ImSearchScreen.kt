@@ -58,7 +58,6 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
-import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.ui.JarvisUiState
 
 private enum class SearchZone { TOP, LIST }
@@ -79,8 +78,8 @@ private fun filterKind(filter: Int): ChannelKind? = when (filter) {
 internal fun ImSearchScreen(
     ui: JarvisUiState,
     onOpenMenu: () -> Unit,
-    onOpenDetails: (Channel) -> Unit,
-    onPlay: (Channel) -> Unit,
+    onOpenDetails: (Channel, String?) -> Unit,
+    onPlay: (Channel, String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -94,19 +93,31 @@ internal fun ImSearchScreen(
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
 
-    val base = remember(ui.source.channels, filter, ui.source.hiddenChannelIds) {
-        val kind = filterKind(filter)
-        val byKind = if (kind == null) ui.source.channels else ui.source.channels.filter { it.kind == kind }
-        ChannelVisibility.filterVisible(byKind, ui.source.hiddenChannelIds)
+    val fallbackProviderName = ui.source.savedLists
+        .firstOrNull { it.id == ui.source.currentListId }
+        ?.name
+    val candidates = remember(
+        ui.activeProviderChannels,
+        ui.source.channels,
+        ui.source.hiddenChannelIds,
+        fallbackProviderName,
+    ) {
+        ImSearchModel.candidates(
+            providers = ui.activeProviderChannels,
+            fallbackChannels = ui.source.channels,
+            fallbackHiddenIds = ui.source.hiddenChannelIds,
+            fallbackProviderName = fallbackProviderName,
+        )
     }
     val trimmed = query.trim()
-    val results = remember(base, trimmed) {
-        if (trimmed.isEmpty()) emptyList()
-        else base.filter {
-            it.name.contains(trimmed, ignoreCase = true) ||
-                it.group?.contains(trimmed, ignoreCase = true) == true
-        }
+    val results = remember(candidates, trimmed, filter) {
+        ImSearchModel.search(
+            candidates = candidates,
+            kind = filterKind(filter),
+            query = trimmed,
+        )
     }
+    val showProvider = ui.source.activeProviders.size > 1
 
     val filterLabels = listOf(
         stringResource(R.string.im_search_kind_all),
@@ -152,8 +163,9 @@ internal fun ImSearchScreen(
         runCatching { rootFocus.requestFocus() }
     }
 
-    fun activateResult(channel: Channel) {
-        if (channel.kind == ChannelKind.LIVE) onPlay(channel) else onOpenDetails(channel)
+    fun activateResult(result: ImSearchResult) {
+        val channel = result.channel
+        if (channel.kind == ChannelKind.LIVE) onPlay(channel, result.listId) else onOpenDetails(channel, result.listId)
     }
 
     Box(
@@ -407,7 +419,8 @@ internal fun ImSearchScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        itemsIndexed(results, key = { _, c -> c.id }) { index, channel ->
+                        itemsIndexed(results, key = { _, item -> item.key }) { index, item ->
+                            val channel = item.channel
                             val focused = zone == SearchZone.LIST && index == listIndex
                             Row(
                                 modifier = Modifier
@@ -421,7 +434,7 @@ internal fun ImSearchScreen(
                                     )
                                     .imTap {
                                         rootFocus.requestFocus()
-                                        activateResult(channel)
+                                        activateResult(item)
                                     }
                                     .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -445,10 +458,18 @@ internal fun ImSearchScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    val subtitle = buildList {
+                                        add(stringResource(ImFormat.kindLabelRes(channel.kind)))
+                                        if (showProvider) {
+                                            item.providerName?.takeIf { it.isNotBlank() }?.let(::add)
+                                        }
+                                        add(
+                                            channel.group?.takeIf { it.isNotBlank() }
+                                                ?: stringResource(R.string.guide_uncategorized),
+                                        )
+                                    }.joinToString(" · ")
                                     Text(
-                                        text = "${stringResource(ImFormat.kindLabelRes(channel.kind))} · " +
-                                            (channel.group?.takeIf { it.isNotBlank() }
-                                                ?: stringResource(R.string.guide_uncategorized)),
+                                        text = subtitle,
                                         color = if (focused) ImColors.Text else ImColors.TextDim,
                                         fontFamily = FontFamily.SansSerif,
                                         fontSize = 11.sp,
