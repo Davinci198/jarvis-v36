@@ -1,5 +1,7 @@
 package com.jarvis.iptv.data.repository
 
+import com.jarvis.iptv.data.backup.BackupListEntry
+import com.jarvis.iptv.data.backup.BackupPayload
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
@@ -25,6 +27,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -1999,5 +2002,149 @@ class SourceRepositoryTest {
         assertTrue(result.isFailure)
         assertEquals("Listele din fișier local nu pot fi actualizate automat.", result.exceptionOrNull()?.message)
         assertEquals(callsBefore, m3u.calls.size)
+    }
+
+    @Test
+    fun backupV2RoundTripsMultipleProvidersAndFiltersUnknownState() = runTest {
+        val sourceA = xtreamSource.copy(sourceId = "xtream-a")
+        val sourceB = xtreamSource.copy(sourceId = "xtream-b")
+        val listA = SavedList(id = "list-a", name = "A", source = sourceA, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "B", source = sourceB, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceB,
+                channels = listOf(channel("b-ch", "B")),
+                favorites = emptySet(),
+                draft = null,
+                providerGroups = ProviderGroups(),
+                savedLists = listOf(listA, listB),
+                hiddenGroups = ProviderGroups(),
+                history = listOf(
+                    WatchHistoryEntry("same", 1000L, "A", ChannelKind.LIVE, listId = "list-a"),
+                    WatchHistoryEntry("same", 2000L, "B", ChannelKind.LIVE, listId = "list-b"),
+                ),
+                playbackPositions = listOf(
+                    PlaybackPositionEntry("same", 100L, 1L, listId = "list-a"),
+                    PlaybackPositionEntry("same", 200L, 2L, listId = "list-b"),
+                ),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-b",
+                favoritesByList = mapOf("list-a" to setOf("a-fav"), "list-b" to setOf("b-fav")),
+                hiddenGroupsByList = mapOf(
+                    "list-a" to ProviderGroups(live = listOf("AHidden")),
+                    "list-b" to ProviderGroups(live = listOf("BHidden")),
+                ),
+                hiddenChannelsByList = mapOf("list-a" to setOf("a-hidden"), "list-b" to setOf("b-hidden")),
+            ),
+        )
+        storage.listFiles["list-a"] = StoredChannels(listOf(channel("a-ch", "A")), ProviderGroups())
+        storage.listFiles["list-b"] = StoredChannels(listOf(channel("b-ch", "B")), ProviderGroups())
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        val settings = com.jarvis.iptv.data.settings.AppSettings()
+            .withGroupSelection("list-ghost", com.jarvis.iptv.data.settings.GroupSelection(live = "G"))
+            .copy(
+                lastPlaylistRefreshByList = mapOf("list-ghost" to 123L),
+                lastEpgRefreshBySource = mapOf("ghost" to 456L),
+                reminders = listOf(
+                    com.jarvis.iptv.data.settings.EpgReminder(
+                        id = "r",
+                        channelId = "c",
+                        channelName = "n",
+                        programTitle = "t",
+                        startMs = System.currentTimeMillis() + 100_000L,
+                        listId = "list-ghost",
+                    ),
+                ),
+            )
+        val payload = repo.buildBackup(settings)
+        assertEquals(2, payload.formatVersion)
+        assertEquals(setOf("list-a", "list-b"), payload.activeListIds)
+        assertEquals("list-b", payload.currentListId)
+        assertEquals(setOf("list-a", "list-b"), payload.favoritesByList.keys)
+        assertEquals(setOf("list-a", "list-b"), payload.hiddenGroupsByList.keys)
+        assertEquals(setOf("list-a", "list-b"), payload.hiddenChannelsByList.keys)
+        assertEquals(2, payload.history.size)
+        assertEquals(2, payload.playbackPositions.size)
+        assertFalse(payload.settings!!.groupSelections.containsKey("list-ghost"))
+        assertFalse(payload.settings.lastPlaylistRefreshByList.containsKey("list-ghost"))
+        assertFalse(payload.settings.lastEpgRefreshBySource.containsKey("ghost"))
+        assertTrue(payload.settings.reminders.isEmpty())
+
+        val targetStorage = FakeStorage()
+        val target = SourceRepository(targetStorage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        target.hydrate()
+        assertTrue(target.restoreBackup(payload).isSuccess)
+        assertEquals(setOf("list-a", "list-b"), target.state.value.activeListIds)
+        assertEquals("list-b", target.state.value.currentListId)
+        assertEquals(2, target.state.value.savedLists.size)
+        assertEquals(payload.channels, target.state.value.channels)
+
+        val listBEntry = payload.savedLists.first { it.list.id == "list-b" }
+        assertEquals(listBEntry.channels, targetStorage.listFiles["list-b"]?.channels)
+
+        assertTrue(target.selectProvider("list-a").isSuccess)
+        assertEquals(setOf("a-fav"), target.state.value.favorites)
+        assertEquals(listOf("AHidden"), target.state.value.hiddenGroups.live)
+        assertEquals(setOf("a-hidden"), target.state.value.hiddenChannelIds)
+        assertEquals(listOf("same"), target.state.value.history.map { it.channelId })
+        assertEquals(100L, target.playbackPosition("same"))
+
+        assertTrue(target.selectProvider("list-b").isSuccess)
+        assertEquals(setOf("b-fav"), target.state.value.favorites)
+        assertEquals(listOf("BHidden"), target.state.value.hiddenGroups.live)
+        assertEquals(setOf("b-hidden"), target.state.value.hiddenChannelIds)
+    }
+
+    @Test
+    fun restoreV1BackupMigratesToCurrentProvider() = runTest {
+        val payload = BackupPayload(
+            formatVersion = 1,
+            source = xtreamSource,
+            channels = listOf(channel("same", "One")),
+            favorites = setOf("same"),
+            hiddenGroups = ProviderGroups(live = listOf("News")),
+            savedLists = emptyList(),
+            history = listOf(WatchHistoryEntry("same", 1000L, "One", ChannelKind.LIVE)),
+            playbackPositions = listOf(PlaybackPositionEntry("same", 5000L, 2000L)),
+        )
+        val targetStorage = FakeStorage()
+        val target = SourceRepository(targetStorage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        target.hydrate()
+        assertTrue(target.restoreBackup(payload).isSuccess)
+        val list = target.state.value.savedLists.single()
+        assertEquals(setOf(list.id), target.state.value.activeListIds)
+        assertEquals(list.id, target.state.value.currentListId)
+        assertEquals(setOf("same"), target.state.value.favorites)
+        assertEquals(listOf("News"), target.state.value.hiddenGroups.live)
+        assertEquals(listOf(list.id), target.state.value.history.map { it.listId })
+        assertEquals(listOf(list.id), target.state.value.playbackPositions.map { it.listId })
+        assertEquals(setOf("same"), targetStorage.data.favoritesByList[list.id])
+        assertNotNull(targetStorage.listFiles[list.id])
+
+        val existingList = SavedList(id = "list-existing", name = "Existing", source = xtreamSource, channelCount = 1)
+        val payload2 = BackupPayload(
+            formatVersion = 1,
+            source = xtreamSource,
+            channels = listOf(channel("same", "One")),
+            favorites = setOf("same"),
+            savedLists = listOf(
+                BackupListEntry(
+                    list = existingList,
+                    channels = listOf(channel("same", "One")),
+                    groups = ProviderGroups(),
+                ),
+            ),
+            history = emptyList(),
+            playbackPositions = emptyList(),
+        )
+        val targetStorage2 = FakeStorage()
+        val target2 = SourceRepository(targetStorage2, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        target2.hydrate()
+        assertTrue(target2.restoreBackup(payload2).isSuccess)
+        assertEquals(1, target2.state.value.savedLists.size)
+        assertEquals(existingList.id, target2.state.value.savedLists.single().id)
+        assertEquals(existingList.id, target2.state.value.currentListId)
     }
 }

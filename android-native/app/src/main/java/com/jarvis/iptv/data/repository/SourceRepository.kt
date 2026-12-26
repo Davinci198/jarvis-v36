@@ -802,11 +802,15 @@ class SourceRepository(
                 groups = stored?.groups ?: ProviderGroups(),
             )
         }
+        val existingIds = state.savedLists.map { it.id }.toSet()
+        val sourceIds = state.savedLists.map { it.source.sourceId }.toSet()
+        val sanitizedSettings = settings.retainProviders(existingIds, sourceIds)
         JarvisLog.i(
             "REPO buildBackup source=${state.source?.javaClass?.simpleName ?: "none"} " +
                 "channels=${state.channels.size} lists=${listEntries.size}"
         )
         BackupPayload(
+            formatVersion = 2,
             createdAtMs = System.currentTimeMillis(),
             source = state.source,
             channels = state.channels,
@@ -814,18 +818,118 @@ class SourceRepository(
             providerGroups = state.providerGroups,
             savedLists = listEntries,
             hiddenGroups = state.hiddenGroups,
-            history = state.history,
-            playbackPositions = state.playbackPositions,
-            settings = settings,
+            history = historyAllState.filter { it.listId in existingIds },
+            playbackPositions = playbackAllState.filter { it.listId in existingIds },
+            settings = sanitizedSettings,
+            activeListIds = state.activeListIds,
+            currentListId = state.currentListId,
+            favoritesByList = favoritesByListState.filterKeys { it in existingIds },
+            hiddenGroupsByList = hiddenGroupsByListState.filterKeys { it in existingIds },
+            hiddenChannelsByList = hiddenChannelsByListState.filterKeys { it in existingIds },
         )
     }
 
     suspend fun restoreBackup(payload: BackupPayload): Result<Unit> = sourceMutex.withLock {
         JarvisLog.i(
             "REPO restoreBackup start source=${payload.source?.javaClass?.simpleName ?: "none"} " +
-                "channels=${payload.channels.size} lists=${payload.savedLists.size}"
+                "channels=${payload.channels.size} lists=${payload.savedLists.size} v=${payload.formatVersion}"
         )
         try {
+            // Derive canonical v2 state first (no storage writes yet).
+            val lists = payload.savedLists.map { it.list }.toMutableList()
+            val favoritesByList = payload.favoritesByList.toMutableMap()
+            val hiddenGroupsByList = payload.hiddenGroupsByList.toMutableMap()
+            val hiddenChannelsByList = payload.hiddenChannelsByList.toMutableMap()
+            val historyAll = mutableListOf<WatchHistoryEntry>()
+            val playbackAll = mutableListOf<PlaybackPositionEntry>()
+
+            val isV2 = payload.formatVersion >= 2
+            var activeListIds: MutableSet<String>
+            var currentListId: String?
+
+            if (isV2) {
+                activeListIds = payload.activeListIds
+                    .filter { id -> lists.any { it.id == id } }
+                    .toMutableSet()
+                currentListId = payload.currentListId
+                historyAll += payload.history
+                playbackAll += payload.playbackPositions
+            } else {
+                // v1 migration: create/use a saved list for the source when present.
+                activeListIds = mutableSetOf()
+                currentListId = null
+                if (payload.source != null && payload.channels.isNotEmpty()) {
+                    val match = lists.firstOrNull { it.source.sourceId == payload.source.sourceId }
+                    val migratedId = if (match != null) {
+                        match.id
+                    } else {
+                        val name = nextAutoListName(lists)
+                        val now = System.currentTimeMillis()
+                        val list = SavedList(
+                            id = newListId(),
+                            name = name,
+                            source = payload.source,
+                            channelCount = payload.channels.size,
+                            createdAt = now,
+                            updatedAt = now,
+                        )
+                        lists.add(list)
+                        list.id
+                    }
+                    activeListIds = mutableSetOf(migratedId)
+                    currentListId = migratedId
+                    if (!favoritesByList.containsKey(migratedId)) {
+                        favoritesByList[migratedId] = payload.favorites
+                    }
+                    if (!hiddenGroupsByList.containsKey(migratedId)) {
+                        hiddenGroupsByList[migratedId] = payload.hiddenGroups
+                    }
+                    if (!hiddenChannelsByList.containsKey(migratedId)) {
+                        hiddenChannelsByList[migratedId] = emptySet()
+                    }
+                }
+                // Rewrite legacy entries with null listId.
+                val targetId = currentListId
+                historyAll += payload.history.map { entry ->
+                    if (entry.listId == null && targetId != null) entry.copy(listId = targetId) else entry
+                }
+                playbackAll += payload.playbackPositions.map { entry ->
+                    if (entry.listId == null && targetId != null) entry.copy(listId = targetId) else entry
+                }
+            }
+
+            // Filter active ids to saved lists.
+            activeListIds = activeListIds.filter { id -> lists.any { it.id == id } }.toMutableSet()
+
+            // Resolve currentListId: must be active + saved; fallback to list matching source sourceId.
+            if (currentListId != null &&
+                (currentListId !in activeListIds || lists.none { it.id == currentListId })
+            ) {
+                val fallback = payload.source?.let { s ->
+                    lists.firstOrNull { it.source.sourceId == s.sourceId }?.id
+                }
+                if (fallback != null) {
+                    currentListId = fallback
+                    activeListIds.add(fallback)
+                } else {
+                    currentListId = null
+                }
+            }
+            if (currentListId == null && payload.source != null && lists.isNotEmpty()) {
+                val fallback = lists.firstOrNull { it.source.sourceId == payload.source.sourceId }?.id
+                if (fallback != null) {
+                    currentListId = fallback
+                    activeListIds.add(fallback)
+                }
+            }
+
+            // Keep only state for lists that actually exist in this payload.
+            val allowedIds = lists.map { it.id }.toSet()
+            favoritesByList.keys.retainAll { it in allowedIds }
+            hiddenGroupsByList.keys.retainAll { it in allowedIds }
+            hiddenChannelsByList.keys.retainAll { it in allowedIds }
+
+            // Persist canonical state.
             if (payload.source != null) {
                 storage.saveSource(payload.source)
                 storage.saveChannels(payload.source, payload.channels, payload.providerGroups)
@@ -833,25 +937,80 @@ class SourceRepository(
                 storage.saveSource(null)
                 storage.clearSourceAndChannels()
             }
-            storage.saveFavorites(payload.favorites)
-            storage.saveHiddenGroups(payload.hiddenGroups)
-            storage.saveHistory(payload.history)
-            storage.savePlaybackPositions(payload.playbackPositions)
-            val lists = payload.savedLists.map { it.list }
-            for (entry in payload.savedLists) {
-                storage.saveListChannels(entry.list, entry.channels, entry.groups)
+            // Save each saved list channel file.
+            for (list in lists) {
+                val entry = payload.savedLists.firstOrNull { it.list.id == list.id }
+                if (entry != null) {
+                    storage.saveListChannels(list, entry.channels, entry.groups)
+                } else if (payload.source != null && list.source.sourceId == payload.source.sourceId) {
+                    storage.saveListChannels(list, payload.channels, payload.providerGroups)
+                } else {
+                    storage.saveListChannels(list, emptyList(), ProviderGroups())
+                }
             }
             storage.saveSavedLists(lists)
+            storage.saveActiveState(activeListIds, currentListId)
+            storage.saveFavoritesByList(favoritesByList)
+            storage.saveHiddenGroupsByList(hiddenGroupsByList)
+            storage.saveHiddenChannelsByList(hiddenChannelsByList)
+            storage.saveHistory(historyAll)
+            storage.savePlaybackPositions(playbackAll)
+            if (currentListId != null) {
+                storage.saveFavorites(emptySet())
+                storage.saveHiddenGroups(ProviderGroups())
+            }
+
+            // Internal state.
+            activeListIdsState = activeListIds
+            currentListIdState = currentListId
+            favoritesByListState = favoritesByList
+            hiddenGroupsByListState = hiddenGroupsByList
+            hiddenChannelsByListState = hiddenChannelsByList
+            historyAllState = historyAll
+            playbackAllState = playbackAll
+            legacyFavoritesState = emptySet()
+            legacyHiddenGroupsState = ProviderGroups()
+
+            // Visible view.
+            val visibleFavorites = if (currentListId != null) {
+                favoritesByList.getOrElse(currentListId) { emptySet() }
+            } else {
+                emptySet()
+            }
+            val visibleHiddenGroups = if (currentListId != null) {
+                hiddenGroupsByList.getOrElse(currentListId) { ProviderGroups() }
+            } else {
+                ProviderGroups()
+            }
+            val visibleHiddenChannels = if (currentListId != null) {
+                hiddenChannelsByList.getOrElse(currentListId) { emptySet() }
+            } else {
+                emptySet()
+            }
+            val visibleHistory = if (currentListId != null) {
+                historyAll.filter { it.listId == currentListId }
+            } else {
+                historyAll.filter { it.listId == null }
+            }
+            val visiblePlayback = if (currentListId != null) {
+                playbackAll.filter { it.listId == currentListId }
+            } else {
+                playbackAll.filter { it.listId == null }
+            }
+
             _state.update {
                 it.copy(
                     source = payload.source,
                     channels = payload.channels,
                     providerGroups = payload.providerGroups,
-                    favorites = payload.favorites,
+                    favorites = visibleFavorites,
                     savedLists = lists,
-                    hiddenGroups = payload.hiddenGroups,
-                    history = payload.history,
-                    playbackPositions = payload.playbackPositions,
+                    activeListIds = activeListIds,
+                    currentListId = currentListId,
+                    hiddenGroups = visibleHiddenGroups,
+                    hiddenChannelIds = visibleHiddenChannels,
+                    history = visibleHistory,
+                    playbackPositions = visiblePlayback,
                     loading = false,
                     error = null,
                 )
