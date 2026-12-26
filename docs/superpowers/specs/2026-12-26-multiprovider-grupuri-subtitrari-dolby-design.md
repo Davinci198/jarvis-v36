@@ -118,7 +118,9 @@ Concluzie: TV box-ul are decodere hardware pentru Dolby Vision și Dolby Audio (
   - canale ascunse: `Map<listId, Set<channelId>>`;
   - poziții de redare: `PlaybackPositionEntry` primește `listId: String? = null`; cheia efectivă e `(listId, channelId)`;
   - istoric: `WatchHistoryEntry` primește `listId: String? = null`; ecranele văd doar intrările providerului curent;
-  - selecții de grup pe tip: în `AppSettings`, `Map<listId, GroupSelection(live, movies, series)>`, cu fallback pe câmpurile vechi `liveGroup/moviesGroup/seriesGroup` pentru providerul curent.
+  - mementouri EPG: `EpgReminder` primește `listId: String? = null`, iar `idFor` devine `listId|channelId|startMs`; `hasReminder`/`withReminder` lucrează pe providerul curent, iar lista din Setări arată mementourile providerului curent; mementourile programate rămân active global (notificarea pornește indiferent de providerul selectat), dar sunt șterse când lista lor e ștearsă;
+  - selecții de grup pe tip: în `AppSettings`, `Map<listId, GroupSelection(live, movies, series)>`, cu fallback pe câmpurile vechi `liveGroup/moviesGroup/seriesGroup` pentru providerul curent;
+  - timestamp-uri de refresh: în `AppSettings`, `lastPlaylistRefreshByList: Map<listId, Long>` și `lastEpgRefreshBySource: Map<sourceId, Long>` (câmpurile vechi `lastPlaylistRefreshAtMs`/`lastEpgRefreshAtMs` rămân doar pentru migrare/fallback), ca un refresh al providerului A să nu ascundă că providerul B e învechit.
 - `SourceState` păstrează câmpurile actuale pentru providerul curent (`source`, `channels`, `providerGroups`, `favorites`, `hiddenGroups`), plus:
   - `activeListIds`, `currentListId`, `hiddenChannelIds` (setul providerului curent), `savedLists` cu badge activ calculat după `activeListIds`;
   - `history` și `playbackPositions` deja filtrate/scope-ate la providerul curent, ca ecranele existente să nu se schimbe major.
@@ -130,9 +132,9 @@ Concluzie: TV box-ul are decodere hardware pentru Dolby Vision și Dolby Audio (
 - `deactivateSavedList(id)` (butonul **Dezactivează**): elimină lista din `activeListIds`; dacă nu rămâne niciun provider activ, acțiunea e refuzată cu mesaj („Trebuie să rămână cel puțin un provider activ.”). Dacă lista dezactivată era cea curentă, se comută automat pe următorul provider activ (în ordinea din `savedLists`). Nu șterge nimic din date.
 - `selectProvider(id)` (din selectorul de provider): schimbă `currentListId`, încarcă canalele listei (indicator de încărcare), păstrează `activeListIds`, actualizează draft-ul și lasă EPG-ul să se reîncarce pe noul `sourceId` (cache-ul EPG existent e deja pe `sourceId`). Grupul activ pe fiecare tip vine din selecția per provider; dacă grupul nu mai există, fallback `Toate`.
 - Import listă nouă sau actualizare după nume (`persistLoad`, `saveCurrentList`): lista salvată devine activă și curentă, iar ceilalți provideri activi rămân activi; `activeListIds` include lista.
-- `deleteSavedList(id)`: șterge fișierul și intrarea listei plus starea ei per provider (favorite, ascunse, poziții, selecții); dacă era activă o elimină din `activeListIds`; dacă era curentă comută pe alt provider activ, iar dacă nu mai există niciunul se comportă ca acum (sursă goală). Dacă lista ștearsă e ultima rămasă, aplicația ajunge în starea fără sursă.
+- `deleteSavedList(id)`: șterge fișierul și intrarea listei plus starea ei per provider (favorite, ascunse, poziții, selecții, mementouri EPG); dacă era activă o elimină din `activeListIds`; dacă era curentă comută pe alt provider activ, iar dacă nu mai există niciunul se comportă ca acum (sursă goală). Dacă lista ștearsă e ultima rămasă, aplicația ajunge în starea fără sursă.
 - `moveSavedList` neschimbat; ordinea din selectorul de provider = ordinea din `savedLists` filtrată cu `activeListIds`.
-- Auto-refresh-ul existent (`autoRefreshHours`) rămâne pentru providerul curent; fiecare listă activă se poate actualiza explicit din **Modifică**. (Apel al meu, vezi §10.)
+- Auto-refresh-ul existent (`autoRefreshHours`) rămâne pentru providerul curent, dar se evaluează cu timestamp-ul per listă: la pornire și după fiecare comutare de provider (`selectProvider`/activare), dacă providerul curent nu are timestamp sau e mai vechi decât pragul, se pornește refresh-ul silențios pentru acel provider (actualizând `lastPlaylistRefreshByList[id]`). Ceilalți provideri activi se pot actualiza explicit din **Modifică**; `lastEpgRefreshBySource[sourceId]` se actualizează când EPG-ul sursei respective se încarcă. Setările și Diagnosticele afișează timestamp-urile providerului curent. (Apel al meu, vezi §10.)
 
 **Selectorul de provider în meniul principal:**
 
@@ -204,8 +206,9 @@ hint
 
 **Filtrarea canalelor ascunse:**
 
-- `hiddenChannelIds` (per provider) se aplică pe canalele de nivel superior (Live, filme, seriale părinte): sunt excluse din Live, Filme, Seriale, Favorite, Căutare, Ghid, istoricul de navigare? (istoricul vizionărilor rămâne; doar lansarea dintr-un card nu se aplică pentru canale ascunse) și din lista de zap a playerului (`PlayerChannels`). Implementarea centrală (filtrare la derivarea canalelor vizibile sau în `ChannelFilters` + punctele de zap) rămâne la latitudinea builderului, dar niciun ecran de navigare nu trebuie să mai arate canalul ascuns.
-- Ascunderea nu oprește redarea curentă și nu șterge canalul din fișierul listei, favorite, poziții sau istoric; doar îl scoate din navigare.
+- `hiddenChannelIds` (per provider) se aplică pe canalele de nivel superior (Live, filme, seriale părinte): sunt excluse din Live, Filme, Seriale, Favorite, Căutare, Ghid și din lista de zap a playerului (`PlayerChannels`). Implementarea centrală (filtrare la derivarea canalelor vizibile sau în `ChannelFilters` + punctele de zap) rămâne la latitudinea builderului, dar niciun ecran de navigare nu trebuie să mai arate canalul ascuns.
+- **Istoric, seriale și redare:** un canal ascuns nu mai apare nici în ecranul Istoric (intrările rămân stocate, dar sunt filtrate cât timp canalul e ascuns; reactivarea le face din nou vizibile), nici ca punct de reluare. Ascunderea unui serial părinte ascunde serialul din grilă și ascunde/elimină din uz toate intrările și episoadele care îi aparțin: intrările de istoric cu `seriesId`-ul serialului (chiar dacă `channelId` e al episodului), panoul de seriale din player, auto-avansarea la episodul următor și lista de zap. Maparea episod → serial părinte se face prin `seriesId` (și prin id-ul părinte pentru canalele de nivel superior), nu doar prin `channelId`, pentru că episoadele au id-uri proprii. Dacă utilizatorul urmărește deja un episod în momentul ascunderii, redarea curentă continuă; politica se aplică la următoarea navigare/următorul playback.
+- Ascunderea nu oprește redarea curentă și nu șterge canalul din fișierul listei, favorite, poziții sau istoric; doar îl scoate din navigare și din suprafețele de reluare/episoade cât timp e ascuns.
 - Ascunderea unui serial părinte ascunde serialul din grila de seriale (episoadele se încarcă doar prin serialul părinte).
 
 **Ecranul „Canale ascunse”:**
@@ -307,10 +310,10 @@ hint
 - **Migrare date existente (o singură dată, idempotentă, la `hydrate`):**
   - Dacă există `source` curent + canale și nu există listă salvată cu același `sourceId`, se creează o listă salvată pentru sursa curentă (nume din `draft.listName` sau nume automat), cu fișierul ei de canale. Apoi `activeListIds = {id}` și `currentListId = id`.
   - Dacă există deja listă potrivită: `activeListIds = {id}`, `currentListId = id`.
-  - `favorites`, `hiddenGroups`, `liveGroup/moviesGroup/seriesGroup` vechi se atribuie providerului curent; intrările vechi din `history`/`playbackPositions` primesc `listId = currentListId`.
+  - `favorites`, `hiddenGroups`, `liveGroup/moviesGroup/seriesGroup` vechi se atribuie providerului curent; intrările vechi din `history`/`playbackPositions` primesc `listId = currentListId`; mementourile EPG vechi primesc `listId = currentListId` și li se recalculează id-ul; `lastPlaylistRefreshAtMs`/`lastEpgRefreshAtMs` vechi se copiază în map-urile per listă/sursă pentru providerul curent.
   - Dacă nu există sursă curentă: `activeListIds` rămâne gol până la primul import (sau dacă există liste salvate dar niciuna activă, se păstrează comportamentul fără sursă până la activare).
   - Se păstrează compatibilitatea cu fișierele de listă existente (`filesDir/lists/<id>.enc`).
-- **Backup:** `BackupPayload` primește `formatVersion = 2` cu `activeListIds`, `currentListId`, starea per provider (favorite, grupuri ascunse, canale ascunse, selecții de grup, istoric/poziții cu `listId`) și `settings`. Decodarea backup-urilor v1 rămâne funcțională și aplică aceeași migrare ca la upgrade; test roundtrip v2 + restore v1.
+- **Backup:** `BackupPayload` primește `formatVersion = 2` cu `activeListIds`, `currentListId`, starea per provider (favorite, grupuri ascunse, canale ascunse, selecții de grup, istoric/poziții cu `listId`, mementouri EPG cu `listId`, timestamp-uri per listă/sursă) și `settings`. Decodarea backup-urilor v1 rămâne funcțională și aplică aceeași migrare ca la upgrade; test roundtrip v2 + restore v1.
 - **Ștergere/curățare:** ștergerea listei curăță fișierul listei și intrările per provider; backup-ul include doar stări asociate listelor existente.
 
 ## 10. Decizii luate de mine (de verificat la citire)
@@ -318,9 +321,9 @@ hint
 - Selectorul de provider aparține ecranelor Live/Filme/Seriale/Favorite și apare doar cu ≥2 provideri activi; comutarea încarcă lista din fișierul criptat.
 - Ultimul provider activ nu poate fi dezactivat; ștergerea ultimei liste active duce în starea fără sursă, ca acum.
 - **Modifică** = redenumire + actualizare din sursa salvată; nu editează credențiale.
-- Auto-refresh-ul existent rămâne doar pe providerul curent; ceilalți se actualizează explicit din **Modifică**.
-- Ecranul **Canale ascunse** stă în meniul lateral și lucrează pe providerul curent; se ascund doar canale de nivel superior (nu episoade individuale); ascunderea nu atinge favorite/istoric/poziții.
-- Starea per provider acoperă favorite, grupuri ascunse, canale ascunse, selecții de grup, istoric și poziții de redare; EPG rămâne pe `sourceId` (deja separat).
+- Auto-refresh-ul existent rămâne doar pe providerul curent, dar cu timestamp-uri per listă/sursă și reevaluare la comutarea providerului; ceilalți se actualizează explicit din **Modifică**. Setările și Diagnosticele arată timestamp-urile providerului curent.
+- Ecranul **Canale ascunse** stă în meniul lateral și lucrează pe providerul curent; se ascund doar canale de nivel superior (nu episoade individuale). Ascunderea exclude canalul din toate suprafețele de navigare, inclusiv din Istoric și din reluare; ascunderea serialului părinte exclude și episoadele/intrările sale (prin `seriesId`) din istoric, panoul de seriale, auto-avansarea episodului următor și zap. Datele rămân stocate, iar reactivarea le readuce.
+- Starea per provider acoperă favorite, grupuri ascunse, canale ascunse, selecții de grup, istoric, poziții de redare și mementouri EPG (mementourile programate încă funcționează global, dar sunt curățate la ștergerea listei); EPG și timestamp-urile lui rămân pe `sourceId` (deja separat).
 - Subtitrări: toggle global implicit **pornit**, limbă fixă română în acest batch; Live doar embedded; filme/seriale primesc căutare automată + manuală OpenSubtitles (legacy public, fără cont); fără potrivire sigură nu se aplică automat; cache local; nu blochează redarea.
 - Ajustarea de întârziere subtitrări se aplică per playback (reset la schimbare canal), pași 0.5 s, max ±10 s.
 - Dolby: **Preferă Dolby** implicit pornită; politica alege Dolby doar dintre piste suportate, cu româna și limba sistemului ca tie-break; selecția manuală are prioritate per playback; fără decodor software adăugat.
@@ -337,8 +340,9 @@ hint
 ## 12. Testare și verificare
 
 - **Unit tests (JUnit, `app/src/test`):**
-  - repository: activare multiplă, dezactivare (inclusiv refuzul ultimului activ), comutare provider, ștergere cu comutare, import nou care păstrează activii, redenumire validă/duplicat, refresh listă (succes, eșec păstrează datele, M3uFile refuzat), izolarea favoritelor/grupurilor/canalelor ascunse/istoric/poziții între provideri;
-  - migrare din `PersistedData` vechi (cu/fără listă potrivită) și backup v1→v2;
+  - repository: activare multiplă, dezactivare (inclusiv refuzul ultimului activ), comutare provider, ștergere cu comutare, import nou care păstrează activii, redenumire validă/duplicat, refresh listă (succes, eșec păstrează datele, M3uFile refuzat), izolarea favoritelor/grupurilor/canalelor ascunse/istoric/poziții/mementourilor între provideri, curățarea mementourilor la ștergerea listei, timestamp-uri de refresh per listă și auto-refresh la comutarea providerului;
+  - filtrare canale ascunse: istoric (inclusiv episoade ale unui serial ascuns prin `seriesId`), reluare, panou seriale, auto-avansare episod următor, zap, favorite, căutare, ghid; reactivarea readuce intrările;
+  - migrare din `PersistedData` vechi (cu/fără listă potrivită, mementouri și timestamp-uri) și backup v1→v2;
   - grupuri: selecție per provider/tip, fallback pe Toate, date pentru toate cele 3 taburi;
   - subtitrări: curățare titlu extras an/sezon/episod, potrivire limbă română embedded, parsare răspuns OpenSubtitles, decomprimare gzip, decodare UTF-8/Windows-1250, scor de potrivire, cheie cache, decizie auto pe tip (Live fără căutare);
   - Dolby: etichete audio (AC3/EAC3/JOC/AC4/DTS/AAC, canale, limbă), alegere pistă Dolby cu tie-break și fallback, detectare badge Dolby Vision/HDR.
