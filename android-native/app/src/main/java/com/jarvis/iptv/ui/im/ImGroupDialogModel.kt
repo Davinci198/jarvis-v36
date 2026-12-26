@@ -90,16 +90,18 @@ object ImGroupDialogModel {
         return if (manage) {
             buildList {
                 add(ImGroupRow(ImGroupRowAction.Done))
-                allGroups.forEach { group ->
-                    add(
-                        ImGroupRow(
-                            action = ImGroupRowAction.ToggleHidden(group),
-                            group = group,
-                            count = counts[group] ?: 0,
-                            hidden = group in hiddenGroups,
-                        ),
-                    )
-                }
+                allGroups
+                    .filter { it.isNotBlank() && it != ChannelFilters.ALL }
+                    .forEach { group ->
+                        add(
+                            ImGroupRow(
+                                action = ImGroupRowAction.ToggleHidden(group),
+                                group = group,
+                                count = counts[group] ?: 0,
+                                hidden = group in hiddenGroups,
+                            ),
+                        )
+                    }
                 add(ImGroupRow(ImGroupRowAction.HideAll))
                 add(ImGroupRow(ImGroupRowAction.ShowAll))
             }

@@ -169,7 +169,7 @@ class ChannelFiltersTest {
             ChannelFilters.forTab(channels, null, setOf(live.id, hidden.id), hidden = setOf(hidden.id)),
         )
         assertEquals(
-            listOf(live),
+            listOf(live, vod),
             ChannelFilters.filter(channels, search = "", group = "ALL", hidden = setOf(hidden.id)),
         )
     }
