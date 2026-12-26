@@ -698,7 +698,7 @@ private fun PlayerContent(
                         nextCountdown = NEXT_EPISODE_COUNTDOWN_S
                         controlsVisible = true
                         JarvisLog.i(
-                            "PLAYER next episode countdown id=${channel.id} next=${latestNextEpisode?.id}"
+                            "PLAYER next episode countdown id=${channel.id} next=${latestNextEpisode?.channel?.id}"
                         )
                     }
                 }
