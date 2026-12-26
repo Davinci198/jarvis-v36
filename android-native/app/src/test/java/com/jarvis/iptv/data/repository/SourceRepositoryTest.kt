@@ -60,6 +60,7 @@ class SourceRepositoryTest {
         val listFiles = mutableMapOf<String, StoredChannels>()
         val order = mutableListOf<String>()
         var clearCount = 0
+        var failingListId: String? = null
 
         override suspend fun loadAll(): PersistedData {
             loadAllCalls++
@@ -152,6 +153,9 @@ class SourceRepositoryTest {
 
         override suspend fun loadListChannels(list: SavedList): StoredChannels? {
             listLoads += list.id
+            if (list.id == failingListId) {
+                throw IllegalStateException("simulated list load failure")
+            }
             return listFiles[list.id]
         }
 
@@ -2308,6 +2312,157 @@ class SourceRepositoryTest {
         assertTrue(repo.resolveCategories().single().entries.none { it.key == "list-a|series-7-s1-e1" })
         repo.toggleHiddenChannel("series-7")
         assertTrue(repo.resolveCategories().single().entries.any { it.key == "list-a|series-7-s1-e1" })
+    }
+
+    @Test
+    fun resolveCategoriesFallsBackToListOwningChannelWhenStoredListIdIsWrong() = runTest {
+        val sourceB = SourceConfig.M3uUrl(url = "http://example.com/b.m3u", sourceId = "m3u-list-b")
+        val listA = SavedList(id = "list-a", name = "Alpha", source = xtreamSource, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "Beta", source = sourceB, channelCount = 2)
+        val storage = FakeStorage(
+            PersistedData(
+                source = xtreamSource,
+                channels = listOf(channel("a-1", "A1", "http://x/a1")),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(listA, listB),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-a",
+                customCategories = listOf(
+                    CustomCategory(
+                        id = "cat-1",
+                        name = "Mix",
+                        entries = listOf(
+                            ChannelRef("list-a", "b-1"),
+                            ChannelRef("list-a", "b-hidden"),
+                            ChannelRef("list-b", "b-1"),
+                        ),
+                    ),
+                ),
+                hiddenChannelsByList = mapOf("list-b" to setOf("b-hidden")),
+            ),
+        )
+        storage.listFiles["list-a"] = StoredChannels(
+            listOf(channel("a-1", "A1", "http://x/a1")),
+            ProviderGroups(),
+        )
+        storage.listFiles["list-b"] = StoredChannels(
+            listOf(
+                channel("b-1", "B1", "http://x/b1"),
+                channel("b-hidden", "Hidden", "http://x/b-hidden"),
+            ),
+            ProviderGroups(),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        val entries = repo.resolveCategories().single().entries
+        assertEquals(listOf("list-b|b-1", "list-b|b-1"), entries.map { it.key })
+        val remapped = entries.first()
+        assertEquals("B1", remapped.channel?.name)
+        assertEquals("Beta", remapped.providerName)
+        assertEquals("list-a", remapped.refListId)
+        assertTrue(remapped.providerActive)
+        assertTrue(remapped.available)
+        // Stored category references stay untouched for diagnostics/removal.
+        assertEquals(3, repo.state.value.customCategories.single().entries.size)
+    }
+
+    @Test
+    fun resolveCategoriesRetriesAfterTransientListLoadFailure() = runTest {
+        val sourceB = SourceConfig.M3uUrl(url = "http://example.com/b.m3u", sourceId = "m3u-list-b")
+        val listA = SavedList(id = "list-a", name = "Alpha", source = xtreamSource, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "Beta", source = sourceB, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = xtreamSource,
+                channels = listOf(channel("a-1", "A1", "http://x/a1")),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(listA, listB),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-a",
+                customCategories = listOf(
+                    CustomCategory(
+                        id = "cat-1",
+                        name = "Mix",
+                        entries = listOf(ChannelRef("list-b", "b-1")),
+                    ),
+                ),
+            ),
+        )
+        storage.listFiles["list-b"] = StoredChannels(
+            listOf(channel("b-1", "B1", "http://x/b1")),
+            ProviderGroups(),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        storage.failingListId = "list-b"
+        val failed = repo.resolveCategories().single().entries.single()
+        assertNull(failed.channel)
+        assertFalse(failed.available)
+
+        storage.failingListId = null
+        val retried = repo.resolveCategories().single().entries.single()
+        assertEquals("B1", retried.channel?.name)
+        assertTrue(retried.available)
+        assertEquals("list-b", retried.listId)
+    }
+
+    @Test
+    fun resolveActiveProviderChannelsReturnsOnlyActiveListsInSavedOrder() = runTest {
+        val sourceB = SourceConfig.M3uUrl(url = "http://example.com/b.m3u", sourceId = "m3u-list-b")
+        val sourceC = SourceConfig.M3uUrl(url = "http://example.com/c.m3u", sourceId = "m3u-list-c")
+        val listA = SavedList(id = "list-a", name = "Alpha", source = xtreamSource, channelCount = 2)
+        val listB = SavedList(id = "list-b", name = "Beta", source = sourceB, channelCount = 2)
+        val listC = SavedList(id = "list-c", name = "Gamma", source = sourceC, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = xtreamSource,
+                channels = listOf(
+                    channel("a-1", "A1", "http://x/a1"),
+                    channel("a-hidden", "A Hidden", "http://x/a-hidden"),
+                ),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(listA, listB, listC),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-a",
+                hiddenChannelsByList = mapOf(
+                    "list-a" to setOf("a-hidden"),
+                    "list-b" to setOf("b-hidden"),
+                    "list-c" to setOf("c-1"),
+                ),
+            ),
+        )
+        storage.listFiles["list-b"] = StoredChannels(
+            listOf(
+                channel("b-1", "B1", "http://x/b1"),
+                channel("b-hidden", "B Hidden", "http://x/b-hidden"),
+            ),
+            ProviderGroups(),
+        )
+        storage.listFiles["list-c"] = StoredChannels(
+            listOf(channel("c-1", "C1", "http://x/c1")),
+            ProviderGroups(),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        val providers = repo.resolveActiveProviderChannels()
+        assertEquals(listOf("list-a", "list-b"), providers.map { it.listId })
+        assertEquals(listOf("Alpha", "Beta"), providers.map { it.providerName })
+        assertEquals(listOf("a-1", "a-hidden"), providers[0].channels.map { it.id })
+        assertEquals(setOf("a-hidden"), providers[0].hiddenChannelIds)
+        assertEquals(listOf("b-1", "b-hidden"), providers[1].channels.map { it.id })
+        assertEquals(setOf("b-hidden"), providers[1].hiddenChannelIds)
+        assertTrue(storage.listLoads.none { it == "list-a" || it == "list-c" })
+
+        // Cached per-list snapshot is reused until the list changes.
+        val loadsBefore = storage.listLoads.count { it == "list-b" }
+        repo.resolveActiveProviderChannels()
+        assertEquals(loadsBefore, storage.listLoads.count { it == "list-b" })
     }
 
     @Test

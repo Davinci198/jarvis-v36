@@ -2,6 +2,7 @@ package com.jarvis.iptv.data.repository
 
 import com.jarvis.iptv.data.backup.BackupListEntry
 import com.jarvis.iptv.data.backup.BackupPayload
+import com.jarvis.iptv.data.model.ActiveProviderChannels
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelRef
@@ -116,6 +117,7 @@ class SourceRepository(
     private var playbackAllState: List<PlaybackPositionEntry> = emptyList()
     private var legacyFavoritesState: Set<String> = emptySet()
     private var legacyHiddenGroupsState: ProviderGroups = ProviderGroups()
+    private val loggedReferenceIssues = mutableSetOf<String>()
 
     suspend fun hydrate() {
         JarvisLog.i("REPO hydrate start")
@@ -1972,6 +1974,7 @@ class SourceRepository(
         val listsById = state.savedLists.associateBy { it.id }
         val currentId = currentListIdState
         val active = activeListIdsState
+        val fallbackCache = mutableMapOf<String, Pair<SavedList, Channel>?>()
         state.customCategories.mapNotNull { category ->
             val entries = category.entries.mapNotNull { ref ->
                 val list = listsById[ref.listId] ?: return@mapNotNull null
@@ -1981,21 +1984,76 @@ class SourceRepository(
                     currentChannels = state.channels,
                     list = list,
                 )
-                val channel = channels.firstOrNull { it.id == ref.channelId }
-                val hidden = hiddenChannelsByListState[ref.listId].orEmpty()
+                var resolvedList = list
+                var channel = channels.firstOrNull { it.id == ref.channelId }
+                if (channel == null) {
+                    val cacheKey = "${ref.listId}|${ref.channelId}"
+                    val fallback = if (fallbackCache.containsKey(cacheKey)) {
+                        fallbackCache[cacheKey]
+                    } else {
+                        findChannelInOtherLists(
+                            state = state,
+                            currentId = currentId,
+                            skipListId = ref.listId,
+                            channelId = ref.channelId,
+                        ).also { fallbackCache[cacheKey] = it }
+                    }
+                    if (fallback != null) {
+                        resolvedList = fallback.first
+                        channel = fallback.second
+                        val issueKey = "moved|$cacheKey|${resolvedList.id}"
+                        if (loggedReferenceIssues.add(issueKey)) {
+                            JarvisLog.w(
+                                "REPO category ref resolved in another list category=${category.id.take(20)} " +
+                                    "storedList=${ref.listId} actualList=${resolvedList.id} channel=${ref.channelId.take(60)}"
+                            )
+                        }
+                    }
+                }
+                val hidden = hiddenChannelsByListState[resolvedList.id].orEmpty()
                 if (channel != null && ChannelVisibility.isHidden(channel, hidden)) {
                     return@mapNotNull null
                 }
+                if (channel == null) {
+                    val issueKey = "missing|${ref.listId}|${ref.channelId}"
+                    if (loggedReferenceIssues.add(issueKey)) {
+                        JarvisLog.w(
+                            "REPO category ref unresolved category=${category.id.take(20)} " +
+                                "list=${ref.listId} channel=${ref.channelId.take(60)} channels=${channels.size}"
+                        )
+                    }
+                }
                 ResolvedCategoryEntry(
-                    listId = ref.listId,
-                    channelId = ref.channelId,
+                    listId = resolvedList.id,
+                    channelId = channel?.id ?: ref.channelId,
                     channel = channel,
-                    providerName = list.name,
-                    providerActive = ref.listId in active,
+                    providerName = resolvedList.name,
+                    providerActive = resolvedList.id in active,
+                    refListId = ref.listId,
                 )
             }
             ResolvedCustomCategory(category = category, entries = entries)
         }
+    }
+
+    private suspend fun findChannelInOtherLists(
+        state: SourceState,
+        currentId: String?,
+        skipListId: String,
+        channelId: String,
+    ): Pair<SavedList, Channel>? {
+        for (candidate in state.savedLists) {
+            if (candidate.id == skipListId) continue
+            val channels = channelsForCategory(
+                listId = candidate.id,
+                currentId = currentId,
+                currentChannels = state.channels,
+                list = candidate,
+            )
+            val match = channels.firstOrNull { it.id == channelId }
+            if (match != null) return candidate to match
+        }
+        return null
     }
 
     private suspend fun channelsForCategory(
@@ -2006,9 +2064,44 @@ class SourceRepository(
     ): List<Channel> {
         if (listId == currentId) return currentChannels
         listChannelsCache[listId]?.let { return it }
-        val loaded = runCatching { storage.loadListChannels(list) }.getOrNull()?.channels.orEmpty()
-        listChannelsCache[listId] = loaded
-        return loaded
+        val loaded = runCatching { storage.loadListChannels(list) }
+        val stored = loaded.getOrNull()
+        if (loaded.isSuccess && stored != null) {
+            listChannelsCache[listId] = stored.channels
+            return stored.channels
+        }
+        val reason = if (loaded.isFailure) {
+            loaded.exceptionOrNull()?.javaClass?.simpleName ?: "error"
+        } else {
+            "missing-or-mismatch"
+        }
+        val issueKey = "load|$listId|$reason"
+        if (loggedReferenceIssues.add(issueKey)) {
+            JarvisLog.w("REPO list channels unavailable id=$listId reason=$reason")
+        }
+        return emptyList()
+    }
+
+    /** Channels of every active provider list, in saved-list order, for global search. */
+    suspend fun resolveActiveProviderChannels(): List<ActiveProviderChannels> = sourceMutex.withLock {
+        val state = _state.value
+        val currentId = currentListIdState
+        val active = activeListIdsState
+        state.savedLists
+            .filter { it.id in active }
+            .map { list ->
+                ActiveProviderChannels(
+                    listId = list.id,
+                    providerName = list.name,
+                    channels = channelsForCategory(
+                        listId = list.id,
+                        currentId = currentId,
+                        currentChannels = state.channels,
+                        list = list,
+                    ),
+                    hiddenChannelIds = hiddenChannelsByListState[list.id].orEmpty(),
+                )
+            }
     }
 
     private suspend fun persistCategories(updated: List<CustomCategory>): Result<Unit> = try {

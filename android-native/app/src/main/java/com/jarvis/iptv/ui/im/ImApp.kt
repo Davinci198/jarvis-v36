@@ -175,6 +175,27 @@ fun ImApp(viewModel: JarvisViewModel) {
         playerOpen = true
     }
 
+    fun playFromProvider(channel: Channel, listId: String?) {
+        if (listId == null || listId == ui.source.currentListId) {
+            play(channel)
+            return
+        }
+        quickSeries = null
+        viewModel.playTarget(PlaybackTarget(listId, channel)) {
+            playerOpen = true
+        }
+    }
+
+    fun openDetailsFromProvider(channel: Channel, listId: String?) {
+        if (listId == null || listId == ui.source.currentListId) {
+            openDetails(channel)
+            return
+        }
+        viewModel.withProvider(listId) {
+            openDetails(channel)
+        }
+    }
+
     fun selectGroup(group: String) {
         val normalized = if (group == ChannelFilters.ALL) "" else group
         val currentListId = ui.source.currentListId
@@ -235,12 +256,14 @@ fun ImApp(viewModel: JarvisViewModel) {
         listId: String,
         categoryId: String? = null,
         openCategories: Boolean = false,
+        refListId: String? = null,
     ) {
         channelMenuStage = if (openCategories) ImChannelMenuStage.CATEGORIES else ImChannelMenuStage.MENU
         channelMenuTarget = ChannelMenuTarget(
             channel = channel,
             listId = listId,
             categoryId = categoryId,
+            refListId = refListId,
         )
     }
 
@@ -496,8 +519,8 @@ fun ImApp(viewModel: JarvisViewModel) {
                 route == ImRoute.SEARCH -> ImSearchScreen(
                     ui = ui,
                     onOpenMenu = { openMenu() },
-                    onOpenDetails = { channel -> openDetails(channel) },
-                    onPlay = { channel -> play(channel) },
+                    onOpenDetails = { channel, listId -> openDetailsFromProvider(channel, listId) },
+                    onPlay = { channel, listId -> playFromProvider(channel, listId) },
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -528,7 +551,12 @@ fun ImApp(viewModel: JarvisViewModel) {
                         onEntryLongClick = { entry ->
                             val entryChannel = entry.channel
                             if (entryChannel != null) {
-                                openChannelMenu(entryChannel, entry.listId, categoryId = categoryId)
+                                openChannelMenu(
+                                    channel = entryChannel,
+                                    listId = entry.listId,
+                                    categoryId = categoryId,
+                                    refListId = entry.refListId,
+                                )
                             }
                         },
                         modifier = Modifier.fillMaxSize(),
@@ -694,9 +722,19 @@ fun ImApp(viewModel: JarvisViewModel) {
                     channelMenuTarget = null
                 },
                 onToggleCategory = { categoryId ->
+                    val refListId = menuTarget.refListId
+                    val hasStoredRef = refListId != null && refListId != menuTarget.listId &&
+                        ui.source.customCategories.firstOrNull { it.id == categoryId }?.entries?.any {
+                            it.listId == refListId && it.channelId == menuTarget.channel.id
+                        } == true
+                    val toggleListId = if (hasStoredRef && refListId != null) {
+                        refListId
+                    } else {
+                        menuTarget.listId
+                    }
                     viewModel.toggleChannelInCategory(
                         categoryId,
-                        menuTarget.listId,
+                        toggleListId,
                         menuTarget.channel.id,
                     )
                 },
@@ -713,7 +751,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                     if (categoryId != null) {
                         viewModel.removeChannelFromCategory(
                             categoryId,
-                            menuTarget.listId,
+                            menuTarget.refListId ?: menuTarget.listId,
                             menuTarget.channel.id,
                         )
                     }

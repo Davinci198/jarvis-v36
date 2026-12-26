@@ -30,6 +30,8 @@ data class ResolvedCategoryEntry(
     val channel: Channel?,
     val providerName: String,
     val providerActive: Boolean,
+    /** Original list id stored in the category reference; differs when the entry was remapped. */
+    val refListId: String = listId,
 ) {
     val key: String get() = "$listId|$channelId"
     val available: Boolean get() = channel != null && providerActive
@@ -50,3 +52,14 @@ data class PlaybackTarget(
 ) {
     val key: String get() = "${listId.orEmpty()}|${channel.id}"
 }
+
+/**
+ * Full channel snapshot for one active provider list, used by cross-provider
+ * search and other global views. [hiddenChannelIds] belongs to that provider.
+ */
+data class ActiveProviderChannels(
+    val listId: String,
+    val providerName: String,
+    val channels: List<Channel>,
+    val hiddenChannelIds: Set<String> = emptySet(),
+)

@@ -1,0 +1,97 @@
+package com.jarvis.iptv.ui.im
+
+import com.jarvis.iptv.data.model.ActiveProviderChannels
+import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ImSearchModelsTest {
+    private fun channel(
+        id: String,
+        name: String,
+        group: String? = null,
+        kind: ChannelKind = ChannelKind.LIVE,
+    ) = Channel(id = id, name = name, url = "http://example.com/$id", group = group, kind = kind)
+
+    @Test
+    fun candidatesFlattenActiveProvidersAndSkipOwnHiddenChannels() {
+        val providers = listOf(
+            ActiveProviderChannels(
+                listId = "list-a",
+                providerName = "Alpha",
+                channels = listOf(
+                    channel("same", "A Same", "News"),
+                    channel("a-hidden", "A Hidden", "News"),
+                ),
+                hiddenChannelIds = setOf("a-hidden"),
+            ),
+            ActiveProviderChannels(
+                listId = "list-b",
+                providerName = "Beta",
+                channels = listOf(
+                    channel("same", "B Same", "Sport"),
+                    channel("b-ok", "B OK", "Sport"),
+                ),
+                hiddenChannelIds = emptySet(),
+            ),
+        )
+
+        val candidates = ImSearchModel.candidates(providers, fallbackChannels = emptyList())
+
+        assertEquals(listOf("list-a|same", "list-b|same", "list-b|b-ok"), candidates.map { it.key })
+        assertEquals(listOf("Alpha", "Beta", "Beta"), candidates.map { it.providerName })
+        assertEquals("A Same", candidates[0].channel.name)
+        assertEquals("B Same", candidates[1].channel.name)
+    }
+
+    @Test
+    fun candidatesFallBackToCurrentProviderWhenSnapshotEmpty() {
+        val current = listOf(
+            channel("a-1", "One"),
+            channel("a-hidden", "Hidden"),
+        )
+
+        val candidates = ImSearchModel.candidates(
+            providers = emptyList(),
+            fallbackChannels = current,
+            fallbackHiddenIds = setOf("a-hidden"),
+            fallbackProviderName = "Alpha",
+        )
+
+        assertEquals(listOf("a-1"), candidates.map { it.channel.id })
+        assertNull(candidates.single().listId)
+        assertEquals("Alpha", candidates.single().providerName)
+        assertEquals("|a-1", candidates.single().key)
+    }
+
+    @Test
+    fun searchMatchesNameAndGroupIgnoringCaseAndTrimsQuery() {
+        val candidates = listOf(
+            ImSearchResult("list-a", "Alpha", channel("1", "RAI 1 HD", "Italia")),
+            ImSearchResult("list-b", "Beta", channel("2", "Digi Sport 1", "Sport")),
+            ImSearchResult("list-b", "Beta", channel("3", "Movie", "Italia Cinema", ChannelKind.VOD)),
+        )
+
+        assertEquals(listOf("1", "3"), ImSearchModel.search(candidates, null, "  italia ").map { it.channel.id })
+        assertEquals(listOf("2"), ImSearchModel.search(candidates, null, "sport").map { it.channel.id })
+        assertEquals(emptyList<String>(), ImSearchModel.search(candidates, null, "   ").map { it.channel.id })
+        assertTrue(ImSearchModel.search(candidates, null, "missing").isEmpty())
+    }
+
+    @Test
+    fun searchFiltersByKindIncludingSameNameAcrossKinds() {
+        val candidates = listOf(
+            ImSearchResult("list-a", "Alpha", channel("live", "Same", "News", ChannelKind.LIVE)),
+            ImSearchResult("list-b", "Beta", channel("vod", "Same", "News", ChannelKind.VOD)),
+            ImSearchResult("list-b", "Beta", channel("series", "Same", "News", ChannelKind.SERIES)),
+        )
+
+        assertEquals(listOf("live"), ImSearchModel.search(candidates, ChannelKind.LIVE, "same").map { it.channel.id })
+        assertEquals(listOf("vod"), ImSearchModel.search(candidates, ChannelKind.VOD, "same").map { it.channel.id })
+        assertEquals(listOf("series"), ImSearchModel.search(candidates, ChannelKind.SERIES, "same").map { it.channel.id })
+        assertEquals(3, ImSearchModel.search(candidates, null, "same").size)
+    }
+}
