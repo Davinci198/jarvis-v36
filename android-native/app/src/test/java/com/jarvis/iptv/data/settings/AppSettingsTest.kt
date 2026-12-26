@@ -156,7 +156,7 @@ class AppSettingsTest {
             listId = "A",
         )
         val legacy = EpgReminder(
-            id = EpgReminder.idFor("ch1", future), // will rewrite to same id as scoped
+            id = EpgReminder.idFor(null, "ch1", future), // will rewrite to same id as scoped
             channelId = "ch1",
             channelName = "Legacy",
             programTitle = "Film",
