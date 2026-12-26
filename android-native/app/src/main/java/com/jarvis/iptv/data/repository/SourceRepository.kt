@@ -126,6 +126,10 @@ class SourceRepository(
             val playbackAll = data.playbackPositions.toMutableList()
             var legacyFavorites = data.favorites
             var legacyHiddenGroups = data.hiddenGroups
+            val hadLegacyData = data.favorites.isNotEmpty() ||
+                data.hiddenGroups != ProviderGroups() ||
+                data.history.any { it.listId == null } ||
+                data.playbackPositions.any { it.listId == null }
 
             var listsChanged = false
             val providerGroups = if (data.providerGroups.isEmpty()) {
@@ -188,7 +192,7 @@ class SourceRepository(
                 if (updatedPlayback != playbackAll) assignedLegacy = true
                 playbackAll.clear()
                 playbackAll.addAll(updatedPlayback)
-                if (assignedLegacy) {
+                if (currentListId != null && hadLegacyData) {
                     legacyFavorites = emptySet()
                     legacyHiddenGroups = ProviderGroups()
                 }
@@ -219,7 +223,7 @@ class SourceRepository(
             if (playbackChanged && currentListId != null) {
                 storage.savePlaybackPositions(playbackAll)
             }
-            if (assignedLegacy) {
+            if (currentListId != null && hadLegacyData) {
                 storage.saveFavorites(emptySet())
                 storage.saveHiddenGroups(ProviderGroups())
             }
@@ -897,7 +901,31 @@ class SourceRepository(
                 channels = state.channels,
                 groups = state.providerGroups,
             )
-            _state.update { it.copy(savedLists = updated) }
+            val saved = updated.firstOrNull { it.source.sourceId == source.sourceId }
+            if (saved != null) {
+                activeListIdsState = activeListIdsState + saved.id
+                currentListIdState = saved.id
+                storage.saveActiveState(activeListIdsState, currentListIdState)
+                val fav = favoritesByListState.getOrElse(saved.id) { emptySet() }
+                val hg = hiddenGroupsByListState.getOrElse(saved.id) { ProviderGroups() }
+                val hc = hiddenChannelsByListState.getOrElse(saved.id) { emptySet() }
+                val hist = historyAllState.filter { it.listId == saved.id }
+                val pos = playbackAllState.filter { it.listId == saved.id }
+                _state.update {
+                    it.copy(
+                        savedLists = updated,
+                        activeListIds = activeListIdsState,
+                        currentListId = currentListIdState,
+                        favorites = fav,
+                        hiddenGroups = hg,
+                        hiddenChannelIds = hc,
+                        history = hist,
+                        playbackPositions = pos,
+                    )
+                }
+            } else {
+                _state.update { it.copy(savedLists = updated) }
+            }
             JarvisLog.i("REPO saveCurrentList ok lists=${updated.size}")
             Result.success(Unit)
         } catch (error: CancellationException) {
@@ -1318,15 +1346,44 @@ class SourceRepository(
                 )
                 storage.saveChannels(source, channels, groups)
                 storage.saveSource(source)
-                _state.update {
-                    it.copy(
-                        source = source,
-                        channels = channels,
-                        providerGroups = groups,
-                        savedLists = savedLists,
-                        loading = false,
-                        error = null,
-                    )
+                val saved = savedLists.firstOrNull { it.source.sourceId == source.sourceId }
+                if (saved != null) {
+                    activeListIdsState = activeListIdsState + saved.id
+                    currentListIdState = saved.id
+                    storage.saveActiveState(activeListIdsState, currentListIdState)
+                    val fav = favoritesByListState.getOrElse(saved.id) { emptySet() }
+                    val hg = hiddenGroupsByListState.getOrElse(saved.id) { ProviderGroups() }
+                    val hc = hiddenChannelsByListState.getOrElse(saved.id) { emptySet() }
+                    val hist = historyAllState.filter { it.listId == saved.id }
+                    val pos = playbackAllState.filter { it.listId == saved.id }
+                    _state.update {
+                        it.copy(
+                            source = source,
+                            channels = channels,
+                            providerGroups = groups,
+                            savedLists = savedLists,
+                            activeListIds = activeListIdsState,
+                            currentListId = currentListIdState,
+                            favorites = fav,
+                            hiddenGroups = hg,
+                            hiddenChannelIds = hc,
+                            history = hist,
+                            playbackPositions = pos,
+                            loading = false,
+                            error = null,
+                        )
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            source = source,
+                            channels = channels,
+                            providerGroups = groups,
+                            savedLists = savedLists,
+                            loading = false,
+                            error = null,
+                        )
+                    }
                 }
                 JarvisLog.i("REPO load $label success sourceId=${source.sourceId} channels=${channels.size}")
             }

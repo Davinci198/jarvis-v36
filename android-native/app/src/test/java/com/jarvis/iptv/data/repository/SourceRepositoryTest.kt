@@ -412,13 +412,11 @@ class SourceRepositoryTest {
         val state = repo.state.value
         assertNull(state.source)
         assertTrue(state.channels.isEmpty())
-        assertEquals(setOf("live-1", "live-2"), state.favorites)
+        assertTrue(state.favorites.isEmpty())
         assertTrue(state.hydrated)
         assertEquals(1, storage.clearCount)
         assertNull(storage.data.source)
         assertTrue(storage.data.channels.isEmpty())
-        assertEquals(setOf("live-1", "live-2"), storage.data.favorites)
-        assertTrue(storage.savedFavorites.isEmpty())
     }
 
     @Test
@@ -1338,5 +1336,251 @@ class SourceRepositoryTest {
         assertEquals(1, target.state.value.savedLists.size)
         val listId = target.state.value.savedLists.single().id
         assertEquals(2, targetStorage.listFiles[listId]?.channels?.size)
+    }
+
+    @Test
+    fun hydrateMigratesLegacySourceStateOnceAndIsIdempotent() = runTest {
+        val storage = FakeStorage(
+            PersistedData(
+                source = xtreamSource,
+                channels = listOf(channel("same", "One", kind = ChannelKind.LIVE)),
+                favorites = setOf("same"),
+                draft = FormDraft(listName = "Legacy"),
+                hiddenGroups = ProviderGroups(live = listOf("News")),
+                history = listOf(WatchHistoryEntry("same", 1000L, "One", ChannelKind.LIVE)),
+                playbackPositions = listOf(PlaybackPositionEntry("same", 5000L, 2000L)),
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        val state = repo.state.value
+        assertEquals(1, state.savedLists.size)
+        val list = state.savedLists.single()
+        assertEquals("Legacy", list.name)
+        assertEquals(xtreamSource, list.source)
+        assertEquals(setOf(list.id), state.activeListIds)
+        assertEquals(list.id, state.currentListId)
+        assertEquals(setOf("same"), state.favorites)
+        assertEquals(listOf("News"), state.hiddenGroups.live)
+        assertEquals(listOf(list.id), state.history.map { it.listId })
+        assertEquals(listOf(list.id), state.playbackPositions.map { it.listId })
+        assertEquals(setOf("same"), storage.data.favoritesByList[list.id])
+        assertTrue(storage.data.favorites.isEmpty())
+        assertEquals(1, storage.listChannelWrites.size)
+
+        val writesBefore = storage.listChannelWrites.size
+        val repo2 = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo2.hydrate()
+        assertEquals(list.id, repo2.state.value.savedLists.single().id)
+        assertEquals(1, repo2.state.value.savedLists.size)
+        assertEquals(setOf(list.id), repo2.state.value.activeListIds)
+        assertEquals(list.id, repo2.state.value.currentListId)
+        assertEquals(writesBefore, storage.listChannelWrites.size)
+    }
+
+    @Test
+    fun hydrateMatchesExistingSavedListForCurrentSource() = runTest {
+        val list = SavedList(id = "list-1", name = "Existing", source = xtreamSource, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = xtreamSource,
+                channels = listOf(channel("same", "One")),
+                favorites = setOf("same"),
+                draft = null,
+                savedLists = listOf(list),
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        assertEquals(1, repo.state.value.savedLists.size)
+        assertEquals(list.id, repo.state.value.savedLists.single().id)
+        assertEquals(list.id, repo.state.value.currentListId)
+        assertEquals(setOf("same"), storage.data.favoritesByList[list.id])
+    }
+
+    @Test
+    fun hydrateRestoresPersistedActiveProvidersAndFiltersVisibleState() = runTest {
+        val sourceA = xtreamSource.copy(sourceId = "xtream-a")
+        val sourceB = xtreamSource.copy(sourceId = "xtream-b")
+        val listA = SavedList(id = "list-a", name = "A", source = sourceA, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "B", source = sourceB, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceB,
+                channels = listOf(channel("b-ch", "B")),
+                favorites = emptySet(),
+                draft = null,
+                providerGroups = ProviderGroups(),
+                savedLists = listOf(listA, listB),
+                hiddenGroups = ProviderGroups(),
+                history = listOf(
+                    WatchHistoryEntry("same", 1000L, "A", ChannelKind.LIVE, listId = "list-a"),
+                    WatchHistoryEntry("same", 2000L, "B", ChannelKind.LIVE, listId = "list-b"),
+                ),
+                playbackPositions = listOf(
+                    PlaybackPositionEntry("same", 100L, 1L, listId = "list-a"),
+                    PlaybackPositionEntry("same", 200L, 2L, listId = "list-b"),
+                ),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-b",
+                favoritesByList = mapOf("list-a" to setOf("a-fav"), "list-b" to setOf("b-fav")),
+                hiddenGroupsByList = mapOf(
+                    "list-a" to ProviderGroups(live = listOf("AHidden")),
+                    "list-b" to ProviderGroups(live = listOf("BHidden")),
+                ),
+                hiddenChannelsByList = mapOf("list-a" to setOf("a-hidden"), "list-b" to setOf("b-hidden")),
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        val state = repo.state.value
+        assertEquals(setOf("b-fav"), state.favorites)
+        assertEquals(listOf("BHidden"), state.hiddenGroups.live)
+        assertEquals(setOf("b-hidden"), state.hiddenChannelIds)
+        assertEquals(listOf("same"), state.history.map { it.channelId })
+        assertEquals(listOf("same"), state.playbackPositions.map { it.channelId })
+        assertEquals(listOf("list-a", "list-b"), state.activeProviders.map { it.id })
+    }
+
+    @Test
+    fun sameIdsStayIsolatedAcrossProviderScopedMutations() = runTest {
+        val sourceA = xtreamSource.copy(sourceId = "xtream-a")
+        val sourceB = xtreamSource.copy(sourceId = "xtream-b")
+        val listA = SavedList(id = "list-a", name = "A", source = sourceA, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "B", source = sourceB, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceB,
+                channels = listOf(channel("b-ch", "B")),
+                favorites = emptySet(),
+                draft = null,
+                providerGroups = ProviderGroups(),
+                savedLists = listOf(listA, listB),
+                hiddenGroups = ProviderGroups(),
+                history = listOf(
+                    WatchHistoryEntry("same", 1000L, "A", ChannelKind.LIVE, listId = "list-a"),
+                    WatchHistoryEntry("same", 2000L, "B", ChannelKind.LIVE, listId = "list-b"),
+                ),
+                playbackPositions = listOf(
+                    PlaybackPositionEntry("same", 100L, 1L, listId = "list-a"),
+                    PlaybackPositionEntry("same", 200L, 2L, listId = "list-b"),
+                ),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-b",
+                favoritesByList = mapOf("list-a" to setOf("a-fav"), "list-b" to setOf("b-fav")),
+                hiddenGroupsByList = mapOf(
+                    "list-a" to ProviderGroups(live = listOf("AHidden")),
+                    "list-b" to ProviderGroups(live = listOf("BHidden")),
+                ),
+                hiddenChannelsByList = mapOf("list-a" to setOf("a-hidden"), "list-b" to setOf("b-hidden")),
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        repo.toggleFavorite("same")
+        repo.toggleGroupHidden(ChannelKind.LIVE, "News")
+        repo.setHiddenGroups(ChannelKind.VOD, listOf("Films"))
+        repo.toggleHiddenChannel("same")
+        repo.recordWatch(channel("same", "B"))
+        repo.recordPlaybackPosition("same", 9000L)
+        advanceUntilIdle()
+
+        assertEquals(setOf("a-fav"), storage.data.favoritesByList["list-a"])
+        assertEquals(setOf("b-fav", "same"), storage.data.favoritesByList["list-b"])
+        assertEquals(listOf("AHidden"), storage.data.hiddenGroupsByList["list-a"]?.live)
+        assertTrue(storage.data.hiddenGroupsByList["list-b"]?.live?.contains("News") == true)
+        assertEquals(listOf("Films"), storage.data.hiddenGroupsByList["list-b"]?.vod)
+        assertEquals(setOf("a-hidden"), storage.data.hiddenChannelsByList["list-a"])
+        assertEquals(setOf("b-hidden", "same"), storage.data.hiddenChannelsByList["list-b"])
+        val historyA = storage.data.history.filter { it.listId == "list-a" }
+        val historyB = storage.data.history.filter { it.listId == "list-b" }
+        assertEquals(1, historyA.size)
+        assertEquals(1, historyB.size)
+        assertEquals("same", historyA.single().channelId)
+        assertEquals("same", historyB.single().channelId)
+        val playbackA = storage.data.playbackPositions.filter { it.listId == "list-a" }
+        val playbackB = storage.data.playbackPositions.filter { it.listId == "list-b" }
+        assertEquals(1, playbackA.size)
+        assertEquals(1, playbackB.size)
+        assertEquals(100L, playbackA.single().positionMs)
+        assertEquals(9000L, playbackB.single().positionMs)
+        assertEquals(setOf("same", "b-fav"), repo.state.value.favorites)
+    }
+
+    @Test
+    fun hydrateClearsStaleLegacyValuesWhenProviderMapAlreadyExists() = runTest {
+        val list = SavedList(id = "list-1", name = "Existing", source = xtreamSource, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = xtreamSource,
+                channels = listOf(channel("same", "One")),
+                favorites = setOf("stale-fav"),
+                draft = null,
+                savedLists = listOf(list),
+                hiddenGroups = ProviderGroups(live = listOf("StaleHidden")),
+                history = listOf(WatchHistoryEntry("same", 1000L, "One", ChannelKind.LIVE)),
+                activeListIds = setOf(list.id),
+                currentListId = list.id,
+                favoritesByList = mapOf(list.id to setOf("map-fav")),
+                hiddenGroupsByList = mapOf(list.id to ProviderGroups(live = listOf("MapHidden"))),
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        assertEquals(setOf("map-fav"), repo.state.value.favorites)
+        assertEquals(listOf("MapHidden"), repo.state.value.hiddenGroups.live)
+        assertTrue(storage.data.favorites.isEmpty())
+        assertTrue(storage.data.hiddenGroups.live.isEmpty())
+        assertEquals(setOf("map-fav"), storage.data.favoritesByList[list.id])
+        assertEquals(listOf("MapHidden"), storage.data.hiddenGroupsByList[list.id]?.live)
+    }
+
+    @Test
+    fun persistLoadMakesSavedListActiveAndCurrent() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+
+        assertTrue(repo.loadM3uUrl("http://example.com/list.m3u", null, "Main").isSuccess)
+        val listId = repo.state.value.savedLists.single().id
+        assertEquals(setOf(listId), repo.state.value.activeListIds)
+        assertEquals(listId, repo.state.value.currentListId)
+        assertEquals(listId, storage.savedActiveStates.last().second)
+        assertTrue(repo.state.value.favorites.isEmpty())
+    }
+
+    @Test
+    fun clearSourceClearsCurrentProviderViewButKeepsSavedListAndMaps() = runTest {
+        val storage = FakeStorage(
+            PersistedData(
+                source = xtreamSource,
+                channels = listOf(channel("live-1", "One", "http://x/1")),
+                favorites = setOf("live-1", "live-2"),
+                draft = null,
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+        val listId = repo.state.value.savedLists.single().id
+
+        repo.clearSource()
+
+        val state = repo.state.value
+        assertNull(state.source)
+        assertTrue(state.channels.isEmpty())
+        assertTrue(state.activeListIds.isEmpty())
+        assertNull(state.currentListId)
+        assertTrue(state.favorites.isEmpty())
+        assertTrue(state.hiddenGroups.live.isEmpty())
+        assertTrue(state.history.isEmpty())
+        assertTrue(state.playbackPositions.isEmpty())
+        assertEquals(1, storage.clearCount)
+        assertEquals(1, storage.data.savedLists.size)
+        assertEquals(setOf("live-1", "live-2"), storage.data.favoritesByList[listId])
     }
 }
