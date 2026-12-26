@@ -38,6 +38,7 @@ import com.jarvis.iptv.util.JarvisLog
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -100,6 +101,8 @@ class SourceRepository(
 ) {
     private val _state = MutableStateFlow(SourceState())
     val state: StateFlow<SourceState> = _state.asStateFlow()
+    private val workDispatcher: CoroutineDispatcher =
+        scope.coroutineContext[CoroutineDispatcher] ?: Dispatchers.Default
 
     private var cachedDraft: FormDraft? = null
     private var draftLoaded = false
@@ -152,7 +155,7 @@ class SourceRepository(
 
             var listsChanged = false
             val providerGroups = if (data.providerGroups.isEmpty()) {
-                withContext(Dispatchers.Default) { deriveProviderGroups(data.channels) }
+                withContext(workDispatcher) { deriveProviderGroups(data.channels) }
             } else {
                 data.providerGroups
             }
@@ -262,7 +265,7 @@ class SourceRepository(
                 if (storedActive != null && storedActive.channels.isNotEmpty()) {
                     activeChannels = storedActive.channels
                     activeProviderGroups = if (storedActive.groups.isEmpty()) {
-                        withContext(Dispatchers.Default) { deriveProviderGroups(storedActive.channels) }
+                        withContext(workDispatcher) { deriveProviderGroups(storedActive.channels) }
                     } else {
                         storedActive.groups
                     }
@@ -385,7 +388,7 @@ class SourceRepository(
             MacUtils.detectFromUrl(url)
         }
         val content = m3u.fetch(url, effectiveMac)
-        val (channels, groups) = withContext(Dispatchers.Default) {
+        val (channels, groups) = withContext(workDispatcher) {
             val parsed = M3uParser.parse(content)
             if (parsed.isEmpty()) {
                 throw IllegalStateException(AppMessages.t("The M3U playlist contains no channels.", "Playlist-ul M3U nu conține niciun canal."))
@@ -403,7 +406,7 @@ class SourceRepository(
 
     suspend fun loadM3uRaw(content: String, listName: String? = null): Result<Unit> = persistLoad("m3u_file", listName) {
         JarvisLog.i("REPO loadM3uRaw start chars=${content.length}")
-        val (channels, groups) = withContext(Dispatchers.Default) {
+        val (channels, groups) = withContext(workDispatcher) {
             val parsed = M3uParser.parse(content)
             if (parsed.isEmpty()) {
                 throw IllegalStateException(AppMessages.t("The file contains no valid M3U channels (#EXTINF + URL).", "Fișierul nu conține canale M3U valide (#EXTINF + URL)."))
@@ -434,7 +437,7 @@ class SourceRepository(
             sourceId = newSourceId("xtream"),
         )
         val groups = if (loaded.groups.isEmpty()) {
-            withContext(Dispatchers.Default) { deriveProviderGroups(loaded.channels) }
+            withContext(workDispatcher) { deriveProviderGroups(loaded.channels) }
         } else {
             loaded.groups
         }
@@ -463,7 +466,7 @@ class SourceRepository(
             sourceId = newSourceId("stalker"),
         )
         val groups = if (loaded.groups.isEmpty()) {
-            withContext(Dispatchers.Default) { deriveProviderGroups(loaded.channels) }
+            withContext(workDispatcher) { deriveProviderGroups(loaded.channels) }
         } else {
             loaded.groups
         }
@@ -891,7 +894,7 @@ class SourceRepository(
         return when (source) {
             is SourceConfig.M3uUrl -> {
                 val content = m3u.fetch(source.url, source.mac)
-                val (channels, groups) = withContext(Dispatchers.Default) {
+                val (channels, groups) = withContext(workDispatcher) {
                     val parsed = M3uParser.parse(content)
                     if (parsed.isEmpty()) {
                         throw IllegalStateException(
@@ -917,7 +920,7 @@ class SourceRepository(
                     )
                 }
                 val groups = if (result.groups.isEmpty()) {
-                    withContext(Dispatchers.Default) { deriveProviderGroups(result.channels) }
+                    withContext(workDispatcher) { deriveProviderGroups(result.channels) }
                 } else {
                     result.groups
                 }
@@ -947,7 +950,7 @@ class SourceRepository(
                     mac = result.mac.ifBlank { source.mac },
                 )
                 val groups = if (result.groups.isEmpty()) {
-                    withContext(Dispatchers.Default) { deriveProviderGroups(result.channels) }
+                    withContext(workDispatcher) { deriveProviderGroups(result.channels) }
                 } else {
                     result.groups
                 }

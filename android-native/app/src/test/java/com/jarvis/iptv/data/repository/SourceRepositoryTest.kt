@@ -2617,7 +2617,8 @@ class SourceRepositoryTest {
         assertEquals(setOf("a-hidden"), providers[0].hiddenChannelIds)
         assertEquals(listOf("b-1", "b-hidden"), providers[1].channels.map { it.id })
         assertEquals(setOf("b-hidden"), providers[1].hiddenChannelIds)
-        assertTrue(storage.listLoads.none { it == "list-a" || it == "list-c" })
+        assertTrue(storage.listLoads.none { it == "list-c" })
+        assertEquals(1, storage.listLoads.count { it == "list-a" })
 
         // Cached per-list snapshot is reused until the list changes.
         val loadsBefore = storage.listLoads.count { it == "list-b" }
