@@ -36,7 +36,8 @@ class SubtitleCodecTest {
 
     @Test
     fun decodeFallsBackToWindows1250ForRomanianDiacritics() {
-        val srt = "1\n00:00:01,000 --> 00:00:02,000\nȘtiință și suflet\n"
+        // cp1250 encodes the cedilla forms of sh/tz directly; the comma-below forms are not in cp1250.
+        val srt = "1\n00:00:01,000 --> 00:00:02,000\nŞtiinţă şi suflet\n"
         val cp1250 = srt.toByteArray(Charset.forName("windows-1250"))
         assertEquals(srt, SubtitleCodec.decode(cp1250))
     }
