@@ -65,7 +65,7 @@ import com.jarvis.iptv.ui.JarvisUiState
 import com.jarvis.iptv.ui.channels.ChannelFilters
 import kotlinx.coroutines.delay
 
-private enum class BrowseZone { TOP, GRID, PANE_SEASONS, PANE_EPISODES }
+private enum class BrowseZone { TOP, PROVIDERS, GRID, PANE_SEASONS, PANE_EPISODES }
 
 private const val TOP_MENU = 0
 private const val TOP_TAB_LIVE = 1
@@ -88,6 +88,7 @@ internal fun ImBrowseScreen(
     onOpenDetails: (Channel) -> Unit,
     onPlay: (Channel) -> Unit,
     onOpenRoute: (ImRoute) -> Unit,
+    onSelectProvider: (String) -> Unit,
     onOpenSeriesSeasons: (Channel) -> Unit = {},
     loadEpisodes: (suspend (Channel) -> Result<List<SeriesEpisode>>)? = null,
     overlayOpen: Boolean = false,
@@ -115,6 +116,13 @@ internal fun ImBrowseScreen(
         if (kind == null) emptyList() else ChannelFilters.groupNames(base, providerOrder)
     }
 
+    val providers = ui.source.activeProviders
+    val showProviders = providers.size >= 2
+    var providerIndex by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(providers.map { it.id }, ui.source.currentListId) {
+        val idx = providers.indexOfFirst { it.id == ui.source.currentListId }
+        providerIndex = if (idx >= 0) idx else 0
+    }
     val titleRes = when (kind) {
         null -> R.string.im_menu_favorites
         ChannelKind.VOD -> R.string.im_menu_movies
@@ -154,6 +162,9 @@ internal fun ImBrowseScreen(
     LaunchedEffect(filtered.size, selectedGroup, kind) {
         gridIndex = 0
         focusZone = BrowseZone.GRID
+    }
+    LaunchedEffect(ui.source.currentListId) {
+        gridIndex = 0
     }
     LaunchedEffect(groupsOpen) {
         if (!groupsOpen) {
@@ -285,6 +296,13 @@ internal fun ImBrowseScreen(
                 if (center) {
                     if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
                         when (focusZone) {
+                            BrowseZone.PROVIDERS -> {
+                                if (!ui.source.loading) {
+                                    providers.getOrNull(providerIndex)?.let { p ->
+                                        if (p.id != ui.source.currentListId) onSelectProvider(p.id)
+                                    }
+                                }
+                            }
                             BrowseZone.TOP -> when (topIndex) {
                                 TOP_MENU -> onOpenMenu()
                                 TOP_TAB_LIVE -> onOpenRoute(ImRoute.LIVE)
@@ -331,14 +349,34 @@ internal fun ImBrowseScreen(
                     BrowseZone.TOP -> when (key) {
                         KeyEvent.KEYCODE_DPAD_LEFT -> topIndex = stepTopIndex(topIndex, -1)
                         KeyEvent.KEYCODE_DPAD_RIGHT -> topIndex = stepTopIndex(topIndex, 1)
-                        KeyEvent.KEYCODE_DPAD_DOWN -> focusZone = BrowseZone.GRID
+                        KeyEvent.KEYCODE_DPAD_DOWN -> if (showProviders) {
+                            focusZone = BrowseZone.PROVIDERS
+                            providerIndex = providers.indexOfFirst { it.id == ui.source.currentListId }.coerceAtLeast(0)
+                        } else {
+                            focusZone = BrowseZone.GRID
+                        }
                         KeyEvent.KEYCODE_DPAD_UP -> Unit
+                    }
+                    BrowseZone.PROVIDERS -> when (key) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            if (providers.isNotEmpty()) providerIndex = (providerIndex - 1).coerceIn(0, providers.lastIndex)
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (providers.isNotEmpty()) providerIndex = (providerIndex + 1).coerceIn(0, providers.lastIndex)
+                        }
+                        KeyEvent.KEYCODE_DPAD_UP -> focusZone = BrowseZone.TOP
+                        KeyEvent.KEYCODE_DPAD_DOWN -> focusZone = BrowseZone.GRID
                     }
                     BrowseZone.GRID -> when (key) {
                         KeyEvent.KEYCODE_DPAD_UP -> {
                             if (gridIndex < columns) {
-                                focusZone = BrowseZone.TOP
-                                topIndex = if (hasGroupPill) TOP_GROUP else TOP_SEARCH
+                                if (showProviders) {
+                                    focusZone = BrowseZone.PROVIDERS
+                                    providerIndex = providers.indexOfFirst { it.id == ui.source.currentListId }.coerceAtLeast(0)
+                                } else {
+                                    focusZone = BrowseZone.TOP
+                                    topIndex = if (hasGroupPill) TOP_GROUP else TOP_SEARCH
+                                }
                             } else {
                                 gridIndex = (gridIndex - columns).coerceAtLeast(0)
                             }
@@ -506,6 +544,15 @@ internal fun ImBrowseScreen(
                     )
                 }
             }
+
+            if (showProviders) ImProviderSelector(
+                providers = providers,
+                selectedId = ui.source.currentListId,
+                focusedId = providers.getOrNull(providerIndex)?.id.takeIf { focusZone == BrowseZone.PROVIDERS },
+                loading = ui.source.loading,
+                onSelect = onSelectProvider,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             val contentModifier = Modifier.fillMaxWidth().weight(1f)
             if (showSeriesPane) {

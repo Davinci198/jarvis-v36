@@ -236,6 +236,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onOpenSearch = { routeName = ImRoute.SEARCH.name },
                 onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
                 onOpenRoute = { target -> switchRoute(target) },
+                onSelectProvider = viewModel::selectProvider,
                 onRequestEpg = { channel -> viewModel.ensureEpg(channel) },
                 onToggleFavorite = viewModel::toggleFavorite,
                 onToggleGroupHidden = viewModel::toggleGroupHidden,
@@ -267,6 +268,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onOpenDetails = { channel -> openDetails(channel) },
                 onPlay = { channel -> play(channel) },
                 onOpenRoute = { target -> switchRoute(target) },
+                onSelectProvider = viewModel::selectProvider,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -283,6 +285,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onOpenDetails = { channel -> openDetails(channel) },
                 onPlay = { channel -> play(channel) },
                 onOpenRoute = { target -> switchRoute(target) },
+                onSelectProvider = viewModel::selectProvider,
                 onOpenSeriesSeasons = { channel -> quickSeries = channel },
                 loadEpisodes = viewModel::loadEpisodes,
                 overlayOpen = quickSeries != null,
@@ -302,6 +305,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onOpenDetails = { channel -> openDetails(channel) },
                 onPlay = { channel -> play(channel) },
                 onOpenRoute = { target -> switchRoute(target) },
+                onSelectProvider = viewModel::selectProvider,
                 modifier = Modifier.fillMaxSize(),
             )
 
