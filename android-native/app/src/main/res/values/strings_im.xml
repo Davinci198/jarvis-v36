@@ -298,4 +298,7 @@
     <string name="im_subtitle_search_retry">Retry</string>
     <string name="im_subtitle_back">Back</string>
     <string name="im_subtitle_result_meta">%1$s · %2$d downloads</string>
+    <string name="im_player_add_to_group">Add to group</string>
+    <string name="im_player_picker_hold_groups">hold OK: categories</string>
+    <string name="player_picker_empty_group">No channels in this group.</string>
 </resources>

@@ -51,6 +51,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.ResolvedCustomCategory
 import com.jarvis.iptv.data.settings.GroupSelection
@@ -65,9 +66,11 @@ internal fun ImGroupsDialog(
     hiddenGroups: ProviderGroups,
     selection: GroupSelection,
     categories: List<ResolvedCustomCategory>,
+    favorites: Set<String>,
     onSelectGroup: (ChannelKind, String) -> Unit,
     onOpenCategory: (String) -> Unit,
     onCreateCategory: () -> Unit,
+    onOpenFavorites: () -> Unit,
     onToggleHidden: (ChannelKind, String) -> Unit,
     onSetHiddenGroups: (ChannelKind, List<String>) -> Unit,
     onDismiss: () -> Unit,
@@ -106,6 +109,9 @@ internal fun ImGroupsDialog(
         val hiddenSet = hiddenGroups.forKind(kind).map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         val visible = all.filterNot { it in hiddenSet }
         val active = ImGroupDialogModel.activeSelectionFor(selection.groupForKind(kind), visible)
+        val favoriteCount = channels.count { channel ->
+            channel.id in favorites && !ChannelVisibility.isHidden(channel, hiddenChannelIds)
+        }
         return ImGroupDialogModel.buildRows(
             tab = targetTab,
             manage = targetManage,
@@ -116,6 +122,7 @@ internal fun ImGroupsDialog(
             allCount = base.size,
             activeSelection = active,
             categories = categories,
+            favoriteCount = favoriteCount,
         )
     }
 
@@ -160,6 +167,11 @@ internal fun ImGroupsDialog(
 
             is ImGroupRowAction.CreateCategory -> {
                 onCreateCategory()
+                onDismiss()
+            }
+
+            is ImGroupRowAction.OpenFavorites -> {
+                onOpenFavorites()
                 onDismiss()
             }
 
@@ -441,6 +453,14 @@ internal fun ImGroupsDialog(
                                 label = stringResource(R.string.im_category_new),
                                 iconRes = R.drawable.ic_playlist,
                                 focused = focused,
+                                onClick = onRowClick,
+                            )
+
+                            is ImGroupRowAction.OpenFavorites -> ImGroupActionRow(
+                                label = stringResource(R.string.im_menu_favorites),
+                                iconRes = R.drawable.ic_star_menu,
+                                focused = focused,
+                                trailing = row.count.toString(),
                                 onClick = onRowClick,
                             )
 
