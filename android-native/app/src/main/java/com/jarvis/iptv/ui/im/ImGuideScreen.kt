@@ -62,8 +62,13 @@ internal fun ImGuideScreen(
     onPlay: (Channel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val live = remember(ui.source.channels, ui.source.favorites) {
-        ChannelFilters.forTab(ui.source.channels, ChannelKind.LIVE, ui.source.favorites)
+    val live = remember(ui.source.channels, ui.source.favorites, ui.source.hiddenChannelIds) {
+        ChannelFilters.forTab(
+            ui.source.channels,
+            ChannelKind.LIVE,
+            ui.source.favorites,
+            hidden = ui.source.hiddenChannelIds,
+        )
     }
     val hiddenSet = remember(ui.source.hiddenGroups) {
         ui.source.hiddenGroups.live.map { it.trim() }.filter { it.isNotEmpty() }.toSet()

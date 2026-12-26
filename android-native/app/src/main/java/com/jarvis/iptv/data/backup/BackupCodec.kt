@@ -1,6 +1,7 @@
 package com.jarvis.iptv.data.backup
 
 import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.CustomCategory
 import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
@@ -41,6 +42,7 @@ data class BackupPayload(
     val favoritesByList: Map<String, Set<String>> = emptyMap(),
     val hiddenGroupsByList: Map<String, ProviderGroups> = emptyMap(),
     val hiddenChannelsByList: Map<String, Set<String>> = emptyMap(),
+    val customCategories: List<CustomCategory> = emptyList(),
 )
 
 class BackupException(message: String) : Exception(message)

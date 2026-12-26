@@ -4,10 +4,15 @@ import com.jarvis.iptv.data.backup.BackupListEntry
 import com.jarvis.iptv.data.backup.BackupPayload
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelRef
+import com.jarvis.iptv.data.model.ChannelVisibility
+import com.jarvis.iptv.data.model.CustomCategory
 import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.PlaybackPositions
 import com.jarvis.iptv.data.model.ProviderGroups
+import com.jarvis.iptv.data.model.ResolvedCategoryEntry
+import com.jarvis.iptv.data.model.ResolvedCustomCategory
 import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceConfig
@@ -62,6 +67,7 @@ data class SourceState(
     val hiddenChannelIds: Set<String> = emptySet(),
     val history: List<WatchHistoryEntry> = emptyList(),
     val playbackPositions: List<PlaybackPositionEntry> = emptyList(),
+    val customCategories: List<CustomCategory> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
     val hydrated: Boolean = false,
@@ -104,6 +110,8 @@ class SourceRepository(
     private var favoritesByListState: Map<String, Set<String>> = emptyMap()
     private var hiddenGroupsByListState: Map<String, ProviderGroups> = emptyMap()
     private var hiddenChannelsByListState: Map<String, Set<String>> = emptyMap()
+    private var customCategoriesState: List<CustomCategory> = emptyList()
+    private val listChannelsCache = mutableMapOf<String, List<Channel>>()
     private var historyAllState: List<WatchHistoryEntry> = emptyList()
     private var playbackAllState: List<PlaybackPositionEntry> = emptyList()
     private var legacyFavoritesState: Set<String> = emptySet()
@@ -172,6 +180,9 @@ class SourceRepository(
                 }
             }
 
+            val customCategories = sanitizeCategories(data.customCategories, savedLists.map { it.id }.toSet())
+            val categoriesChanged = customCategories != data.customCategories
+
             // Assign legacy values to current provider when no map entry yet.
             var assignedLegacy = false
             if (currentListId != null) {
@@ -229,6 +240,9 @@ class SourceRepository(
             if (playbackChanged && currentListId != null) {
                 storage.savePlaybackPositions(playbackAll)
             }
+            if (categoriesChanged) {
+                storage.saveCustomCategories(customCategories)
+            }
             if (currentListId != null && hadLegacyData) {
                 storage.saveFavorites(emptySet())
                 storage.saveHiddenGroups(ProviderGroups())
@@ -240,6 +254,8 @@ class SourceRepository(
             favoritesByListState = favoritesByList
             hiddenGroupsByListState = hiddenGroupsByList
             hiddenChannelsByListState = hiddenChannelsByList
+            customCategoriesState = customCategories
+            listChannelsCache.clear()
             historyAllState = historyAll
             playbackAllState = playbackAll
             legacyFavoritesState = legacyFavorites
@@ -285,6 +301,7 @@ class SourceRepository(
                     hiddenChannelIds = visibleHiddenChannels,
                     history = visibleHistory,
                     playbackPositions = visiblePlayback,
+                    customCategories = customCategories,
                     loading = false,
                     error = null,
                     hydrated = true,
@@ -695,6 +712,7 @@ class SourceRepository(
             }
             storage.saveChannels(loaded.source, loaded.channels, loaded.groups)
             storage.saveSource(loaded.source)
+            listChannelsCache.clear()
             if (listsChanged) storage.saveSavedLists(updatedLists)
             _state.update {
                 it.copy(
@@ -810,7 +828,7 @@ class SourceRepository(
                 "channels=${state.channels.size} lists=${listEntries.size}"
         )
         BackupPayload(
-            formatVersion = 2,
+            formatVersion = 3,
             createdAtMs = System.currentTimeMillis(),
             source = state.source,
             channels = state.channels,
@@ -826,6 +844,7 @@ class SourceRepository(
             favoritesByList = favoritesByListState.filterKeys { it in existingIds },
             hiddenGroupsByList = hiddenGroupsByListState.filterKeys { it in existingIds },
             hiddenChannelsByList = hiddenChannelsByListState.filterKeys { it in existingIds },
+            customCategories = sanitizeCategories(customCategoriesState, existingIds),
         )
     }
 
@@ -928,6 +947,7 @@ class SourceRepository(
             favoritesByList.keys.retainAll { it in allowedIds }
             hiddenGroupsByList.keys.retainAll { it in allowedIds }
             hiddenChannelsByList.keys.retainAll { it in allowedIds }
+            val customCategories = sanitizeCategories(payload.customCategories, allowedIds)
 
             // Persist canonical state.
             if (payload.source != null) {
@@ -953,6 +973,7 @@ class SourceRepository(
             storage.saveFavoritesByList(favoritesByList)
             storage.saveHiddenGroupsByList(hiddenGroupsByList)
             storage.saveHiddenChannelsByList(hiddenChannelsByList)
+            storage.saveCustomCategories(customCategories)
             storage.saveHistory(historyAll)
             storage.savePlaybackPositions(playbackAll)
             if (currentListId != null) {
@@ -966,6 +987,8 @@ class SourceRepository(
             favoritesByListState = favoritesByList
             hiddenGroupsByListState = hiddenGroupsByList
             hiddenChannelsByListState = hiddenChannelsByList
+            customCategoriesState = customCategories
+            listChannelsCache.clear()
             historyAllState = historyAll
             playbackAllState = playbackAll
             legacyFavoritesState = emptySet()
@@ -1011,6 +1034,7 @@ class SourceRepository(
                     hiddenChannelIds = visibleHiddenChannels,
                     history = visibleHistory,
                     playbackPositions = visiblePlayback,
+                    customCategories = customCategories,
                     loading = false,
                     error = null,
                 )
@@ -1391,10 +1415,17 @@ class SourceRepository(
             val updated = state.savedLists.filterNot { it.id == id }
             storage.saveSavedLists(updated)
             storage.deleteListChannels(id)
+            listChannelsCache.remove(id)
             // Clean per-provider state.
             favoritesByListState = favoritesByListState - id
             hiddenGroupsByListState = hiddenGroupsByListState - id
             hiddenChannelsByListState = hiddenChannelsByListState - id
+            val updatedCategories = pruneCategoriesForList(customCategoriesState, id)
+            if (updatedCategories != customCategoriesState) {
+                customCategoriesState = updatedCategories
+                storage.saveCustomCategories(updatedCategories)
+                _state.update { it.copy(customCategories = updatedCategories) }
+            }
             historyAllState = historyAllState.filterNot { it.listId == id }
             playbackAllState = playbackAllState.filterNot { it.listId == id }
             storage.saveFavoritesByList(favoritesByListState)
@@ -1583,6 +1614,7 @@ class SourceRepository(
                 updatedAt = now,
             )
             storage.saveListChannels(updatedList, loaded.channels, loaded.groups)
+            listChannelsCache.remove(id)
             val updatedLists = state.savedLists.map { if (it.id == id) updatedList else it }
             storage.saveSavedLists(updatedLists)
             if (id == currentListIdState) {
@@ -1681,6 +1713,26 @@ class SourceRepository(
     }
 
     fun isChannelHidden(id: String): Boolean = id in _state.value.hiddenChannelIds
+
+    fun clearHiddenChannels() {
+        val current = currentListIdState
+        if (current == null) {
+            if (_state.value.hiddenChannelIds.isEmpty()) return
+            _state.update { it.copy(hiddenChannelIds = emptySet()) }
+            return
+        }
+        val existing = hiddenChannelsByListState[current].orEmpty()
+        if (existing.isEmpty()) return
+        val map = hiddenChannelsByListState.toMutableMap()
+        map[current] = emptySet()
+        hiddenChannelsByListState = map
+        _state.update { it.copy(hiddenChannelIds = emptySet()) }
+        JarvisLog.i("REPO hidden channels cleared list=$current count=${existing.size}")
+        scope.launch {
+            runCatching { storage.saveHiddenChannelsByList(map) }
+                .onFailure { JarvisLog.e("REPO saveHiddenChannelsByList failed", it) }
+        }
+    }
 
     fun recordWatch(channel: Channel) {
         val listId = currentListIdState
@@ -1818,6 +1870,223 @@ class SourceRepository(
         }
     }
 
+    suspend fun createCategory(name: String, initialRef: ChannelRef? = null): Result<Unit> = sourceMutex.withLock {
+        val trimmed = name.trim()
+        validateCategoryName(trimmed, customCategoriesState, excludeId = null)?.let { message ->
+            return@withLock Result.failure(IllegalStateException(message))
+        }
+        val now = System.currentTimeMillis()
+        val entries = if (initialRef != null && initialRef.listId.isNotBlank() && initialRef.channelId.isNotBlank()) {
+            listOf(initialRef)
+        } else {
+            emptyList()
+        }
+        val category = CustomCategory(
+            id = newCategoryId(),
+            name = trimmed,
+            entries = entries,
+            createdAt = now,
+            updatedAt = now,
+        )
+        persistCategories(customCategoriesState + category)
+    }
+
+    suspend fun renameCategory(id: String, newName: String): Result<Unit> = sourceMutex.withLock {
+        val category = customCategoriesState.firstOrNull { it.id == id }
+            ?: return@withLock Result.failure(IllegalStateException(categoryMissingMessage()))
+        val trimmed = newName.trim()
+        validateCategoryName(trimmed, customCategoriesState, excludeId = id)?.let { message ->
+            return@withLock Result.failure(IllegalStateException(message))
+        }
+        if (category.name == trimmed) return@withLock Result.success(Unit)
+        val updated = customCategoriesState.map { current ->
+            if (current.id == id) {
+                current.copy(name = trimmed, updatedAt = System.currentTimeMillis())
+            } else {
+                current
+            }
+        }
+        persistCategories(updated)
+    }
+
+    suspend fun deleteCategory(id: String): Result<Unit> = sourceMutex.withLock {
+        if (customCategoriesState.none { it.id == id }) {
+            return@withLock Result.failure(IllegalStateException(categoryMissingMessage()))
+        }
+        persistCategories(customCategoriesState.filterNot { it.id == id })
+    }
+
+    suspend fun toggleCategoryMembership(
+        categoryId: String,
+        listId: String,
+        channelId: String,
+    ): Result<Boolean> = sourceMutex.withLock {
+        val category = customCategoriesState.firstOrNull { it.id == categoryId }
+            ?: return@withLock Result.failure(IllegalStateException(categoryMissingMessage()))
+        val exists = category.entries.any { it.listId == listId && it.channelId == channelId }
+        val entries = if (exists) {
+            category.entries.filterNot { it.listId == listId && it.channelId == channelId }
+        } else {
+            category.entries + ChannelRef(listId, channelId)
+        }
+        val updated = customCategoriesState.map { current ->
+            if (current.id == categoryId) {
+                current.copy(entries = entries, updatedAt = System.currentTimeMillis())
+            } else {
+                current
+            }
+        }
+        val saved = persistCategories(updated)
+        val error = saved.exceptionOrNull()
+        if (error != null) {
+            return@withLock Result.failure(error)
+        }
+        Result.success(!exists)
+    }
+
+    suspend fun removeFromCategory(
+        categoryId: String,
+        listId: String,
+        channelId: String,
+    ): Result<Unit> = sourceMutex.withLock {
+        val category = customCategoriesState.firstOrNull { it.id == categoryId }
+            ?: return@withLock Result.failure(IllegalStateException(categoryMissingMessage()))
+        if (category.entries.none { it.listId == listId && it.channelId == channelId }) {
+            return@withLock Result.success(Unit)
+        }
+        val updated = customCategoriesState.map { current ->
+            if (current.id == categoryId) {
+                current.copy(
+                    entries = current.entries.filterNot { it.listId == listId && it.channelId == channelId },
+                    updatedAt = System.currentTimeMillis(),
+                )
+            } else {
+                current
+            }
+        }
+        persistCategories(updated)
+    }
+
+    suspend fun resolveCategories(): List<ResolvedCustomCategory> = sourceMutex.withLock {
+        val state = _state.value
+        val listsById = state.savedLists.associateBy { it.id }
+        val currentId = currentListIdState
+        val active = activeListIdsState
+        state.customCategories.mapNotNull { category ->
+            val entries = category.entries.mapNotNull { ref ->
+                val list = listsById[ref.listId] ?: return@mapNotNull null
+                val channels = channelsForCategory(
+                    listId = ref.listId,
+                    currentId = currentId,
+                    currentChannels = state.channels,
+                    list = list,
+                )
+                val channel = channels.firstOrNull { it.id == ref.channelId }
+                val hidden = hiddenChannelsByListState[ref.listId].orEmpty()
+                if (channel != null && ChannelVisibility.isHidden(channel, hidden)) {
+                    return@mapNotNull null
+                }
+                ResolvedCategoryEntry(
+                    listId = ref.listId,
+                    channelId = ref.channelId,
+                    channel = channel,
+                    providerName = list.name,
+                    providerActive = ref.listId in active,
+                )
+            }
+            ResolvedCustomCategory(category = category, entries = entries)
+        }
+    }
+
+    private suspend fun channelsForCategory(
+        listId: String,
+        currentId: String?,
+        currentChannels: List<Channel>,
+        list: SavedList,
+    ): List<Channel> {
+        if (listId == currentId) return currentChannels
+        listChannelsCache[listId]?.let { return it }
+        val loaded = runCatching { storage.loadListChannels(list) }.getOrNull()?.channels.orEmpty()
+        listChannelsCache[listId] = loaded
+        return loaded
+    }
+
+    private suspend fun persistCategories(updated: List<CustomCategory>): Result<Unit> = try {
+        storage.saveCustomCategories(updated)
+        customCategoriesState = updated
+        _state.update { it.copy(customCategories = updated) }
+        JarvisLog.i("REPO categories saved count=${updated.size}")
+        Result.success(Unit)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        JarvisLog.e("REPO categories save failed", error)
+        Result.failure(error)
+    }
+
+    private fun validateCategoryName(
+        trimmed: String,
+        existing: List<CustomCategory>,
+        excludeId: String?,
+    ): String? {
+        if (trimmed.isEmpty()) {
+            return AppMessages.t("The category name cannot be empty.", "Numele categoriei nu poate fi gol.")
+        }
+        if (trimmed.length > 60) {
+            return AppMessages.t(
+                "The category name is too long (maximum 60 characters).",
+                "Numele categoriei este prea lung (maximum 60 de caractere).",
+            )
+        }
+        val duplicate = existing.any {
+            it.id != excludeId && it.name.trim().equals(trimmed, ignoreCase = true)
+        }
+        if (duplicate) {
+            return AppMessages.t(
+                "A category with this name already exists.",
+                "Există deja o categorie cu acest nume.",
+            )
+        }
+        return null
+    }
+
+    private fun categoryMissingMessage(): String =
+        AppMessages.t("The category does not exist.", "Categoria nu există.")
+
+    private fun sanitizeCategories(
+        categories: List<CustomCategory>,
+        allowedListIds: Set<String>,
+    ): List<CustomCategory> {
+        val seenCategoryIds = mutableSetOf<String>()
+        val result = mutableListOf<CustomCategory>()
+        for (category in categories) {
+            val id = category.id.trim()
+            if (id.isEmpty() || !seenCategoryIds.add(id)) continue
+            val name = category.name.trim()
+            if (name.isEmpty()) continue
+            val seenEntries = mutableSetOf<String>()
+            val entries = category.entries.filter { ref ->
+                ref.listId in allowedListIds &&
+                    ref.channelId.isNotBlank() &&
+                    seenEntries.add("${ref.listId}|${ref.channelId}")
+            }
+            result += category.copy(id = id, name = name, entries = entries)
+        }
+        return result
+    }
+
+    private fun pruneCategoriesForList(
+        categories: List<CustomCategory>,
+        listId: String,
+    ): List<CustomCategory> = categories.map { category ->
+        val filtered = category.entries.filterNot { it.listId == listId }
+        if (filtered.size == category.entries.size) {
+            category
+        } else {
+            category.copy(entries = filtered, updatedAt = System.currentTimeMillis())
+        }
+    }
+
     private suspend fun persistLoad(
         label: String,
         listName: String?,
@@ -1924,6 +2193,7 @@ class SourceRepository(
             )
         }
         storage.saveListChannels(list, channels, groups)
+        listChannelsCache.remove(list.id)
         val updated = if (match != null) {
             existing.map { if (it.id == match.id) list else it }
         } else {
@@ -1961,5 +2231,11 @@ class SourceRepository(
         val time = System.currentTimeMillis().toString(36)
         val random = UUID.randomUUID().toString().replace("-", "").take(6)
         return "list-$time-$random"
+    }
+
+    private fun newCategoryId(): String {
+        val time = System.currentTimeMillis().toString(36)
+        val random = UUID.randomUUID().toString().replace("-", "").take(6)
+        return "cat-$time-$random"
     }
 }

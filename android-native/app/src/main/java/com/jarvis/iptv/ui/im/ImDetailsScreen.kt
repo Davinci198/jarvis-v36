@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.SeasonEpisodes
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.resolveSelectedSeason
@@ -373,6 +374,7 @@ internal fun ImSeriesDetailScreen(
     onBack: () -> Unit,
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
+    hiddenChannelIds: Set<String> = emptySet(),
 ) {
     val rootFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
@@ -387,12 +389,15 @@ internal fun ImSeriesDetailScreen(
     var zone by rememberSaveable(series.id) { mutableStateOf(SeriesZone.ACTIONS) }
     var actionIndex by rememberSaveable(series.id) { mutableIntStateOf(1) }
 
-    LaunchedEffect(series.id, attempt) {
+    LaunchedEffect(series.id, attempt, hiddenChannelIds) {
         state = EpisodesState.Loading
         val result = loadEpisodes(series)
         state = result.fold(
             onSuccess = { episodes ->
-                if (episodes.isEmpty()) EpisodesState.Empty else EpisodesState.Ready(episodes)
+                val visible = episodes.filterNot {
+                    ChannelVisibility.isHidden(it.channel, hiddenChannelIds)
+                }
+                if (visible.isEmpty()) EpisodesState.Empty else EpisodesState.Ready(visible)
             },
             onFailure = { error ->
                 EpisodesState.Error(error.message ?: loadError)

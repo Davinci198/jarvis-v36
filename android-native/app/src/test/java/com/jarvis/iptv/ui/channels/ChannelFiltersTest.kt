@@ -152,4 +152,25 @@ class ChannelFiltersTest {
             ChannelFilters.groupNames(channels, providerOrder = listOf("C", "Missing", "A")),
         )
     }
+
+    @Test
+    fun forTabAndFilterExcludeHiddenChannels() {
+        val live = channel("live-1", "ProTV", ChannelKind.LIVE, "News")
+        val hidden = channel("live-2", "Hidden", ChannelKind.LIVE, "News")
+        val vod = channel("vod-1", "Film", ChannelKind.VOD, "Movies")
+        val channels = listOf(live, hidden, vod)
+
+        assertEquals(
+            listOf(live),
+            ChannelFilters.forTab(channels, ChannelKind.LIVE, setOf(live.id, hidden.id), hidden = setOf(hidden.id)),
+        )
+        assertEquals(
+            listOf(live),
+            ChannelFilters.forTab(channels, null, setOf(live.id, hidden.id), hidden = setOf(hidden.id)),
+        )
+        assertEquals(
+            listOf(live, vod),
+            ChannelFilters.filter(channels, search = "", group = "ALL", hidden = setOf(hidden.id)),
+        )
+    }
 }

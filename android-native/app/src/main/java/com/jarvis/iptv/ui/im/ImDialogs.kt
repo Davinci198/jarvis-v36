@@ -108,6 +108,7 @@ internal fun ImSideMenu(
         Triple(ImRoute.SERIES, R.drawable.ic_series, stringResource(R.string.im_menu_series)),
         Triple(ImRoute.FAVORITES, R.drawable.ic_star_menu, stringResource(R.string.im_menu_favorites)),
         Triple(ImRoute.HISTORY, R.drawable.ic_history, stringResource(R.string.im_menu_history)),
+        Triple(ImRoute.HIDDEN, R.drawable.ic_star_outline_im, stringResource(R.string.im_menu_hidden_channels)),
         Triple(ImRoute.SEARCH, R.drawable.ic_search_menu, stringResource(R.string.im_menu_search)),
     )
     var focusIndex by rememberSaveable {
@@ -297,7 +298,8 @@ internal fun ImSideMenu(
 }
 
 @Composable
-internal fun ImGroupsDialog(
+@Suppress("unused")
+private fun ImGroupsDialogLegacy(
     kind: ChannelKind,
     channels: List<Channel>,
     providerGroups: ProviderGroups,

@@ -106,6 +106,8 @@ import androidx.media3.ui.PlayerView
 import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelVisibility
+import com.jarvis.iptv.data.model.PlaybackTarget
 import com.jarvis.iptv.data.model.seasonsForEpisodes
 import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisViewModel
@@ -202,7 +204,8 @@ fun PlayerScreen(
     viewModel: JarvisViewModel,
     channel: Channel,
     onBack: () -> Unit,
-    zapChannels: List<Channel> = listOf(channel),
+    zapTargets: List<PlaybackTarget> = listOf(PlaybackTarget(null, channel)),
+    scopeCategoryId: String? = null,
 ) {
     var attempt by remember(channel) { mutableStateOf(0) }
     var streamState by remember(channel) { mutableStateOf<StreamState>(StreamState.Resolving) }
@@ -243,7 +246,8 @@ fun PlayerScreen(
         is StreamState.Ready -> PlayerContent(
             viewModel = viewModel,
             channel = channel,
-            zapChannels = zapChannels,
+            zapTargets = zapTargets.ifEmpty { listOf(PlaybackTarget(null, channel)) },
+            scopeCategoryId = scopeCategoryId,
             streamUrl = state.url,
             streamHeaders = state.headers,
             onBack = onBack,
@@ -339,7 +343,8 @@ private fun ResolveErrorScreen(
 private fun PlayerContent(
     viewModel: JarvisViewModel,
     channel: Channel,
-    zapChannels: List<Channel>,
+    zapTargets: List<PlaybackTarget>,
+    scopeCategoryId: String?,
     streamUrl: String,
     streamHeaders: Map<String, String>,
     onBack: () -> Unit,
@@ -349,6 +354,9 @@ private fun PlayerContent(
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.ui.collectAsStateWithLifecycle()
     val settings = uiState.settings
+    val hiddenChannelIds = uiState.source.hiddenChannelIds
+    val activeProviderListId = uiState.activeListId
+    val currentTarget = PlaybackTarget(activeProviderListId, channel)
     val isFavorite = channel.id in uiState.source.favorites
     val uncategorizedLabel = stringResource(R.string.player_uncategorized)
 
@@ -411,8 +419,11 @@ private fun PlayerContent(
             null
         }
     }
-    val seriesSeasons = remember(uiState.activeSeriesEpisodes) {
-        seasonsForEpisodes(uiState.activeSeriesEpisodes)
+    val visibleSeriesEpisodes = remember(uiState.activeSeriesEpisodes, hiddenChannelIds) {
+        uiState.activeSeriesEpisodes.filterNot { ChannelVisibility.isHidden(it.channel, hiddenChannelIds) }
+    }
+    val seriesSeasons = remember(visibleSeriesEpisodes) {
+        seasonsForEpisodes(visibleSeriesEpisodes)
     }
     val safeSeriesSeasonIndex = seriesPanelSeasonIndex.coerceIn(0, (seriesSeasons.size - 1).coerceAtLeast(0))
     val activeSeriesSeason = seriesSeasons.getOrNull(safeSeriesSeasonIndex)
@@ -431,11 +442,20 @@ private fun PlayerContent(
     var interactionTick by remember { mutableStateOf(0) }
     val pickerListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
-    val historyChannels = remember(uiState.source.history, uiState.source.channels) {
-        ChannelHistory.recentLive(uiState.source.history, uiState.source.channels)
+    val historyChannels = remember(uiState.source.history, uiState.source.channels, hiddenChannelIds) {
+        ChannelHistory.recentLive(
+            uiState.source.history,
+            uiState.source.channels,
+            hidden = hiddenChannelIds,
+        )
     }
-    val pickerLiveChannels = remember(uiState.source.channels) {
-        ChannelFilters.forTab(uiState.source.channels, ChannelKind.LIVE, emptySet())
+    val pickerLiveChannels = remember(uiState.source.channels, hiddenChannelIds) {
+        ChannelFilters.forTab(
+            uiState.source.channels,
+            ChannelKind.LIVE,
+            emptySet(),
+            hidden = hiddenChannelIds,
+        )
     }
     val pickerProviderGroups = remember(pickerLiveChannels, uiState.source.providerGroups, uiState.source.hiddenGroups) {
         val hidden = uiState.source.hiddenGroups.live
@@ -451,22 +471,54 @@ private fun PlayerContent(
         withAll.putAll(counts)
         withAll
     }
-    val canBrowsePickerGroups = channel.kind == ChannelKind.LIVE && pickerProviderGroups.size > 1
-    val pickerChannels = remember(zapChannels, pickerGroup, pickerLiveChannels, channel.kind) {
-        val group = pickerGroup
-        if (group != null && channel.kind == ChannelKind.LIVE && pickerLiveChannels.isNotEmpty()) {
-            if (group == ChannelFilters.ALL) {
-                pickerLiveChannels
-            } else {
-                ChannelFilters.filter(pickerLiveChannels, "", group).ifEmpty { pickerLiveChannels }
-            }
+    val categoryTargets = remember(scopeCategoryId, uiState.resolvedCategories) {
+        if (scopeCategoryId == null) {
+            emptyList<PlaybackTarget>()
         } else {
-            zapChannels
+            uiState.resolvedCategories.firstOrNull { it.id == scopeCategoryId }
+                ?.entries
+                ?.mapNotNull { entry ->
+                    val entryChannel = entry.channel
+                    if (entry.providerActive && entryChannel != null) {
+                        PlaybackTarget(entry.listId, entryChannel)
+                    } else {
+                        null
+                    }
+                }
+                .orEmpty()
         }
     }
-    val pickerPreview = pickerChannels.getOrNull(
-        pickerIndex.coerceIn(0, (pickerChannels.size - 1).coerceAtLeast(0)),
-    )
+    val currentLiveTargets = remember(pickerLiveChannels, activeProviderListId) {
+        pickerLiveChannels.map { PlaybackTarget(activeProviderListId, it) }
+    }
+    val canBrowsePickerGroups =
+        scopeCategoryId == null && channel.kind == ChannelKind.LIVE && pickerProviderGroups.size > 1
+    val pickerTargets = remember(
+        scopeCategoryId,
+        categoryTargets,
+        zapTargets,
+        pickerGroup,
+        channel.kind,
+        currentLiveTargets,
+    ) {
+        val group = pickerGroup
+        when {
+            scopeCategoryId != null -> categoryTargets.ifEmpty { zapTargets }
+            group != null && channel.kind == ChannelKind.LIVE && currentLiveTargets.isNotEmpty() ->
+                if (group == ChannelFilters.ALL) {
+                    currentLiveTargets
+                } else {
+                    currentLiveTargets
+                        .filter { ChannelFilters.matchesGroup(it.channel, group) }
+                        .ifEmpty { currentLiveTargets }
+                }
+
+            else -> zapTargets
+        }
+    }
+    val pickerPreview = pickerTargets.getOrNull(
+        pickerIndex.coerceIn(0, (pickerTargets.size - 1).coerceAtLeast(0)),
+    )?.channel
     val pickerPrograms = remember(pickerPreview?.id, uiState.epg.channelPrograms, now) {
         PlayerChannels.selectablePrograms(uiState.epg.programsFor(pickerPreview), now)
     }
@@ -484,24 +536,43 @@ private fun PlayerContent(
     var reconnectMessage by remember { mutableStateOf<String?>(null) }
     var reconnectRequest by remember { mutableIntStateOf(0) }
     var nextCountdown by remember(channel.id) { mutableIntStateOf(0) }
-    var previousChannel by remember { mutableStateOf<Channel?>(null) }
+    var previousTarget by remember { mutableStateOf<PlaybackTarget?>(null) }
     var centerLongConsumed by remember { mutableStateOf(false) }
     var zapDigits by remember { mutableStateOf("") }
     var archiveOpen by remember { mutableStateOf(false) }
     val nextFocus = remember { FocusRequester() }
-    val nextEpisodeChannel = remember(channel.id, uiState.activeSeriesEpisodes, zapChannels) {
+    val nextEpisodeTarget = remember(
+        channel.id,
+        channel.kind,
+        channel.episodeNumber,
+        visibleSeriesEpisodes,
+        zapTargets,
+        activeProviderListId,
+    ) {
         if (channel.kind != ChannelKind.SERIES || channel.episodeNumber == null) {
             null
         } else {
-            val episodes = uiState.activeSeriesEpisodes
+            val episodes = visibleSeriesEpisodes
                 .map { it.channel }
                 .sortedWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }))
-            val source = episodes.ifEmpty { zapChannels }
-            val index = source.indexOfFirst { it.id == channel.id }
-            if (index >= 0) source.getOrNull(index + 1) else null
+            if (episodes.isNotEmpty()) {
+                val index = episodes.indexOfFirst { it.id == channel.id }
+                if (index >= 0) {
+                    episodes.getOrNull(index + 1)?.let { PlaybackTarget(activeProviderListId, it) }
+                } else {
+                    null
+                }
+            } else {
+                val index = PlayerChannels.targetIndex(zapTargets, activeProviderListId, channel.id)
+                if (index >= 0) {
+                    zapTargets.getOrNull(index + 1)?.takeIf { it.channel.kind == ChannelKind.SERIES }
+                } else {
+                    null
+                }
+            }
         }
     }
-    val latestNextEpisode by rememberUpdatedState(nextEpisodeChannel)
+    val latestNextEpisode by rememberUpdatedState(nextEpisodeTarget)
     val latestSettings by rememberUpdatedState(settings)
 
     val httpClient = remember(streamUrl, streamHeaders) {
@@ -627,7 +698,7 @@ private fun PlayerContent(
                         nextCountdown = NEXT_EPISODE_COUNTDOWN_S
                         controlsVisible = true
                         JarvisLog.i(
-                            "PLAYER next episode countdown id=${channel.id} next=${latestNextEpisode?.id}"
+                            "PLAYER next episode countdown id=${channel.id} next=${latestNextEpisode?.channel?.id}"
                         )
                     }
                 }
@@ -876,9 +947,9 @@ private fun PlayerContent(
         showChannelBanner = false
     }
 
-    LaunchedEffect(channelListOpen, pickerIndex, pickerGroup, pickerChannels.size) {
-        if (channelListOpen && pickerChannels.isNotEmpty()) {
-            val target = (pickerIndex.coerceIn(0, pickerChannels.lastIndex) - 2).coerceAtLeast(0)
+    LaunchedEffect(channelListOpen, pickerIndex, pickerGroup, pickerTargets.size) {
+        if (channelListOpen && pickerTargets.isNotEmpty()) {
+            val target = (pickerIndex.coerceIn(0, pickerTargets.lastIndex) - 2).coerceAtLeast(0)
             pickerListState.scrollToItem(target)
         }
     }
@@ -906,7 +977,8 @@ private fun PlayerContent(
     }
     LaunchedEffect(channel.id) {
         val parent = seriesParent
-        if (parent != null && uiState.activeSeriesEpisodes.isEmpty()) {
+        val hasCurrentEpisode = uiState.activeSeriesEpisodes.any { it.channel.id == channel.id }
+        if (parent != null && !hasCurrentEpisode) {
             JarvisLog.i("PLAYER load series episodes series=${parent.seriesId ?: parent.id}")
             viewModel.loadEpisodes(parent)
         }
@@ -1012,8 +1084,8 @@ private fun PlayerContent(
     }
 
     fun openChannelList() {
-        if (pickerChannels.isEmpty()) return
-        val currentIndex = pickerChannels.indexOfFirst { it.id == channel.id }
+        if (pickerTargets.isEmpty()) return
+        val currentIndex = PlayerChannels.targetIndex(pickerTargets, currentTarget)
         pickerIndex = if (currentIndex >= 0) currentIndex else 0
         pickerGroupsOpen = false
         pickerEpgFocused = false
@@ -1022,7 +1094,7 @@ private fun PlayerContent(
         historyListOpen = false
         channelListOpen = true
         interactionTick += 1
-        JarvisLog.i("PLAYER channel list open channels=${pickerChannels.size} index=$pickerIndex group=${pickerGroup ?: "SCOPE"}")
+        JarvisLog.i("PLAYER channel list open channels=${pickerTargets.size} index=$pickerIndex group=${pickerGroup ?: "SCOPE"}")
     }
 
     fun openPickerGroups() {
@@ -1044,11 +1116,11 @@ private fun PlayerContent(
     fun choosePickerGroup(group: String) {
         pickerGroup = group
         val next = if (group == ChannelFilters.ALL) {
-            pickerLiveChannels
+            currentLiveTargets
         } else {
-            ChannelFilters.filter(pickerLiveChannels, "", group).ifEmpty { pickerLiveChannels }
+            currentLiveTargets.filter { ChannelFilters.matchesGroup(it.channel, group) }.ifEmpty { currentLiveTargets }
         }
-        val currentIndex = next.indexOfFirst { it.id == channel.id }
+        val currentIndex = PlayerChannels.targetIndex(next, currentTarget)
         pickerIndex = if (currentIndex >= 0) currentIndex else 0
         pickerGroupsOpen = false
         pickerEpgFocused = false
@@ -1058,7 +1130,7 @@ private fun PlayerContent(
     }
 
     fun openSeriesPanel() {
-        if (channel.kind != ChannelKind.SERIES) return
+        if (channel.kind != ChannelKind.SERIES || seriesSeasons.isEmpty()) return
         val seasons = seriesSeasons
         seriesPanelSeasonIndex = seasons.indexOfFirst { it.seasonNumber == (channel.seasonNumber ?: seasons.firstOrNull()?.seasonNumber) }
             .coerceAtLeast(0)
@@ -1100,17 +1172,17 @@ private fun PlayerContent(
         JarvisLog.i("PLAYER history close")
     }
 
-    fun selectChannel(target: Channel) {
-        JarvisLog.i("PLAYER channel select id=${target.id} name=${target.name.take(80)}")
+    fun selectTarget(target: PlaybackTarget) {
+        JarvisLog.i("PLAYER channel select id=${target.channel.id} name=${target.channel.name.take(80)}")
         channelListOpen = false
         pickerGroupsOpen = false
         pickerEpgFocused = false
         historyListOpen = false
         seriesPanelOpen = false
         controlsVisible = false
-        if (target.id != channel.id) {
-            previousChannel = channel
-            viewModel.playChannel(target)
+        if (!PlayerChannels.sameTarget(target, currentTarget)) {
+            previousTarget = currentTarget
+            viewModel.playTarget(target)
         }
     }
 
@@ -1186,7 +1258,7 @@ private fun PlayerContent(
             archiveEndMs = endMs,
         )
         JarvisLog.i("PLAYER archive play id=${channel.id} startMs=$startMs endMs=$endMs")
-        selectChannel(archiveChannel)
+        selectTarget(PlaybackTarget(activeProviderListId, archiveChannel))
     }
 
     LaunchedEffect(nextCountdown > 0) {
@@ -1204,8 +1276,8 @@ private fun PlayerContent(
                 nextCountdown = 0
                 val next = latestNextEpisode
                 if (next != null) {
-                    JarvisLog.i("PLAYER next episode auto id=${next.id}")
-                    selectChannel(next)
+                    JarvisLog.i("PLAYER next episode auto id=${next.channel.id}")
+                    selectTarget(next)
                 }
             } else {
                 nextCountdown -= 1
@@ -1218,22 +1290,22 @@ private fun PlayerContent(
         delay(ZAP_DIGIT_TIMEOUT_MS)
         val number = zapDigits.toIntOrNull() ?: 0
         zapDigits = ""
-        val target = zapChannels.getOrNull(number - 1)
-        if (target != null && target.id != channel.id) {
-            JarvisLog.i("PLAYER zap number=$number id=${target.id}")
-            selectChannel(target)
+        val target = zapTargets.getOrNull(number - 1)
+        if (target != null && !PlayerChannels.sameTarget(target, currentTarget)) {
+            JarvisLog.i("PLAYER zap number=$number id=${target.channel.id}")
+            selectTarget(target)
         }
     }
 
     fun zapBy(delta: Int) {
-        if (zapChannels.size <= 1) return
-        val currentIndex = zapChannels.indexOfFirst { it.id == channel.id }
+        if (zapTargets.size <= 1) return
+        val currentIndex = PlayerChannels.targetIndex(zapTargets, currentTarget)
         val base = if (currentIndex >= 0) currentIndex else 0
-        val next = PlayerChannels.stepIndex(base, delta, zapChannels.size)
-        val target = zapChannels.getOrNull(next) ?: return
-        if (target.id != channel.id) {
-            JarvisLog.i("PLAYER zap delta=$delta from=${channel.id} to=${target.id}")
-            selectChannel(target)
+        val next = PlayerChannels.stepIndex(base, delta, zapTargets.size)
+        val target = zapTargets.getOrNull(next) ?: return
+        if (!PlayerChannels.sameTarget(target, currentTarget)) {
+            JarvisLog.i("PLAYER zap delta=$delta from=${channel.id} to=${target.channel.id}")
+            selectTarget(target)
         }
     }
 
@@ -1394,11 +1466,11 @@ private fun PlayerContent(
                         } else {
                             when {
                                 isUp -> {
-                                    if (pickerChannels.isNotEmpty()) {
+                                    if (pickerTargets.isNotEmpty()) {
                                         pickerIndex = PlayerChannels.stepIndex(
                                             pickerIndex,
                                             -1,
-                                            pickerChannels.size,
+                                            pickerTargets.size,
                                         )
                                         pickerProgramIndex = 0
                                         interactionTick += 1
@@ -1406,11 +1478,11 @@ private fun PlayerContent(
                                 }
 
                                 isDown -> {
-                                    if (pickerChannels.isNotEmpty()) {
+                                    if (pickerTargets.isNotEmpty()) {
                                         pickerIndex = PlayerChannels.stepIndex(
                                             pickerIndex,
                                             1,
-                                            pickerChannels.size,
+                                            pickerTargets.size,
                                         )
                                         pickerProgramIndex = 0
                                         interactionTick += 1
@@ -1419,7 +1491,7 @@ private fun PlayerContent(
 
                                 isCenterKey -> {
                                     if (native.repeatCount == 0) {
-                                        pickerChannels.getOrNull(pickerIndex)?.let { selectChannel(it) }
+                                        pickerTargets.getOrNull(pickerIndex)?.let { selectTarget(it) }
                                     }
                                 }
 
@@ -1434,7 +1506,7 @@ private fun PlayerContent(
                                 }
 
                                 isRight -> {
-                                    val preview = pickerChannels.getOrNull(pickerIndex)
+                                    val preview = pickerTargets.getOrNull(pickerIndex)?.channel
                                     if (preview?.kind == ChannelKind.LIVE) {
                                         pickerProgramIndex = 0
                                         pickerEpgFocused = true
@@ -1505,7 +1577,7 @@ private fun PlayerContent(
                                         }
                                     } else {
                                         activeSeasonEpisodes.getOrNull(safeSeriesEpisodeIndex)?.let { episode ->
-                                            selectChannel(episode.channel)
+                                            selectTarget(PlaybackTarget(activeProviderListId, episode.channel))
                                         }
                                     }
                                 }
@@ -1546,7 +1618,9 @@ private fun PlayerContent(
 
                             isCenterKey -> {
                                 if (native.repeatCount == 0) {
-                                    historyChannels.getOrNull(historyIndex)?.let { selectChannel(it) }
+                                    historyChannels.getOrNull(historyIndex)?.let { entry ->
+                                        selectTarget(PlaybackTarget(activeProviderListId, entry))
+                                    }
                                 }
                             }
 
@@ -1622,11 +1696,11 @@ private fun PlayerContent(
                 if (!isInPip && isFullscreen && !controlsVisible && isCenterKey) {
                     if (action == KeyEvent.ACTION_DOWN) {
                         if (native.repeatCount >= 1 && !centerLongConsumed) {
-                            val prev = previousChannel
-                            if (prev != null && prev.id != channel.id) {
+                            val prev = previousTarget
+                            if (prev != null && !PlayerChannels.sameTarget(prev, currentTarget)) {
                                 centerLongConsumed = true
-                                JarvisLog.i("PLAYER previous channel id=${prev.id}")
-                                selectChannel(prev)
+                                JarvisLog.i("PLAYER previous channel id=${prev.channel.id}")
+                                selectTarget(prev)
                             }
                         }
                         return@onPreviewKeyEvent true
@@ -2013,7 +2087,7 @@ private fun PlayerContent(
                                     iconRes = R.drawable.ic_skip_prev,
                                     contentDescription = stringResource(R.string.player_channels),
                                     onClick = { zapBy(-1) },
-                                    enabled = zapChannels.size > 1,
+                                    enabled = zapTargets.size > 1,
                                     size = 46.dp,
                                 )
                                 PlayerPlayButton(
@@ -2025,7 +2099,7 @@ private fun PlayerContent(
                                     iconRes = R.drawable.ic_skip_next,
                                     contentDescription = stringResource(R.string.player_channels),
                                     onClick = { zapBy(1) },
-                                    enabled = zapChannels.size > 1,
+                                    enabled = zapTargets.size > 1,
                                     size = 46.dp,
                                 )
                                 HoldSeekButton(
@@ -2081,7 +2155,7 @@ private fun PlayerContent(
                                 iconRes = R.drawable.ic_skip_prev,
                                 contentDescription = stringResource(R.string.player_channels),
                                 onClick = { zapBy(-1) },
-                                enabled = zapChannels.size > 1,
+                                enabled = zapTargets.size > 1,
                                 size = 46.dp,
                             )
                             PlayerPlayButton(
@@ -2093,7 +2167,7 @@ private fun PlayerContent(
                                 iconRes = R.drawable.ic_skip_next,
                                 contentDescription = stringResource(R.string.player_channels),
                                 onClick = { zapBy(1) },
-                                enabled = zapChannels.size > 1,
+                                enabled = zapTargets.size > 1,
                                 size = 46.dp,
                             )
                             HoldSeekButton(
@@ -2114,11 +2188,11 @@ private fun PlayerContent(
                             onClick = { launchExternal(useVlc = false) },
                             compact = true,
                         )
-                        previousChannel?.let { prev ->
-                            if (prev.id != channel.id) {
+                        previousTarget?.let { prev ->
+                            if (!PlayerChannels.sameTarget(prev, currentTarget)) {
                                 HudButton(
                                     label = stringResource(R.string.player_previous),
-                                    onClick = { selectChannel(prev) },
+                                    onClick = { selectTarget(prev) },
                                     compact = true,
                                 )
                             }
@@ -2201,7 +2275,7 @@ private fun PlayerContent(
                     },
                     onEpisodeTap = { index ->
                         activeSeasonEpisodes.getOrNull(index)?.let { episode ->
-                            selectChannel(episode.channel)
+                            selectTarget(PlaybackTarget(activeProviderListId, episode.channel))
                         }
                     },
                     modifier = Modifier
@@ -2219,9 +2293,9 @@ private fun PlayerContent(
                         .background(Color.Black.copy(alpha = 0.55f)),
                 )
                 ChannelPickerPanel(
-                    channels = pickerChannels,
+                    targets = pickerTargets,
                     selectedIndex = pickerIndex,
-                    currentChannelId = channel.id,
+                    currentTarget = currentTarget,
                     listState = pickerListState,
                     seasonNumber = channel.seasonNumber.takeIf { isSeriesEpisode },
                     programs = pickerPrograms,
@@ -2239,7 +2313,7 @@ private fun PlayerContent(
                     activeGroup = pickerGroup,
                     groupsOpen = pickerGroupsOpen,
                     focusedGroupIndex = pickerGroupIndex,
-                    onSelect = { selectChannel(it) },
+                    onSelect = { selectTarget(it) },
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
             }
@@ -2254,7 +2328,7 @@ private fun PlayerContent(
                     selectedIndex = historyIndex,
                     currentChannelId = channel.id,
                     listState = historyListState,
-                    onSelect = { selectChannel(it) },
+                    onSelect = { selectTarget(PlaybackTarget(activeProviderListId, it)) },
                     modifier = Modifier.align(Alignment.CenterEnd),
                 )
             }
@@ -2411,11 +2485,11 @@ private fun PlayerContent(
                             label = stringResource(R.string.player_other_players),
                             onClick = { launchExternal(useVlc = false) },
                         )
-                        previousChannel?.let { prev ->
-                            if (prev.id != channel.id) {
+                        previousTarget?.let { prev ->
+                            if (!PlayerChannels.sameTarget(prev, currentTarget)) {
                                 HudButton(
                                     label = stringResource(R.string.player_previous),
-                                    onClick = { selectChannel(prev) },
+                                    onClick = { selectTarget(prev) },
                                     compact = true,
                                 )
                             }
@@ -2514,7 +2588,7 @@ private fun PlayerContent(
                     letterSpacing = 1.5.sp,
                 )
                 Text(
-                    text = nextEpisodeChannel?.name.orEmpty(),
+                    text = nextEpisodeTarget?.channel?.name.orEmpty(),
                     color = ImColors.Text,
                     fontFamily = FontFamily.SansSerif,
                     fontSize = 17.sp,
@@ -2533,9 +2607,9 @@ private fun PlayerContent(
                     HudButton(
                         label = stringResource(R.string.player_play_now),
                         onClick = {
-                            val next = nextEpisodeChannel
+                            val next = nextEpisodeTarget
                             nextCountdown = 0
-                            if (next != null) selectChannel(next)
+                            if (next != null) selectTarget(next)
                         },
                         modifier = Modifier.focusRequester(nextFocus),
                         primary = true,
@@ -2743,9 +2817,9 @@ private fun PlayerSeekRow(
 
 @Composable
 private fun ChannelPickerPanel(
-    channels: List<Channel>,
+    targets: List<PlaybackTarget>,
     selectedIndex: Int,
-    currentChannelId: String?,
+    currentTarget: PlaybackTarget?,
     listState: LazyListState,
     seasonNumber: Int? = null,
     programs: List<EpgProgram> = emptyList(),
@@ -2759,12 +2833,16 @@ private fun ChannelPickerPanel(
     activeGroup: String? = null,
     groupsOpen: Boolean = false,
     focusedGroupIndex: Int = 0,
-    onSelect: (Channel) -> Unit,
+    onSelect: (PlaybackTarget) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val previewChannel = channels.getOrNull(
-        selectedIndex.coerceIn(0, (channels.size - 1).coerceAtLeast(0)),
+    val channels = targets.map { it.channel }
+    val previewTarget = targets.getOrNull(
+        selectedIndex.coerceIn(0, (targets.size - 1).coerceAtLeast(0)),
     )
+    val previewChannel = previewTarget?.channel
+    val previewIsCurrent = previewTarget != null && currentTarget != null &&
+        PlayerChannels.sameTarget(previewTarget, currentTarget)
     val previewPrograms = programs
     val previewLoading = programsLoading
     val now = rememberClockMillis()
@@ -2945,9 +3023,11 @@ private fun ChannelPickerPanel(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(vertical = 6.dp),
             ) {
-                itemsIndexed(channels, key = { _, item -> item.id }) { index, item ->
+                itemsIndexed(channels, key = { index, item -> "$index|${item.id}" }) { index, item ->
                     val selected = index == selectedIndex
-                    val current = item.id == currentChannelId
+                    val target = targets.getOrNull(index)
+                    val current = target != null && currentTarget != null &&
+                        PlayerChannels.sameTarget(target, currentTarget)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2965,7 +3045,7 @@ private fun ChannelPickerPanel(
                                 if (selected) ImColors.Accent else Color.Transparent,
                                 RoundedCornerShape(6.dp),
                             )
-                            .clickable { onSelect(item) }
+                            .clickable { target?.let(onSelect) }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -3175,7 +3255,7 @@ private fun ChannelPickerPanel(
                         )
                     }
                 }
-                if (item.id == currentChannelId) {
+                if (previewIsCurrent) {
                     Text(
                         text = nowPlayingFullLabel,
                         color = ImColors.Amber,

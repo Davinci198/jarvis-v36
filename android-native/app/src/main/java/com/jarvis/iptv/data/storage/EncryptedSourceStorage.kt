@@ -1,6 +1,7 @@
 package com.jarvis.iptv.data.storage
 
 import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.CustomCategory
 import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
@@ -68,6 +69,7 @@ class EncryptedSourceStorage(
         val favoritesByList = readFavoritesByList()
         val hiddenGroupsByList = readHiddenGroupsByList()
         val hiddenChannelsByList = readHiddenChannelsByList()
+        val customCategories = readCustomCategories()
         val stored = readChannels(source)
         val channels = stored.channels
         val providerGroups = if (stored.groups.isEmpty()) {
@@ -79,7 +81,7 @@ class EncryptedSourceStorage(
             "STORAGE loadAll done source=${source?.javaClass?.simpleName ?: "none"} " +
                 "channels=${channels.size} favorites=${favorites.size} draft=${draft != null} " +
                 "savedLists=${savedLists.size} history=${history.size} " +
-                "positions=${playbackPositions.size}"
+                "positions=${playbackPositions.size} categories=${customCategories.size}"
         )
         PersistedData(
             source = source,
@@ -96,6 +98,7 @@ class EncryptedSourceStorage(
             favoritesByList = favoritesByList,
             hiddenGroupsByList = hiddenGroupsByList,
             hiddenChannelsByList = hiddenChannelsByList,
+            customCategories = customCategories,
         )
     }
 
@@ -212,6 +215,20 @@ class EncryptedSourceStorage(
                 ),
             )
         }
+    }
+
+    override suspend fun saveCustomCategories(categories: List<CustomCategory>) = withContext(io) {
+        if (categories.isEmpty()) {
+            prefs.remove(KEY_CUSTOM_CATEGORIES)
+        } else {
+            prefs.put(
+                KEY_CUSTOM_CATEGORIES,
+                encryptToBase64(
+                    json.encodeToString(ListSerializer(CustomCategory.serializer()), categories),
+                ),
+            )
+        }
+        JarvisLog.i("STORAGE saveCustomCategories count=${categories.size}")
     }
 
     override suspend fun saveHistory(entries: List<WatchHistoryEntry>) = withContext(io) {
@@ -375,6 +392,11 @@ class EncryptedSourceStorage(
             )
         } ?: emptyMap()
 
+    private fun readCustomCategories(): List<CustomCategory> =
+        readPref(KEY_CUSTOM_CATEGORIES) {
+            json.decodeFromString(ListSerializer(CustomCategory.serializer()), it)
+        }.orEmpty()
+
     private fun writeEnvelope(
         dir: File,
         fileName: String,
@@ -455,6 +477,7 @@ class EncryptedSourceStorage(
         const val KEY_FAVORITES_BY_LIST = "jarvis.favorites.byList.v1"
         const val KEY_HIDDEN_GROUPS_BY_LIST = "jarvis.hiddenGroups.byList.v1"
         const val KEY_HIDDEN_CHANNELS_BY_LIST = "jarvis.hiddenChannels.byList.v1"
+        const val KEY_CUSTOM_CATEGORIES = "jarvis.customCategories.v1"
         const val CHANNELS_FILE = "channels.enc"
         const val LISTS_DIR = "lists"
         val LIST_ID_RE = Regex("^[A-Za-z0-9_-]{1,80}$")

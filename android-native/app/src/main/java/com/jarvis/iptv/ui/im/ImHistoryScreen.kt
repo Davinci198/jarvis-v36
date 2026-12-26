@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.ui.JarvisUiState
 import com.jarvis.iptv.ui.channels.formatHistoryTime
@@ -68,7 +69,9 @@ internal fun ImHistoryScreen(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val entries = ui.source.history
+    val entries = remember(ui.source.history, ui.source.hiddenChannelIds) {
+        ChannelVisibility.filterHistory(ui.source.history, ui.source.hiddenChannelIds)
+    }
     val channelsById = remember(ui.source.channels) { ui.source.channels.associateBy { it.id } }
     val now = remember(entries) { System.currentTimeMillis() }
     val rootFocus = remember { FocusRequester() }

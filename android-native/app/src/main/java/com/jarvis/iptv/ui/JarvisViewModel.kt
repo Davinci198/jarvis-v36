@@ -7,7 +7,10 @@ import com.jarvis.iptv.data.epg.EpgController
 import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelRef
 import com.jarvis.iptv.data.model.FormDraft
+import com.jarvis.iptv.data.model.PlaybackTarget
+import com.jarvis.iptv.data.model.ResolvedCategoryEntry
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
@@ -34,6 +37,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 class JarvisViewModel(
@@ -57,6 +62,8 @@ class JarvisViewModel(
     val ui: StateFlow<JarvisUiState> = _ui.asStateFlow()
 
     private var draftSaveJob: Job? = null
+    private var categoriesJob: Job? = null
+    private val providerSwitchMutex = Mutex()
     private var downloadedUpdate: Pair<Int, File>? = null
     private val touchedBeforeHydration = mutableSetOf<DraftField>()
     @Volatile
@@ -70,8 +77,12 @@ class JarvisViewModel(
             repo.state.collect { sourceState ->
                 lastRepoState = sourceState
                 _ui.update { state ->
-                    state.copy(source = filterParental(sourceState, state.settings))
+                    state.copy(
+                        source = filterParental(sourceState, state.settings),
+                        activeListId = sourceState.currentListId,
+                    )
                 }
+                scheduleCategoriesRefresh()
                 epg?.prepare(sourceState.source, sourceState.channels)
             }
         }
@@ -107,6 +118,20 @@ class JarvisViewModel(
         }
         if (updater != null) {
             checkForUpdateInternal(silent = true)
+        }
+    }
+
+    private fun scheduleCategoriesRefresh() {
+        categoriesJob?.cancel()
+        categoriesJob = viewModelScope.launch {
+            try {
+                val resolved = repo.resolveCategories()
+                _ui.update { it.copy(resolvedCategories = resolved) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                JarvisLog.w("UI resolveCategories failed: ${error.message}")
+            }
         }
     }
 
@@ -436,6 +461,27 @@ class JarvisViewModel(
         repo.setHiddenGroups(kind, groups)
     }
 
+    fun toggleHiddenChannel(id: String) {
+        val wasHidden = repo.isChannelHidden(id)
+        JarvisLog.i("UI toggleHiddenChannel id=$id wasHidden=$wasHidden")
+        repo.toggleHiddenChannel(id)
+        if (wasHidden) {
+            showToast(AppMessages.t("Channel restored", "Canal reactivat"))
+        } else {
+            showToast(
+                AppMessages.t(
+                    "Channel hidden. You can restore it from Hidden channels.",
+                    "Canal ascuns. Îl poți reactiva din Canale ascunse.",
+                ),
+            )
+        }
+    }
+
+    fun clearHiddenChannels() {
+        JarvisLog.i("UI clearHiddenChannels")
+        repo.clearHiddenChannels()
+    }
+
     fun checkForUpdate() {
         checkForUpdateInternal(silent = false)
     }
@@ -660,8 +706,149 @@ class JarvisViewModel(
             "UI playChannel id=${channel.id} kind=${channel.kind} name=${channel.name.take(80)} " +
                 "stalking=${channel.stalker} hasUrl=${channel.url.isNotBlank()} hasCmd=${!channel.cmd.isNullOrBlank()}"
         )
-        _ui.update { it.copy(activeChannel = channel) }
+        _ui.update {
+            it.copy(
+                activeChannel = channel,
+                activeListId = repo.state.value.currentListId,
+            )
+        }
         repo.recordWatch(channel)
+    }
+
+    suspend fun createCategory(name: String, initialRef: ChannelRef? = null): Result<Unit> {
+        val result = repo.createCategory(name, initialRef)
+        result.onSuccess {
+            showToast(AppMessages.t("Category created", "Categorie creată"))
+        }.onFailure { error ->
+            JarvisLog.e("UI createCategory failed", error)
+            showToast(error.message ?: AppMessages.t("The category could not be created.", "Categoria nu a putut fi creată."))
+        }
+        return result
+    }
+
+    suspend fun renameCategory(id: String, newName: String): Result<Unit> {
+        val result = repo.renameCategory(id, newName)
+        result.onSuccess {
+            showToast(AppMessages.t("Category renamed", "Categorie redenumită"))
+        }.onFailure { error ->
+            JarvisLog.e("UI renameCategory failed", error)
+            showToast(error.message ?: AppMessages.t("The category could not be renamed.", "Categoria nu a putut fi redenumită."))
+        }
+        return result
+    }
+
+    suspend fun deleteCategory(id: String): Result<Unit> {
+        val result = repo.deleteCategory(id)
+        result.onSuccess {
+            showToast(AppMessages.t("Category deleted", "Categorie ștearsă"))
+        }.onFailure { error ->
+            JarvisLog.e("UI deleteCategory failed", error)
+            showToast(error.message ?: AppMessages.t("The category could not be deleted.", "Categoria nu a putut fi ștearsă."))
+        }
+        return result
+    }
+
+    fun toggleChannelInCategory(categoryId: String, listId: String, channelId: String) {
+        val categoryName = _ui.value.resolvedCategories.firstOrNull { it.id == categoryId }?.name
+            ?: repo.state.value.customCategories.firstOrNull { it.id == categoryId }?.name
+            ?: ""
+        viewModelScope.launch {
+            repo.toggleCategoryMembership(categoryId, listId, channelId).onSuccess { added ->
+                if (added) {
+                    showToast(AppMessages.t("Added to “$categoryName”", "Adăugat în „$categoryName”"))
+                } else {
+                    showToast(AppMessages.t("Removed from “$categoryName”", "Scos din „$categoryName”"))
+                }
+            }.onFailure { error ->
+                JarvisLog.e("UI toggleChannelInCategory failed", error)
+                showToast(error.message ?: AppMessages.t("The category could not be updated.", "Categoria nu a putut fi actualizată."))
+            }
+        }
+    }
+
+    fun removeChannelFromCategory(categoryId: String, listId: String, channelId: String) {
+        viewModelScope.launch {
+            repo.removeFromCategory(categoryId, listId, channelId).onSuccess {
+                showToast(AppMessages.t("Removed from category", "Scos din categorie"))
+            }.onFailure { error ->
+                JarvisLog.e("UI removeChannelFromCategory failed", error)
+                showToast(error.message ?: AppMessages.t("The category could not be updated.", "Categoria nu a putut fi actualizată."))
+            }
+        }
+    }
+
+    private suspend fun switchProviderForPlayback(listId: String): Boolean {
+        if (repo.state.value.currentListId == listId) return true
+        val result = repo.selectProvider(listId)
+        if (result.isFailure) {
+            val error = result.exceptionOrNull()
+            JarvisLog.e("UI switchProviderForPlayback failed id=$listId", error)
+            showToast(
+                error?.message ?: AppMessages.t(
+                    "The provider could not be activated.",
+                    "Providerul nu a putut fi activat.",
+                ),
+            )
+            return false
+        }
+        _ui.update { it.copy(activeListId = listId) }
+        syncDraftFromCurrent()
+        maybeAutoRefresh()
+        return true
+    }
+
+    fun playTarget(target: PlaybackTarget) {
+        val listId = target.listId
+        if (listId == null || repo.state.value.currentListId == listId) {
+            playChannel(target.channel)
+            return
+        }
+        viewModelScope.launch {
+            providerSwitchMutex.withLock {
+                if (switchProviderForPlayback(listId)) {
+                    playChannel(target.channel)
+                }
+            }
+        }
+    }
+
+    fun playCategoryEntry(entry: ResolvedCategoryEntry, onStarted: () -> Unit = {}) {
+        val channel = entry.channel
+        if (channel == null) {
+            showToast(AppMessages.t("This channel is no longer available.", "Acest canal nu mai este disponibil."))
+            return
+        }
+        if (!entry.providerActive) {
+            showToast(
+                AppMessages.t(
+                    "The provider for this channel is deactivated.",
+                    "Providerul acestui canal este dezactivat.",
+                ),
+            )
+            return
+        }
+        viewModelScope.launch {
+            providerSwitchMutex.withLock {
+                if (switchProviderForPlayback(entry.listId)) {
+                    playChannel(channel)
+                    onStarted()
+                }
+            }
+        }
+    }
+
+    fun withProvider(listId: String?, onReady: () -> Unit) {
+        if (listId == null || repo.state.value.currentListId == listId) {
+            onReady()
+            return
+        }
+        viewModelScope.launch {
+            providerSwitchMutex.withLock {
+                if (switchProviderForPlayback(listId)) {
+                    onReady()
+                }
+            }
+        }
     }
 
     fun ensureEpg(channel: Channel? = null) {

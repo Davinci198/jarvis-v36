@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.seasonsForEpisodes
 import com.jarvis.iptv.ui.JarvisUiState
@@ -80,11 +81,15 @@ internal fun ImBrowseScreen(
     ui: JarvisUiState,
     activeGroup: String,
     onGroupSelected: (String) -> Unit,
+    onSelectGroupKind: (ChannelKind, String) -> Unit,
+    onOpenCategory: (String) -> Unit,
+    onCreateCategory: () -> Unit,
     onOpenMenu: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenPlaylists: () -> Unit,
     onToggleGroupHidden: (ChannelKind, String) -> Unit,
     onSetHiddenGroups: (ChannelKind, List<String>) -> Unit,
+    onOpenChannelMenu: (Channel) -> Unit,
     onOpenDetails: (Channel) -> Unit,
     onPlay: (Channel) -> Unit,
     onOpenRoute: (ImRoute) -> Unit,
@@ -94,8 +99,13 @@ internal fun ImBrowseScreen(
     overlayOpen: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val base = remember(ui.source.channels, kind, ui.source.favorites) {
-        ChannelFilters.forTab(ui.source.channels, kind, ui.source.favorites)
+    val base = remember(ui.source.channels, kind, ui.source.favorites, ui.source.hiddenChannelIds) {
+        ChannelFilters.forTab(
+            ui.source.channels,
+            kind,
+            ui.source.favorites,
+            hidden = ui.source.hiddenChannelIds,
+        )
     }
     val hiddenSet = remember(ui.source.hiddenGroups, kind) {
         if (kind == null) emptySet()
@@ -109,11 +119,11 @@ internal fun ImBrowseScreen(
     val selectedGroup = remember(activeGroup, groups, kind) {
         if (kind == null || activeGroup !in groups) ChannelFilters.ALL else activeGroup
     }
-    val filtered = remember(base, selectedGroup, kind) {
-        if (kind == null) base else ChannelFilters.filter(base, "", selectedGroup)
+    val filtered = remember(base, selectedGroup, kind, ui.source.hiddenChannelIds) {
+        if (kind == null) base else ChannelFilters.filter(base, "", selectedGroup, hidden = ui.source.hiddenChannelIds)
     }
-    val allGroupNames = remember(base, providerOrder, kind) {
-        if (kind == null) emptyList() else ChannelFilters.groupNames(base, providerOrder)
+    val allHidden = remember(base, ui.source.channels, kind, ui.source.favorites) {
+        base.isEmpty() && ChannelFilters.forTab(ui.source.channels, kind, ui.source.favorites).isNotEmpty()
     }
 
     val providers = ui.source.activeProviders
@@ -151,6 +161,7 @@ internal fun ImBrowseScreen(
     var groupsOpen by rememberSaveable { mutableStateOf(false) }
     val rootFocus = remember { FocusRequester() }
     val gridState = rememberLazyGridState()
+    val centerHold = remember { ImCenterHold() }
 
     val focusedItem = filtered.getOrNull(gridIndex)
 
@@ -233,6 +244,7 @@ internal fun ImBrowseScreen(
     }
     val paneEpisodes = if (showSeriesPane && paneSeries != null) {
         episodeCache[paneSeries.id].orEmpty()
+            .filterNot { ChannelVisibility.isHidden(it.channel, ui.source.hiddenChannelIds) }
     } else {
         emptyList()
     }
@@ -264,6 +276,9 @@ internal fun ImBrowseScreen(
                 val native = event.nativeKeyEvent
                 val action = native.action
                 val key = native.keyCode
+                val isCenterKeyDown = key == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER
+                if (!isCenterKeyDown && action == KeyEvent.ACTION_DOWN) centerHold.reset()
                 if (key == KeyEvent.KEYCODE_BACK) {
                     when (focusZone) {
                         BrowseZone.PANE_EPISODES -> {
@@ -284,8 +299,8 @@ internal fun ImBrowseScreen(
                     val center = key == KeyEvent.KEYCODE_DPAD_CENTER ||
                         key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER
                     if (center) {
-                        if (action == KeyEvent.ACTION_UP && native.repeatCount == 0 && kind != null) {
-                            onOpenPlaylists()
+                        if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
+                            if (allHidden) onOpenRoute(ImRoute.HIDDEN) else if (kind != null) onOpenPlaylists()
                         }
                         return@onPreviewKeyEvent true
                     }
@@ -294,6 +309,33 @@ internal fun ImBrowseScreen(
                 val center = key == KeyEvent.KEYCODE_DPAD_CENTER ||
                     key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER
                 if (center) {
+                    if (focusZone == BrowseZone.GRID && filtered.isNotEmpty()) {
+                        val heldChannel = filtered.getOrNull(gridIndex.coerceIn(0, filtered.lastIndex))
+                        if (heldChannel != null) {
+                            if (action == KeyEvent.ACTION_DOWN) {
+                                val hold = centerHold.onDown(native.eventTime, native.repeatCount)
+                                if (hold == ImHoldEvent.LONG_PRESS) {
+                                    centerHold.reset()
+                                    onOpenChannelMenu(heldChannel)
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            if (action == KeyEvent.ACTION_UP) {
+                                when (centerHold.onUp(native.eventTime)) {
+                                    ImHoldEvent.TAP -> when {
+                                        kind == null && heldChannel.kind == ChannelKind.LIVE -> onPlay(heldChannel)
+                                        else -> onOpenDetails(heldChannel)
+                                    }
+
+                                    ImHoldEvent.LONG_PRESS -> onOpenChannelMenu(heldChannel)
+                                    else -> Unit
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                    if (focusZone != BrowseZone.GRID) centerHold.reset()
                     if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
                         when (focusZone) {
                             BrowseZone.PROVIDERS -> {
@@ -345,6 +387,7 @@ internal fun ImBrowseScreen(
                     key != KeyEvent.KEYCODE_DPAD_LEFT && key != KeyEvent.KEYCODE_DPAD_RIGHT
                 ) return@onPreviewKeyEvent false
                 if (action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent true
+                centerHold.reset()
                 when (focusZone) {
                     BrowseZone.TOP -> when (key) {
                         KeyEvent.KEYCODE_DPAD_LEFT -> topIndex = stepTopIndex(topIndex, -1)
@@ -561,6 +604,7 @@ internal fun ImBrowseScreen(
                         ui = ui,
                         kind = kind,
                         baseEmpty = base.isEmpty(),
+                        allHidden = allHidden,
                         filtered = filtered,
                         columns = columns,
                         isTv = isTv,
@@ -569,6 +613,7 @@ internal fun ImBrowseScreen(
                         topFocused = focusZone == BrowseZone.TOP,
                         gridIndex = gridIndex,
                         onOpenPlaylists = onOpenPlaylists,
+                        onOpenHidden = { onOpenRoute(ImRoute.HIDDEN) },
                         onGridClick = { channel ->
                             rootFocus.requestFocus()
                             when {
@@ -576,6 +621,7 @@ internal fun ImBrowseScreen(
                                 else -> onOpenDetails(channel)
                             }
                         },
+                        onGridLongClick = { channel -> onOpenChannelMenu(channel) },
                         modifier = Modifier.weight(0.54f).fillMaxHeight(),
                     )
                     ImSeriesSidePane(
@@ -615,6 +661,7 @@ internal fun ImBrowseScreen(
                     ui = ui,
                     kind = kind,
                     baseEmpty = base.isEmpty(),
+                    allHidden = allHidden,
                     filtered = filtered,
                     columns = columns,
                     isTv = isTv,
@@ -623,6 +670,7 @@ internal fun ImBrowseScreen(
                     topFocused = focusZone == BrowseZone.TOP,
                     gridIndex = gridIndex,
                     onOpenPlaylists = onOpenPlaylists,
+                    onOpenHidden = { onOpenRoute(ImRoute.HIDDEN) },
                     onGridClick = { channel ->
                         rootFocus.requestFocus()
                         when {
@@ -630,6 +678,7 @@ internal fun ImBrowseScreen(
                             else -> onOpenDetails(channel)
                         }
                     },
+                    onGridLongClick = { channel -> onOpenChannelMenu(channel) },
                     modifier = contentModifier,
                 )
             }
@@ -637,23 +686,18 @@ internal fun ImBrowseScreen(
 
         if (groupsOpen && kind != null) {
             ImGroupsDialog(
-                kind = kind,
+                initialKind = kind,
                 channels = ui.source.channels,
+                hiddenChannelIds = ui.source.hiddenChannelIds,
                 providerGroups = ui.source.providerGroups,
                 hiddenGroups = ui.source.hiddenGroups,
-                activeGroup = selectedGroup,
-                onSelectGroup = { group ->
-                    groupsOpen = false
-                    if (group != selectedGroup) onGroupSelected(group)
-                },
-                onToggleHidden = { group -> onToggleGroupHidden(kind, group) },
-                onShowAll = { onSetHiddenGroups(kind, emptyList()) },
-                onHideAll = {
-                    onSetHiddenGroups(
-                        kind,
-                        allGroupNames.filter { it != ChannelFilters.ALL },
-                    )
-                },
+                selection = ui.settings.groupSelectionFor(ui.source.currentListId),
+                categories = ui.resolvedCategories,
+                onSelectGroup = onSelectGroupKind,
+                onOpenCategory = onOpenCategory,
+                onCreateCategory = onCreateCategory,
+                onToggleHidden = onToggleGroupHidden,
+                onSetHiddenGroups = onSetHiddenGroups,
                 onDismiss = { groupsOpen = false },
             )
         }
@@ -668,6 +712,7 @@ private fun BrowseContentArea(
     ui: JarvisUiState,
     kind: ChannelKind?,
     baseEmpty: Boolean,
+    allHidden: Boolean,
     filtered: List<Channel>,
     columns: Int,
     isTv: Boolean,
@@ -676,10 +721,21 @@ private fun BrowseContentArea(
     topFocused: Boolean,
     gridIndex: Int,
     onOpenPlaylists: () -> Unit,
+    onOpenHidden: () -> Unit,
     onGridClick: (Channel) -> Unit,
+    onGridLongClick: (Channel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when {
+        allHidden && !ui.source.loading && ui.source.error == null -> ImStatusView(
+            iconRes = R.drawable.ic_star_outline_im,
+            title = stringResource(R.string.im_hidden_all_title),
+            subtitle = stringResource(R.string.im_hidden_all_subtitle),
+            actionLabel = stringResource(R.string.im_menu_hidden_channels),
+            onAction = onOpenHidden,
+            actionFocused = topFocused,
+            modifier = modifier.fillMaxSize(),
+        )
         baseEmpty && ui.source.loading -> ImStatusView(
             iconRes = null,
             title = stringResource(R.string.guide_status_syncing_title),
@@ -731,12 +787,13 @@ private fun BrowseContentArea(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            itemsIndexed(filtered, key = { _, c -> c.id }) { index, channel ->
+            itemsIndexed(filtered, key = { index, c -> "$index|${c.id}" }) { index, channel ->
                 val focused = gridFocused && index == gridIndex
                 BrowsePosterCard(
                     channel = channel,
                     focused = focused,
                     onClick = { onGridClick(channel) },
+                    onLongClick = { onGridLongClick(channel) },
                 )
             }
         }
@@ -807,6 +864,7 @@ private fun BrowsePosterCard(
     channel: Channel,
     focused: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -818,7 +876,7 @@ private fun BrowsePosterCard(
                 color = if (focused) ImColors.Text else ImColors.Outline.copy(alpha = 0.4f),
                 shape = RoundedCornerShape(ImDimens.CardRadius),
             )
-            .imTap(onClick)
+            .imTapLong(onClick = onClick, onLongClick = onLongClick)
             .padding(0.dp),
     ) {
         Box(

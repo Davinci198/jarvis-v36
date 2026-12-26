@@ -67,4 +67,34 @@ class ChannelHistoryTest {
         assertTrue(ChannelHistory.recentLive(listOf(entry("live-1", 1L)), emptyList()).isEmpty())
         assertTrue(ChannelHistory.recentLive(listOf(entry("live-1", 1L)), listOf(live), limit = 0).isEmpty())
     }
+
+    @Test
+    fun recentLiveExcludesHiddenChannelsAndHiddenSeriesEntries() {
+        val live1 = channel("live-1", "Live 1", ChannelKind.LIVE)
+        val live2 = channel("live-2", "Live 2", ChannelKind.LIVE)
+        val entries = listOf(
+            entry("live-1", 100L),
+            entry("live-2", 200L),
+            WatchHistoryEntry(
+                channelId = "series-7-s1-e1",
+                watchedAt = 300L,
+                name = "Episode",
+                kind = ChannelKind.SERIES,
+                seriesId = "7",
+            ),
+        )
+
+        assertEquals(
+            listOf(live2),
+            ChannelHistory.recentLive(entries, listOf(live1, live2), hidden = setOf("live-1")),
+        )
+        assertEquals(
+            listOf(live2, live1),
+            ChannelHistory.recentLive(
+                entries,
+                listOf(live1, live2, channel("series-7-s1-e1", "Episode", ChannelKind.LIVE)),
+                hidden = setOf("series-7"),
+            ),
+        )
+    }
 }

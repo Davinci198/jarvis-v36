@@ -2,6 +2,8 @@ package com.jarvis.iptv.data.storage
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelRef
+import com.jarvis.iptv.data.model.CustomCategory
 import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
@@ -495,6 +497,35 @@ class EncryptedSourceStorageTest {
         assertTrue(loaded.hiddenChannelsByList.isEmpty())
         assertTrue(loaded.activeListIds.isEmpty())
         assertNull(loaded.currentListId)
+    }
+
+    @Test
+    fun customCategoriesRoundTripEncrypted() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val categories = listOf(
+            CustomCategory(
+                id = "cat-1",
+                name = "Mix Secret Category",
+                entries = listOf(
+                    ChannelRef("list-a", "ch-1"),
+                    ChannelRef("list-b", "ch-2"),
+                ),
+                createdAt = 10L,
+                updatedAt = 20L,
+            ),
+        )
+
+        storage.saveCustomCategories(categories)
+
+        val loaded = newStorage(prefs = prefs).loadAll()
+        assertEquals(categories, loaded.customCategories)
+        val rawPrefs = prefs.values.values.joinToString("\n")
+        assertFalse(rawPrefs.contains("Mix Secret Category"))
+        assertFalse(rawPrefs.contains("list-a|ch-1"))
+
+        storage.saveCustomCategories(emptyList())
+        assertFalse(prefs.values.containsKey("jarvis.customCategories.v1"))
     }
 
     @Test

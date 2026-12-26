@@ -2,6 +2,7 @@ package com.jarvis.iptv.ui.channels
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.orderedGroupNames
 
 object ChannelFilters {
@@ -17,10 +18,14 @@ object ChannelFilters {
         channels: List<Channel>,
         kind: ChannelKind?,
         favorites: Set<String>,
-    ): List<Channel> = if (kind == null) {
-        channels.filter { it.id in favorites }
-    } else {
-        channels.filter { it.kind == kind }
+        hidden: Set<String> = emptySet(),
+    ): List<Channel> {
+        val visible = ChannelVisibility.filterVisible(channels, hidden)
+        return if (kind == null) {
+            visible.filter { it.id in favorites }
+        } else {
+            visible.filter { it.kind == kind }
+        }
     }
 
     fun groupNames(
@@ -58,12 +63,18 @@ object ChannelFilters {
         else -> normalizeGroup(channel) == group.trim()
     }
 
-    fun filter(channels: List<Channel>, search: String, group: String): List<Channel> {
+    fun filter(
+        channels: List<Channel>,
+        search: String,
+        group: String,
+        hidden: Set<String> = emptySet(),
+    ): List<Channel> {
         val query = search.trim()
         return channels.filter { channel ->
+            val visible = !ChannelVisibility.isHidden(channel, hidden)
             val matchesSearch = query.isEmpty() ||
                 channel.name.contains(query, ignoreCase = true)
-            matchesSearch && matchesGroup(channel, group)
+            visible && matchesSearch && matchesGroup(channel, group)
         }
     }
 

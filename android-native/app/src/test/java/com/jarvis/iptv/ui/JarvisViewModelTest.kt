@@ -5,6 +5,9 @@ import com.jarvis.iptv.data.backup.BackupPayload
 import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelRef
+import com.jarvis.iptv.data.model.CustomCategory
+import com.jarvis.iptv.data.model.PlaybackTarget
 import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.data.settings.EpgReminder
 import com.jarvis.iptv.data.settings.GroupSelection
@@ -32,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -79,6 +83,7 @@ class JarvisViewModelTest {
         val savedFavoritesByList = mutableListOf<Map<String, Set<String>>>()
         val savedHiddenGroupsByList = mutableListOf<Map<String, ProviderGroups>>()
         val savedHiddenChannelsByList = mutableListOf<Map<String, Set<String>>>()
+        val savedCategories = mutableListOf<List<CustomCategory>>()
 
         override suspend fun loadAll(): PersistedData {
             loadAllCalls++
@@ -130,6 +135,11 @@ class JarvisViewModelTest {
         override suspend fun saveHiddenChannelsByList(hidden: Map<String, Set<String>>) {
             savedHiddenChannelsByList += hidden
             data = data.copy(hiddenChannelsByList = hidden)
+        }
+
+        override suspend fun saveCustomCategories(categories: List<CustomCategory>) {
+            savedCategories += categories
+            data = data.copy(customCategories = categories)
         }
 
         override suspend fun saveHistory(entries: List<WatchHistoryEntry>) {
@@ -950,6 +960,152 @@ class JarvisViewModelTest {
         advanceUntilIdle()
         // B timestamp fresh -> no fetch
         assertTrue(m3u.calls.size == callsBefore2 || m3u.calls.size == callsBefore2)
+    }
+
+    private fun TestScope.categoryViewModelFixture(
+        includeInactive: Boolean = false,
+    ): Triple<JarvisViewModel, SourceRepository, Pair<Channel, Channel>> {
+        val sourceA = SourceConfig.M3uUrl(url = "http://example.com/a.m3u", sourceId = "src-a")
+        val sourceB = SourceConfig.M3uUrl(url = "http://example.com/b.m3u", sourceId = "src-b")
+        val sourceC = SourceConfig.M3uUrl(url = "http://example.com/c.m3u", sourceId = "src-c")
+        val listA = SavedList(id = "list-a", name = "Alpha", source = sourceA, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "Beta", source = sourceB, channelCount = 1)
+        val listC = SavedList(id = "list-c", name = "Gamma", source = sourceC, channelCount = 1)
+        val chanA = Channel(id = "a-1", name = "A1", url = "http://x/a1", kind = ChannelKind.LIVE)
+        val chanB = Channel(id = "b-1", name = "B1", url = "http://x/b1", kind = ChannelKind.LIVE)
+        val lists = if (includeInactive) listOf(listA, listB, listC) else listOf(listA, listB)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceA,
+                channels = listOf(chanA),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = lists,
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-a",
+                customCategories = listOf(
+                    CustomCategory(
+                        id = "cat-1",
+                        name = "Mix",
+                        entries = listOf(ChannelRef(if (includeInactive) "list-c" else "list-b", if (includeInactive) "c-1" else "b-1")),
+                        createdAt = 1L,
+                        updatedAt = 1L,
+                    ),
+                ),
+            ),
+        )
+        storage.listFiles["list-a"] = StoredChannels(listOf(chanA), ProviderGroups())
+        storage.listFiles["list-b"] = StoredChannels(listOf(chanB), ProviderGroups())
+        storage.listFiles["list-c"] = StoredChannels(
+            listOf(Channel(id = "c-1", name = "C1", url = "http://x/c1", kind = ChannelKind.LIVE)),
+            ProviderGroups(),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+        return Triple(vm, repo, chanA to chanB)
+    }
+
+    @Test
+    fun playCategoryEntrySwitchesProviderAndStartsChannel() = runTest {
+        val (vm, repo, _) = categoryViewModelFixture()
+        assertEquals("list-a", vm.ui.value.activeListId)
+        val entry = vm.ui.value.resolvedCategories.single().entries.single()
+        assertTrue(entry.available)
+        assertEquals("B1", entry.channel?.name)
+        assertEquals("Beta", entry.providerName)
+
+        var started = false
+        vm.playCategoryEntry(entry) { started = true }
+        advanceUntilIdle()
+
+        assertTrue(started)
+        assertEquals("list-b", repo.state.value.currentListId)
+        assertEquals("list-b", vm.ui.value.activeListId)
+        assertEquals("b-1", vm.ui.value.activeChannel?.id)
+        assertEquals(listOf("b-1"), repo.state.value.history.map { it.channelId })
+        assertEquals(listOf("list-b"), repo.state.value.history.map { it.listId })
+    }
+
+    @Test
+    fun playCategoryEntryRejectsInactiveProviderAndMissingChannel() = runTest {
+        val (vm, repo, _) = categoryViewModelFixture(includeInactive = true)
+        val entry = vm.ui.value.resolvedCategories.single().entries.single()
+        assertFalse(entry.providerActive)
+        assertFalse(entry.available)
+
+        var started = false
+        vm.playCategoryEntry(entry) { started = true }
+        advanceUntilIdle()
+        assertFalse(started)
+        assertEquals("list-a", repo.state.value.currentListId)
+        assertNull(vm.ui.value.activeChannel)
+        assertTrue(vm.ui.value.draft.toast != null)
+
+        var startedMissing = false
+        vm.playCategoryEntry(entry.copy(channel = null)) { startedMissing = true }
+        advanceUntilIdle()
+        assertFalse(startedMissing)
+        assertEquals("list-a", repo.state.value.currentListId)
+    }
+
+    @Test
+    fun playTargetAndWithProviderSwitchOnlyWhenNeeded() = runTest {
+        val (vm, repo, chans) = categoryViewModelFixture()
+        val (chanA, _) = chans
+        var ready = 0
+
+        vm.withProvider("list-a") { ready++ }
+        assertEquals(1, ready)
+        assertEquals("list-a", repo.state.value.currentListId)
+
+        vm.withProvider("list-b") { ready++ }
+        advanceUntilIdle()
+        assertEquals(2, ready)
+        assertEquals("list-b", repo.state.value.currentListId)
+
+        vm.withProvider("list-b") { ready++ }
+        assertEquals(3, ready)
+
+        vm.playTarget(PlaybackTarget("list-a", chanA))
+        advanceUntilIdle()
+        assertEquals("list-a", repo.state.value.currentListId)
+        assertEquals("list-a", vm.ui.value.activeListId)
+        assertEquals("a-1", vm.ui.value.activeChannel?.id)
+        assertEquals(listOf("list-a"), repo.state.value.history.map { it.listId })
+    }
+
+    @Test
+    fun createRenameToggleDeleteCategoryThroughViewModel() = runTest {
+        val (vm, repo, _) = categoryViewModelFixture()
+        repo.deleteCategory("cat-1")
+        advanceUntilIdle()
+        assertTrue(vm.ui.value.resolvedCategories.isEmpty())
+
+        assertTrue(vm.createCategory("Favorites Mix", ChannelRef("list-a", "a-1")).isSuccess)
+        advanceUntilIdle()
+        val created = vm.ui.value.resolvedCategories.single()
+        assertEquals("Favorites Mix", created.name)
+        assertEquals(1, created.entries.size)
+
+        vm.toggleChannelInCategory(created.id, "list-a", "a-1")
+        advanceUntilIdle()
+        assertTrue(vm.ui.value.resolvedCategories.single().entries.isEmpty())
+        vm.toggleChannelInCategory(created.id, "list-a", "a-1")
+        advanceUntilIdle()
+        assertEquals(1, vm.ui.value.resolvedCategories.single().entries.size)
+
+        assertTrue(vm.createCategory("Second").isSuccess)
+        advanceUntilIdle()
+        assertTrue(vm.createCategory("second").isFailure)
+        val second = vm.ui.value.resolvedCategories.first { it.name == "Second" }
+        assertTrue(vm.renameCategory(second.id, "Secondo").isSuccess)
+        advanceUntilIdle()
+        assertEquals("Secondo", vm.ui.value.resolvedCategories.first { it.id == second.id }.name)
+
+        assertTrue(vm.deleteCategory(created.id).isSuccess)
+        advanceUntilIdle()
+        assertTrue(vm.ui.value.resolvedCategories.none { it.id == created.id })
     }
 
     @Test

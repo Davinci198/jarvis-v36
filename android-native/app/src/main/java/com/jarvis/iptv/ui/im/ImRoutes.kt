@@ -7,7 +7,9 @@ internal enum class ImRoute {
     SERIES,
     FAVORITES,
     HISTORY,
+    HIDDEN,
     SEARCH,
     PLAYLISTS,
     SETTINGS,
+    CATEGORY,
 }

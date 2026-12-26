@@ -2,6 +2,8 @@ package com.jarvis.iptv.data.backup
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelRef
+import com.jarvis.iptv.data.model.CustomCategory
 import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
@@ -42,6 +44,15 @@ class BackupCodecTest {
             favoritesByList = mapOf("list-1" to setOf("live-1")),
             hiddenGroupsByList = mapOf("list-1" to ProviderGroups(vod = listOf("Adult"))),
             hiddenChannelsByList = mapOf("list-1" to setOf("hidden-1")),
+            customCategories = listOf(
+                CustomCategory(
+                    id = "cat-1",
+                    name = "Mix",
+                    entries = listOf(ChannelRef("list-1", "live-1")),
+                    createdAt = 10L,
+                    updatedAt = 20L,
+                ),
+            ),
             createdAtMs = 42L,
             source = source,
             channels = listOf(channel),
