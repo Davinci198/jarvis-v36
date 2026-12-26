@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.jarvis.iptv.R
+import com.jarvis.iptv.data.diagnostics.AndroidCodecDiagnostics
+import com.jarvis.iptv.data.diagnostics.CodecRow
 import com.jarvis.iptv.data.epg.EpgStatus
 import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.data.settings.ParentalControl
@@ -235,6 +237,54 @@ internal fun ImPlaybackSettingsPane(
                         },
                     )
                 }
+            }
+        }
+        item(key = "player_subtitles") {
+            PaneCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingLabel(text = stringResource(R.string.im_player_subtitles_title))
+                    Spacer(Modifier.weight(1f))
+                    ToggleButton(
+                        enabled = settings.subtitlesEnabled,
+                        onClick = {
+                            viewModel.updateSettings {
+                                it.copy(subtitlesEnabled = !it.subtitlesEnabled)
+                            }
+                        },
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.im_player_subtitles_desc),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingLabel(text = stringResource(R.string.im_player_prefer_dolby))
+                    Spacer(Modifier.weight(1f))
+                    ToggleButton(
+                        enabled = settings.preferDolbyAudio,
+                        onClick = {
+                            viewModel.updateSettings {
+                                it.copy(preferDolbyAudio = !it.preferDolbyAudio)
+                            }
+                        },
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.im_player_prefer_dolby_desc),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                )
             }
         }
         item(key = "player_reminders") {
@@ -845,6 +895,10 @@ internal fun ImDiagnosticsPane(
     var logTick by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf<String?>(null) }
     val logLines = remember(logTick) { JarvisLog.dump().lineSequence().count { it.isNotBlank() } }
+    val codecReport = remember { AndroidCodecDiagnostics.query(context) }
+    LaunchedEffect(codecReport) {
+        JarvisLog.i(codecReport.logLine())
+    }
     val settings = ui.settings
     val epg = ui.epg
     val versionLabel = buildString {
@@ -892,6 +946,7 @@ internal fun ImDiagnosticsPane(
                     appendLine("bufferMs=${settings.bufferMs}")
                     appendLine("aspect=${settings.aspectMode}")
                     appendLine("parental=${settings.parentalLockEnabled}")
+                    appendLine(codecReport.logLine())
                     appendLine("---- log ----")
                     appendLine(JarvisLog.dump())
                 }
@@ -951,6 +1006,14 @@ internal fun ImDiagnosticsPane(
                 }
             }
         }
+        item(key = "diag_av") {
+            PaneCard {
+                SettingLabel(stringResource(R.string.im_diag_av_title))
+                CodecReportSection(stringResource(R.string.im_diag_audio_codecs), codecReport.audio)
+                CodecReportSection(stringResource(R.string.im_diag_video_codecs), codecReport.video)
+                CodecReportSection(stringResource(R.string.im_diag_hdr_display), codecReport.hdr)
+            }
+        }
         item(key = "diag_actions") {
             PaneCard {
                 ImNativeButton(
@@ -975,6 +1038,46 @@ internal fun ImDiagnosticsPane(
                         fontSize = 12.sp,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CodecReportSection(
+    title: String,
+    rows: List<CodecRow>,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(
+            text = title,
+            color = ImColors.TextDim,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        rows.forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = if (row.supported) "✓" else "—",
+                    color = if (row.supported) ImColors.Success else ImColors.TextMuted,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = row.label,
+                    color = if (row.supported) ImColors.Text else ImColors.TextMuted,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                )
             }
         }
     }

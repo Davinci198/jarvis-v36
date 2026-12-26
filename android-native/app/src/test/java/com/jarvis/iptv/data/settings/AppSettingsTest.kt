@@ -182,4 +182,16 @@ class AppSettingsTest {
         assertTrue(migrated.reminders.any { it.channelId == "ch2" && it.listId == "A" })
         assertEquals(2, migrated.reminders.size)
     }
+
+    @Test
+    fun subtitleAndDolbyDefaultsAreEnabled() {
+        val defaults = AppSettings()
+        assertTrue(defaults.subtitlesEnabled)
+        assertEquals("ro", defaults.subtitleLanguage)
+        assertTrue(defaults.preferDolbyAudio)
+        val updated = defaults.copy(subtitlesEnabled = false, preferDolbyAudio = false)
+        assertFalse(updated.subtitlesEnabled)
+        assertFalse(updated.preferDolbyAudio)
+        assertEquals("ro", updated.subtitleLanguage)
+    }
 }
