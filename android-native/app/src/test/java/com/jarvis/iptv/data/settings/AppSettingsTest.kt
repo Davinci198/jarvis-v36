@@ -143,4 +143,43 @@ class AppSettingsTest {
         assertEquals(mapOf("src-a" to 70L), retained.lastEpgRefreshBySource)
         assertEquals(1, retained.reminders.size)
     }
+
+    @Test
+    fun migrateForProviderPrefersScopedReminderOnCollision() {
+        val future = 5000L
+        val scoped = EpgReminder(
+            id = EpgReminder.idFor("A", "ch1", future),
+            channelId = "ch1",
+            channelName = "Scoped",
+            programTitle = "Film",
+            startMs = future,
+            listId = "A",
+        )
+        val legacy = EpgReminder(
+            id = EpgReminder.idFor("ch1", future), // will rewrite to same id as scoped
+            channelId = "ch1",
+            channelName = "Legacy",
+            programTitle = "Film",
+            startMs = future,
+            listId = null,
+        )
+        val unrelated = EpgReminder(
+            id = EpgReminder.idFor(null, "ch2", future),
+            channelId = "ch2",
+            channelName = "Other",
+            programTitle = "Show",
+            startMs = future,
+            listId = null,
+        )
+        val settings = AppSettings(reminders = listOf(scoped, legacy, unrelated))
+        val migrated = settings.migrateForProvider("A", "src-a")
+
+        // one reminder for the colliding channel/start, and it is the scoped one
+        val colliding = migrated.reminders.filter { it.channelId == "ch1" && it.startMs == future }
+        assertEquals(1, colliding.size)
+        assertEquals("Scoped", colliding.single().channelName)
+        // unrelated legacy reminder migrated too
+        assertTrue(migrated.reminders.any { it.channelId == "ch2" && it.listId == "A" })
+        assertEquals(2, migrated.reminders.size)
+    }
 }

@@ -124,11 +124,29 @@ data class AppSettings(
                 changed = true
             }
             if (reminders.any { it.listId == null }) {
-                val rewritten = reminders.map { r ->
-                    if (r.listId == null) r.copy(listId = listId, id = EpgReminder.idFor(listId, r.channelId, r.startMs)) else r
-                }.distinctBy { it.id }
-                if (rewritten != reminders) {
-                    result = result.copy(reminders = rewritten)
+                val merged = mutableListOf<EpgReminder>()
+                val posById = mutableMapOf<String, Int>()
+                val legacyById = mutableMapOf<String, Boolean>()
+                reminders.forEach { r ->
+                    val legacy = r.listId == null
+                    val newReminder = if (legacy) {
+                        r.copy(listId = listId, id = EpgReminder.idFor(listId, r.channelId, r.startMs))
+                    } else {
+                        r
+                    }
+                    val idx = posById[newReminder.id]
+                    if (idx == null) {
+                        posById[newReminder.id] = merged.size
+                        legacyById[newReminder.id] = legacy
+                        merged.add(newReminder)
+                    } else if (legacyById[newReminder.id] == true && !legacy) {
+                        // Prefer the already provider-scoped reminder on id collision.
+                        merged[idx] = newReminder
+                        legacyById[newReminder.id] = false
+                    }
+                }
+                if (merged != reminders) {
+                    result = result.copy(reminders = merged)
                     changed = true
                 }
             }
@@ -226,8 +244,4 @@ object ParentalControl {
     }
 
     fun isAdultChannel(channel: Channel): Boolean = isAdultGroup(channel.group)
-}
-
-object ParentalControl {
-    // unchanged...
 }
