@@ -28,6 +28,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -63,6 +64,9 @@ class SourceRepositoryTest {
         val order = mutableListOf<String>()
         var clearCount = 0
         var failingListId: String? = null
+        var gatedListId: String? = null
+        var gateEntered: CompletableDeferred<Unit>? = null
+        var gateRelease: CompletableDeferred<Unit>? = null
 
         override suspend fun loadAll(): PersistedData {
             loadAllCalls++
@@ -157,6 +161,10 @@ class SourceRepositoryTest {
             listLoads += list.id
             if (list.id == failingListId) {
                 throw IllegalStateException("simulated list load failure")
+            }
+            if (list.id == gatedListId) {
+                gateEntered?.complete(Unit)
+                gateRelease?.await()
             }
             return listFiles[list.id]
         }
@@ -1658,17 +1666,23 @@ class SourceRepositoryTest {
 
     @Test
     fun activateLoadFailureRollsBackNewActivation() = runTest {
-        val storage = FakeStorage()
-        val m3u = FakeM3u().apply { content = m3uContent }
-        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
-        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "A").isSuccess)
-        val listA = repo.state.value.savedLists.single()
-        m3u.content = "#EXTINF:-1,Bee\nhttp://example.com/bee"
-        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "B").isSuccess)
-        val listB = repo.state.value.savedLists.first { it.name == "B" }
-        assertTrue(repo.deactivateSavedList(listB.id).isSuccess)
-
-        storage.listFiles.remove(listB.id)
+        val sourceA = SourceConfig.M3uUrl(url = "http://example.com/a.m3u", sourceId = "m3u-list-a")
+        val sourceB = SourceConfig.M3uUrl(url = "http://example.com/b.m3u", sourceId = "m3u-list-b")
+        val listA = SavedList(id = "list-a", name = "A", source = sourceA, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "B", source = sourceB, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceA,
+                channels = listOf(channel("a-1", "Aee")),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(listA, listB),
+                activeListIds = setOf("list-a"),
+                currentListId = "list-a",
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
 
         val beforeActive = repo.state.value.activeListIds
         val beforeCurrent = repo.state.value.currentListId
@@ -1683,6 +1697,7 @@ class SourceRepositoryTest {
         assertEquals(beforeSource, repo.state.value.source)
         assertEquals(beforeChannels, repo.state.value.channels)
         assertEquals(activeWritesBefore, storage.savedActiveStates.size)
+        assertFalse(repo.state.value.loading)
     }
 
     @Test
@@ -1812,6 +1827,51 @@ class SourceRepositoryTest {
         assertEquals(sourceB, repo.state.value.source)
         assertEquals(listOf("b-1"), repo.state.value.channels.map { it.id })
         assertEquals(listOf("News"), repo.state.value.providerGroups.live)
+    }
+
+    @Test
+    fun resolveActiveProviderChannelsDoesNotBlockProviderSwitch() = runTest {
+        val sourceA = SourceConfig.M3uUrl(url = "http://example.com/a.m3u", sourceId = "m3u-list-a")
+        val sourceB = SourceConfig.M3uUrl(url = "http://example.com/b.m3u", sourceId = "m3u-list-b")
+        val sourceC = SourceConfig.M3uUrl(url = "http://example.com/c.m3u", sourceId = "m3u-list-c")
+        val listA = SavedList(id = "list-a", name = "Alpha", source = sourceA, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "Beta", source = sourceB, channelCount = 1)
+        val listC = SavedList(id = "list-c", name = "Gamma", source = sourceC, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceA,
+                channels = listOf(channel("a-1", "A1")),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(listA, listB, listC),
+                activeListIds = setOf("list-a", "list-b", "list-c"),
+                currentListId = "list-a",
+            ),
+        )
+        storage.listFiles["list-b"] = StoredChannels(listOf(channel("b-1", "B1")), ProviderGroups())
+        storage.listFiles["list-c"] = StoredChannels(listOf(channel("c-1", "C1")), ProviderGroups())
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        storage.gatedListId = "list-b"
+        storage.gateEntered = entered
+        storage.gateRelease = release
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        val prefetch = async { repo.resolveActiveProviderChannels() }
+        entered.await()
+        val switched = withTimeout(2_000) { repo.selectProvider("list-c") }
+        assertTrue(switched.isSuccess)
+        assertEquals("list-c", repo.state.value.currentListId)
+        assertEquals(listOf("c-1"), repo.state.value.channels.map { it.id })
+        assertFalse(repo.state.value.loading)
+
+        release.complete(Unit)
+        val providers = prefetch.await()
+        assertEquals(listOf("list-a", "list-b", "list-c"), providers.map { it.listId })
+        assertTrue(repo.selectProvider("list-b").isSuccess)
+        assertEquals("list-b", repo.state.value.currentListId)
+        assertEquals(listOf("b-1"), repo.state.value.channels.map { it.id })
     }
 
     @Test

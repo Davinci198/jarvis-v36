@@ -5,8 +5,8 @@ import com.jarvis.iptv.data.model.ChannelKind
 
 object M3uParser {
     private const val EXTINF_PREFIX = "#EXTINF:"
+    private const val EXTINF_BARE_PREFIX = "#EXTINF"
     private const val EXTGRP_PREFIX = "#EXTGRP:"
-    private val ATTR_RE = Regex("([A-Za-z0-9_-]+)\\s*=\\s*\"([^\"]*)\"")
     private val SERIES_RE = Regex(
         "\\b(?:series|serial(?:ul|e)?|sezon(?:ul)?|seasons?|tv[ -]?shows?|shows?)\\b",
         RegexOption.IGNORE_CASE,
@@ -16,70 +16,129 @@ object M3uParser {
         "\\b(?:vod|movies?|films?|filme?|cinema|desene|adult|xxx)\\b",
         RegexOption.IGNORE_CASE,
     )
-    private val VOD_EXT_RE = Regex("\\.(?:mp4|mkv|avi|mov|webm|m4v)$", RegexOption.IGNORE_CASE)
-    private val DURATION_RE = Regex("^\\s*-?\\d+(?:\\.\\d+)?\\b")
-    private val SEPARATORS_RE = Regex("[?#]")
+    private val VOD_EXTENSIONS = arrayOf(".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v")
 
     fun parse(content: String): List<Channel> {
         val channels = mutableListOf<Channel>()
         var current: Draft? = null
         var pendingGroup: String? = null
         val seen = mutableMapOf<String, Int>()
+        val groupKinds = HashMap<String, ChannelKind?>()
+        val length = content.length
 
-        for (raw in content.split(Regex("\\r?\\n"))) {
-            val line = raw.trim().replace(Regex("^\\uFEFF"), "")
-            if (line.isEmpty()) continue
-            val upper = line.uppercase()
-            if (upper.startsWith(EXTINF_PREFIX)) {
-                val (attrsText, name) = splitExtinf(line)
-                val attrs = mutableMapOf<String, String>()
-                for (match in ATTR_RE.findAll(attrsText)) {
-                    attrs[match.groupValues[1]] = match.groupValues[2]
-                }
-                current = Draft(
-                    name = name.ifEmpty { attrs["tvg-name"] ?: "" }.ifEmpty { "Unknown" },
-                    logo = attrs["tvg-logo"]?.ifEmpty { null } ?: attrs["logo"]?.ifEmpty { null },
-                    group = attrs["group-title"]?.trim()?.ifEmpty { null } ?: pendingGroup,
-                    tvgId = attrs["tvg-id"]?.ifEmpty { null },
-                )
-                pendingGroup = null
-            } else if (upper.startsWith(EXTGRP_PREFIX)) {
-                val group = line.substring(line.indexOf(':') + 1).trim().ifEmpty { null }
-                val draft = current
-                if (draft != null && draft.group == null) {
-                    draft.group = group
+        var position = 0
+        while (position <= length) {
+            var lineEnd = content.indexOf('\n', position)
+            if (lineEnd < 0) lineEnd = length
+            var end = lineEnd
+            if (end > position && content[end - 1] == '\r') end--
+            var line = content.substring(position, end).trim()
+            if (line.startsWith("\uFEFF")) line = line.substring(1)
+            position = lineEnd + 1
+
+            if (line.isNotEmpty()) {
+                if (line.startsWith(EXTINF_PREFIX, ignoreCase = true)) {
+                    val (attrsText, name) = splitExtinf(line)
+                    var tvgName: String? = null
+                    var tvgLogo: String? = null
+                    var plainLogo: String? = null
+                    var groupTitle: String? = null
+                    var tvgId: String? = null
+                    forEachAttr(attrsText) { key, value ->
+                        when (key) {
+                            "tvg-name" -> tvgName = value
+                            "tvg-logo" -> tvgLogo = value
+                            "logo" -> plainLogo = value
+                            "group-title" -> groupTitle = value
+                            "tvg-id" -> tvgId = value
+                        }
+                    }
+                    current = Draft(
+                        name = name.ifEmpty { tvgName ?: "" }.ifEmpty { "Unknown" },
+                        logo = tvgLogo?.ifEmpty { null } ?: plainLogo?.ifEmpty { null },
+                        group = groupTitle?.trim()?.ifEmpty { null } ?: pendingGroup,
+                        tvgId = tvgId?.ifEmpty { null },
+                    )
+                    pendingGroup = null
+                } else if (line.startsWith(EXTGRP_PREFIX, ignoreCase = true)) {
+                    val group = line.substring(line.indexOf(':') + 1).trim().ifEmpty { null }
+                    val draft = current
+                    if (draft != null && draft.group == null) {
+                        draft.group = group
+                    } else {
+                        pendingGroup = group
+                    }
+                } else if (line.startsWith("#")) {
+                    if (line.startsWith(EXTINF_BARE_PREFIX, ignoreCase = true)) current = null
                 } else {
-                    pendingGroup = group
+                    val draft = current
+                    if (draft != null) {
+                        val url = line
+                        val group = draft.group ?: pendingGroup
+                        channels += Channel(
+                            id = stableId(draft.tvgId, draft.name, url, seen),
+                            name = draft.name,
+                            url = url,
+                            logo = draft.logo,
+                            group = group,
+                            tvgId = draft.tvgId,
+                            kind = detectKindWithGroup(group.orEmpty(), url, draft.name, groupKinds),
+                        )
+                        current = null
+                        pendingGroup = null
+                    }
                 }
-            } else if (line.startsWith("#")) {
-                if (upper.startsWith("#EXTINF")) current = null
-            } else {
-                val draft = current ?: continue
-                val url = line
-                val group = draft.group ?: pendingGroup
-                channels += Channel(
-                    id = stableId(draft.tvgId, draft.name, url, seen),
-                    name = draft.name,
-                    url = url,
-                    logo = draft.logo,
-                    group = group,
-                    tvgId = draft.tvgId,
-                    kind = detectKind(group.orEmpty(), url, draft.name),
-                )
-                current = null
-                pendingGroup = null
             }
+            if (lineEnd == length) break
         }
         return channels
     }
 
-    fun detectKind(group: String, url: String, name: String = ""): ChannelKind {
-        if (SERIES_RE.containsMatchIn(group)) return ChannelKind.SERIES
+    fun detectKind(group: String, url: String, name: String = ""): ChannelKind =
+        detectKindWithGroup(group, url, name, null)
+
+    private fun detectKindWithGroup(
+        group: String,
+        url: String,
+        name: String,
+        groupKinds: MutableMap<String, ChannelKind?>?,
+    ): ChannelKind {
+        val groupKind = if (groupKinds != null) {
+            if (groupKinds.containsKey(group)) {
+                groupKinds[group]
+            } else {
+                detectGroupKind(group).also { groupKinds[group] = it }
+            }
+        } else {
+            detectGroupKind(group)
+        }
+        if (groupKind == ChannelKind.SERIES) return ChannelKind.SERIES
         if (EPISODE_RE.containsMatchIn(name)) return ChannelKind.SERIES
-        if (VOD_RE.containsMatchIn(group)) return ChannelKind.VOD
-        val path = url.split(SEPARATORS_RE).first().lowercase()
-        if (VOD_EXT_RE.containsMatchIn(path)) return ChannelKind.VOD
+        if (groupKind == ChannelKind.VOD) return ChannelKind.VOD
+        if (hasVodExtension(url)) return ChannelKind.VOD
         return ChannelKind.LIVE
+    }
+
+    private fun detectGroupKind(group: String): ChannelKind? {
+        if (SERIES_RE.containsMatchIn(group)) return ChannelKind.SERIES
+        if (VOD_RE.containsMatchIn(group)) return ChannelKind.VOD
+        return null
+    }
+
+    private fun hasVodExtension(url: String): Boolean {
+        var end = url.length
+        val query = url.indexOf('?')
+        if (query >= 0) end = query
+        val hash = url.indexOf('#')
+        if (hash >= 0 && hash < end) end = hash
+        for (extension in VOD_EXTENSIONS) {
+            if (end >= extension.length &&
+                url.regionMatches(end - extension.length, extension, 0, extension.length, ignoreCase = true)
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun splitExtinf(line: String): Pair<String, String> {
@@ -90,13 +149,64 @@ object M3uParser {
             if (char == '"') {
                 inQuotes = !inQuotes
             } else if (char == ',' && !inQuotes) {
-                val left = body.substring(0, index).replaceFirst(DURATION_RE, "")
+                val left = stripDurationPrefix(body.substring(0, index))
                 val right = body.substring(index + 1).trim()
                 return left to right
             }
         }
-        return body.replaceFirst(DURATION_RE, "") to ""
+        return stripDurationPrefix(body) to ""
     }
+
+    private fun stripDurationPrefix(text: String): String {
+        val length = text.length
+        var index = 0
+        while (index < length && text[index].isWhitespace()) index++
+        if (index < length && text[index] == '-') index++
+        val digitsStart = index
+        while (index < length && text[index] in '0'..'9') index++
+        if (index == digitsStart) return text
+        val integerEnd = index
+        var end = integerEnd
+        if (index < length && text[index] == '.') {
+            var decimal = index + 1
+            while (decimal < length && text[decimal] in '0'..'9') decimal++
+            if (decimal > index + 1) end = decimal
+        }
+        if (end >= length || !isWordChar(text[end])) return text.substring(end)
+        if (end != integerEnd && (integerEnd >= length || !isWordChar(text[integerEnd]))) {
+            return text.substring(integerEnd)
+        }
+        return text
+    }
+
+    private inline fun forEachAttr(text: String, block: (String, String) -> Unit) {
+        val length = text.length
+        var index = 0
+        while (index < length) {
+            while (index < length && !isAttrKeyChar(text[index])) index++
+            val keyStart = index
+            while (index < length && isAttrKeyChar(text[index])) index++
+            if (index == keyStart) continue
+            val keyEnd = index
+            while (index < length && text[index].isWhitespace()) index++
+            if (index >= length || text[index] != '=') continue
+            index++
+            while (index < length && text[index].isWhitespace()) index++
+            if (index >= length || text[index] != '"') continue
+            val valueStart = index + 1
+            var valueEnd = valueStart
+            while (valueEnd < length && text[valueEnd] != '"') valueEnd++
+            if (valueEnd >= length) return
+            block(text.substring(keyStart, keyEnd), text.substring(valueStart, valueEnd))
+            index = valueEnd + 1
+        }
+    }
+
+    private fun isAttrKeyChar(char: Char): Boolean =
+        char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char == '_' || char == '-'
+
+    private fun isWordChar(char: Char): Boolean =
+        char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char == '_'
 
     // Two independent 32-bit FNV-1a hashes -> 16 hex chars, deterministic across runs.
     private fun stableHash16(input: String): String {

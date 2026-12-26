@@ -66,6 +66,7 @@ class JarvisViewModel(
     private var categoriesJob: Job? = null
     private var providerChannelsJob: Job? = null
     private var providerChannelsRefreshPending = false
+    private var pendingSilentRefresh = false
     private var rawProviderChannels: List<ActiveProviderChannels> = emptyList()
     private val providerSwitchMutex = Mutex()
     private var downloadedUpdate: Pair<Int, File>? = null
@@ -929,7 +930,10 @@ class JarvisViewModel(
     }
 
     fun refreshPlaylist(silent: Boolean = false) {
-        if (_ui.value.refreshingPlaylist) return
+        if (_ui.value.refreshingPlaylist) {
+            if (silent) pendingSilentRefresh = true
+            return
+        }
         if (_ui.value.source.source == null) {
             if (!silent) showToast(AppMessages.t("There is no active playlist.", "Nu există o listă activă."))
             return
@@ -963,6 +967,10 @@ class JarvisViewModel(
                         error.message ?: AppMessages.t("Playlist update failed.", "Actualizarea listei a eșuat."),
                     )
                 }
+            }
+            if (pendingSilentRefresh) {
+                pendingSilentRefresh = false
+                maybeAutoRefresh()
             }
         }
     }
