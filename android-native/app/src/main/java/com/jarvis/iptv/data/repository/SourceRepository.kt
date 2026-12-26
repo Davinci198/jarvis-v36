@@ -942,11 +942,8 @@ class SourceRepository(
         }
     }
 
-    private suspend fun loadListForSwitch(list: SavedList): StoredChannels? {
-        val stored = storage.loadListChannels(list) ?: return null
-        if (stored.channels.isEmpty()) return null
-        return stored
-    }
+    private suspend fun loadListForSwitch(list: SavedList): StoredChannels? =
+        storage.loadListChannels(list)
 
     suspend fun activateSavedList(id: String): Result<Unit> = sourceMutex.withLock {
         val state = _state.value
@@ -958,22 +955,28 @@ class SourceRepository(
         }
         JarvisLog.i("REPO activateSavedList id=$id")
         _state.update { it.copy(loading = true, error = it.error) }
-        val stored = try {
+        val rawStored = try {
             loadListForSwitch(list)
         } catch (error: CancellationException) {
             _state.update { it.copy(loading = false) }
             throw error
         } catch (error: Exception) {
-            _state.update { it.copy(loading = false) }
+            val message = error.message ?: AppMessages.t("Failed to load the source.", "Încărcarea sursei a eșuat.")
+            _state.update { it.copy(loading = false, error = message) }
             JarvisLog.e("REPO activateSavedList failed", error)
             return@withLock Result.failure(error)
         }
-        if (stored == null) {
-            _state.update { it.copy(loading = false) }
-            return@withLock Result.failure(
-                IllegalStateException(AppMessages.t("The saved list file could not be read.", "Fișierul listei salvate nu a putut fi citit."))
-            )
+        if (rawStored == null) {
+            val message = AppMessages.t("The saved list file could not be read.", "Fișierul listei salvate nu a putut fi citit.")
+            _state.update { it.copy(loading = false, error = message) }
+            return@withLock Result.failure(IllegalStateException(message))
         }
+        if (rawStored.channels.isEmpty()) {
+            val message = AppMessages.t("The saved list contains no channels.", "Lista salvată nu conține canale.")
+            _state.update { it.copy(loading = false, error = message) }
+            return@withLock Result.failure(IllegalStateException(message))
+        }
+        val stored = rawStored
         try {
             storage.saveChannels(list.source, stored.channels, stored.groups)
             storage.saveSource(list.source)
@@ -1007,7 +1010,8 @@ class SourceRepository(
             _state.update { it.copy(loading = false) }
             throw error
         } catch (error: Exception) {
-            _state.update { it.copy(loading = false) }
+            val message = error.message ?: AppMessages.t("Failed to load the source.", "Încărcarea sursei a eșuat.")
+            _state.update { it.copy(loading = false, error = message) }
             JarvisLog.e("REPO activateSavedList failed", error)
             Result.failure(error)
         }
@@ -1058,23 +1062,29 @@ class SourceRepository(
             JarvisLog.i("REPO deactivateSavedList ok id=$id switchedTo=null")
             return@withLock Result.success(Unit)
         }
-        _state.update { it.copy(loading = true) }
-        val stored = try {
+        _state.update { it.copy(loading = true, error = it.error) }
+        val rawStored = try {
             loadListForSwitch(next)
         } catch (error: CancellationException) {
             _state.update { it.copy(loading = false) }
             throw error
         } catch (error: Exception) {
-            _state.update { it.copy(loading = false) }
+            val message = error.message ?: AppMessages.t("Failed to load the source.", "Încărcarea sursei a eșuat.")
+            _state.update { it.copy(loading = false, error = message) }
             JarvisLog.e("REPO deactivateSavedList failed", error)
             return@withLock Result.failure(error)
         }
-        if (stored == null) {
-            _state.update { it.copy(loading = false) }
-            return@withLock Result.failure(
-                IllegalStateException(AppMessages.t("The saved list file could not be read.", "Fișierul listei salvate nu a putut fi citit."))
-            )
+        if (rawStored == null) {
+            val message = AppMessages.t("The saved list file could not be read.", "Fișierul listei salvate nu a putut fi citit.")
+            _state.update { it.copy(loading = false, error = message) }
+            return@withLock Result.failure(IllegalStateException(message))
         }
+        if (rawStored.channels.isEmpty()) {
+            val message = AppMessages.t("The saved list contains no channels.", "Lista salvată nu conține canale.")
+            _state.update { it.copy(loading = false, error = message) }
+            return@withLock Result.failure(IllegalStateException(message))
+        }
+        val stored = rawStored
         activeListIdsState = activeListIdsState - id
         currentListIdState = next.id
         storage.saveChannels(next.source, stored.channels, stored.groups)
@@ -1117,23 +1127,29 @@ class SourceRepository(
         val list = state.savedLists.firstOrNull { it.id == id }
             ?: return@withLock Result.failure(IllegalStateException(AppMessages.t("The saved list does not exist.", "Lista salvată nu există.")))
         JarvisLog.i("REPO selectProvider id=$id")
-        _state.update { it.copy(loading = true) }
-        val stored = try {
+        _state.update { it.copy(loading = true, error = it.error) }
+        val rawStored = try {
             loadListForSwitch(list)
         } catch (error: CancellationException) {
             _state.update { it.copy(loading = false) }
             throw error
         } catch (error: Exception) {
-            _state.update { it.copy(loading = false) }
+            val message = error.message ?: AppMessages.t("Failed to load the source.", "Încărcarea sursei a eșuat.")
+            _state.update { it.copy(loading = false, error = message) }
             JarvisLog.e("REPO selectProvider failed", error)
             return@withLock Result.failure(error)
         }
-        if (stored == null) {
-            _state.update { it.copy(loading = false) }
-            return@withLock Result.failure(
-                IllegalStateException(AppMessages.t("The saved list file could not be read.", "Fișierul listei salvate nu a putut fi citit."))
-            )
+        if (rawStored == null) {
+            val message = AppMessages.t("The saved list file could not be read.", "Fișierul listei salvate nu a putut fi citit.")
+            _state.update { it.copy(loading = false, error = message) }
+            return@withLock Result.failure(IllegalStateException(message))
         }
+        if (rawStored.channels.isEmpty()) {
+            val message = AppMessages.t("The saved list contains no channels.", "Lista salvată nu conține canale.")
+            _state.update { it.copy(loading = false, error = message) }
+            return@withLock Result.failure(IllegalStateException(message))
+        }
+        val stored = rawStored
         try {
             storage.saveChannels(list.source, stored.channels, stored.groups)
             storage.saveSource(list.source)
@@ -1165,7 +1181,8 @@ class SourceRepository(
             _state.update { it.copy(loading = false) }
             throw error
         } catch (error: Exception) {
-            _state.update { it.copy(loading = false) }
+            val message = error.message ?: AppMessages.t("Failed to load the source.", "Încărcarea sursei a eșuat.")
+            _state.update { it.copy(loading = false, error = message) }
             JarvisLog.e("REPO selectProvider failed", error)
             Result.failure(error)
         }
