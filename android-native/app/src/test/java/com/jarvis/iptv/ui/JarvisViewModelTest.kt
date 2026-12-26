@@ -35,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -961,7 +962,7 @@ class JarvisViewModelTest {
         assertTrue(m3u.calls.size == callsBefore2 || m3u.calls.size == callsBefore2)
     }
 
-    private fun categoryViewModelFixture(
+    private fun TestScope.categoryViewModelFixture(
         includeInactive: Boolean = false,
     ): Triple<JarvisViewModel, SourceRepository, Pair<Channel, Channel>> {
         val sourceA = SourceConfig.M3uUrl(url = "http://example.com/a.m3u", sourceId = "src-a")
