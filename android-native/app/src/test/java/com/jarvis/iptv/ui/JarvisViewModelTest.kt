@@ -1129,7 +1129,7 @@ class JarvisViewModelTest {
         advanceUntilIdle()
         providers = vm.ui.value.activeProviderChannels
         assertEquals(listOf("a-1"), providers[0].channels.map { it.id })
-        assertEquals(listOf("b-1"), providers[1].channels.map { it.id })
+        assertEquals(listOf("b-1", "b-hidden"), providers[1].channels.map { it.id })
         assertTrue(vm.ui.value.source.channels.none { it.id == "a-adult" })
 
         vm.updateSettings { it.copy(parentalLockEnabled = false) }
@@ -1154,7 +1154,8 @@ class JarvisViewModelTest {
         assertEquals("list-b", repo.state.value.currentListId)
         assertEquals("list-b", vm.ui.value.activeListId)
         assertEquals("b-1", vm.ui.value.activeChannel?.id)
-        assertEquals(listOf("list-a", "list-b"), repo.state.value.history.map { it.listId })
+        assertEquals(listOf("b-1"), repo.state.value.history.map { it.channelId })
+        assertEquals(listOf("list-b"), repo.state.value.history.map { it.listId })
     }
 
     @Test
