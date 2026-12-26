@@ -378,7 +378,7 @@ internal fun PlayerSubtitleSearchDialog(
             downloading = false
             outcome.fold(
                 onSuccess = { file -> onApplied(file) },
-                onFailure = { errorMessage = error.message?.takeIf { it.isNotBlank() } ?: applyFailedLabel },
+                onFailure = { error -> errorMessage = error.message?.takeIf { it.isNotBlank() } ?: applyFailedLabel },
             )
         }
     }

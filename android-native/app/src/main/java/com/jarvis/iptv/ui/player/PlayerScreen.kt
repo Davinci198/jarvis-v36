@@ -134,6 +134,7 @@ import com.jarvis.iptv.data.subtitles.SubtitleDelay
 import com.jarvis.iptv.data.subtitles.SubtitlePolicy
 import com.jarvis.iptv.data.subtitles.SubtitleRepository
 import com.jarvis.iptv.data.subtitles.SubtitleTitle
+import com.jarvis.iptv.data.subtitles.SubtitleTrackInfo
 import com.jarvis.iptv.util.JarvisLog
 import coil3.compose.SubcomposeAsyncImage
 import com.jarvis.iptv.R
@@ -792,7 +793,7 @@ private fun PlayerContent(
                 val selectedVideo = tracks.groups
                     .firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }
                     ?.let { group ->
-                        val index = (0 until group.length).firstOrNull { group.isSelected(it) }
+                        val index = (0 until group.length).firstOrNull { group.isTrackSelected(it) }
                             ?: (0 until group.length).firstOrNull { group.isTrackSupported(it) }
                         index?.let { group.getTrackFormat(it) }
                     }
@@ -810,6 +811,7 @@ private fun PlayerContent(
                 tracksVersion += 1
                 JarvisLog.i(
                     "PLAYER tracks audio=${audios.size} text=${texts.size} " +
+                        "audioLabel=${audios.getOrNull(audioSelection)?.label ?: "auto"} " +
                         "videoBadge=${videoBadge ?: "none"}"
                 )
             }
@@ -1401,7 +1403,14 @@ private fun PlayerContent(
         }
         if (!settings.subtitlesEnabled || manualTextChoice) return@LaunchedEffect
         val embeddedChoices = textTracks.filterNot { it.external }
-        val embeddedIndex = SubtitlePolicy.chooseEmbeddedRomanian(embeddedChoices.map { it.info })
+        val embeddedTrackInfos = embeddedChoices.map { choice ->
+            SubtitleTrackInfo(
+                language = choice.info.language,
+                label = choice.info.label,
+                mimeType = choice.info.mimeType,
+            )
+        }
+        val embeddedIndex = SubtitlePolicy.chooseEmbeddedRomanian(embeddedTrackInfos)
         when (
             val action = SubtitlePolicy.decide(
                 enabled = settings.subtitlesEnabled,

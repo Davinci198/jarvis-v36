@@ -50,6 +50,19 @@ class CodecDiagnosticsTest {
     }
 
     @Test
+    fun hdrConstantsMatchAndroidDisplayCapabilities() {
+        assertEquals(1, CodecDiagnostics.HDR_DOLBY_VISION)
+        assertEquals(2, CodecDiagnostics.HDR_HDR10)
+        assertEquals(3, CodecDiagnostics.HDR_HLG)
+        assertEquals(4, CodecDiagnostics.HDR_HDR10_PLUS)
+        val report = CodecDiagnostics.summarize(emptySet(), emptySet(), setOf(CodecDiagnostics.HDR_HLG))
+        assertEquals(
+            listOf("HLG"),
+            report.hdr.filter { it.supported }.map { it.label },
+        )
+    }
+
+    @Test
     fun summarizeNormalizesMimeCaseAndMissingCapabilities() {
         val report = CodecDiagnostics.summarize(
             audioMimes = setOf(" Audio/AC3 "),

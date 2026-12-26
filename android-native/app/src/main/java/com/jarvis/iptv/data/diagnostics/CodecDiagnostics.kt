@@ -29,10 +29,11 @@ data class CodecReport(
 
 /** Pure capability report built from MediaCodecList MIME types and display HDR types. */
 object CodecDiagnostics {
+    // Values mirror android.media.Display.HdrCapabilities.
     const val HDR_DOLBY_VISION = 1
     const val HDR_HDR10 = 2
-    const val HDR_HDR10_PLUS = 3
-    const val HDR_HLG = 4
+    const val HDR_HLG = 3
+    const val HDR_HDR10_PLUS = 4
 
     val AUDIO_CHECKS = listOf(
         CodecCheck("ac3", "Dolby Digital (AC-3)", "audio/ac3"),
@@ -59,8 +60,8 @@ object CodecDiagnostics {
     private val HDR_CHECKS = listOf(
         HDR_DOLBY_VISION to "Dolby Vision",
         HDR_HDR10 to "HDR10",
-        HDR_HDR10_PLUS to "HDR10+",
         HDR_HLG to "HLG",
+        HDR_HDR10_PLUS to "HDR10+",
     )
 
     fun summarize(
