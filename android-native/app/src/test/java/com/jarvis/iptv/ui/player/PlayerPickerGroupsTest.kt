@@ -8,6 +8,9 @@ import com.jarvis.iptv.data.model.ResolvedCategoryEntry
 import com.jarvis.iptv.data.model.ResolvedCustomCategory
 import com.jarvis.iptv.ui.channels.ChannelFilters
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerPickerGroupsTest {
@@ -60,6 +63,21 @@ class PlayerPickerGroupsTest {
             ),
             PlayerPickerGroups.groupIds(categories, providerGroups),
         )
+    }
+
+    @Test
+    fun categoryScopeStillBrowsesGroupsAndSelectsTheCategoryGroup() {
+        val categories = listOf(category("mix", "Mixed"))
+        val groupIds = PlayerPickerGroups.groupIds(categories, listOf(ChannelFilters.ALL, "News"))
+
+        assertTrue(PlayerPickerGroups.canBrowseGroups(ChannelKind.LIVE, groupIds))
+        assertFalse(PlayerPickerGroups.canBrowseGroups(ChannelKind.VOD, groupIds))
+        assertEquals(
+            PlayerPickerGroups.categoryGroupId("mix"),
+            PlayerPickerGroups.activeGroup(null, "mix"),
+        )
+        assertEquals("News", PlayerPickerGroups.activeGroup("News", "mix"))
+        assertNull(PlayerPickerGroups.activeGroup(null, null))
     }
 
     @Test

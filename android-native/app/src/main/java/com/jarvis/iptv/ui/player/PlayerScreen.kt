@@ -580,8 +580,8 @@ private fun PlayerContent(
             PlayerPickerGroups.categoryGroupId(it.id) to it.name
         }
     }
-    val canBrowsePickerGroups =
-        scopeCategoryId == null && channel.kind == ChannelKind.LIVE && pickerGroupIds.size > 1
+    val activePickerGroup = PlayerPickerGroups.activeGroup(pickerGroup, scopeCategoryId)
+    val canBrowsePickerGroups = PlayerPickerGroups.canBrowseGroups(channel.kind, pickerGroupIds)
     val pickerTargets = remember(
         scopeCategoryId,
         categoryTargets,
@@ -594,7 +594,6 @@ private fun PlayerContent(
     ) {
         val group = pickerGroup
         when {
-            scopeCategoryId != null -> categoryTargets.ifEmpty { zapTargets }
             group != null && channel.kind == ChannelKind.LIVE ->
                 PlayerPickerGroups.targetsForGroup(
                     group = group,
@@ -603,6 +602,7 @@ private fun PlayerContent(
                     categories = uiState.resolvedCategories,
                 )
 
+            scopeCategoryId != null -> categoryTargets.ifEmpty { zapTargets }
             else -> zapTargets
         }
     }
@@ -1232,12 +1232,12 @@ private fun PlayerContent(
         historyListOpen = false
         channelListOpen = true
         interactionTick += 1
-        JarvisLog.i("PLAYER channel list open channels=${pickerTargets.size} index=$pickerIndex group=${pickerGroup ?: "SCOPE"}")
+        JarvisLog.i("PLAYER channel list open channels=${pickerTargets.size} index=$pickerIndex group=${activePickerGroup ?: "SCOPE"}")
     }
 
     fun openPickerGroups() {
         if (!canBrowsePickerGroups) return
-        val currentGroup = pickerGroup
+        val currentGroup = activePickerGroup
         val previewGroup = pickerPreview?.group?.trim().orEmpty()
         val mappedPreview = if (previewGroup.isEmpty()) ChannelFilters.UNCATEGORIZED else previewGroup
         val currentIndex = currentGroup?.let { pickerGroupIds.indexOf(it) } ?: -1
@@ -2616,7 +2616,7 @@ private fun PlayerContent(
                     groups = if (canBrowsePickerGroups) pickerGroupIds else emptyList(),
                     groupCounts = pickerGroupCounts,
                     categoryLabels = pickerCategoryLabels,
-                    activeGroup = pickerGroup,
+                    activeGroup = activePickerGroup,
                     groupsOpen = pickerGroupsOpen,
                     focusedGroupIndex = pickerGroupIndex,
                     onSelect = { selectTarget(it) },

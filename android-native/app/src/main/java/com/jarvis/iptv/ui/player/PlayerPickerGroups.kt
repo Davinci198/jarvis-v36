@@ -22,6 +22,13 @@ internal object PlayerPickerGroups {
 
     fun categoryIdOf(group: String): String = group.removePrefix(CATEGORY_PREFIX)
 
+    /** Initial active group when a player was opened from a custom category scope. */
+    fun activeGroup(selectedGroup: String?, scopeCategoryId: String?): String? =
+        selectedGroup ?: scopeCategoryId?.let { categoryGroupId(it) }
+
+    fun canBrowseGroups(kind: ChannelKind, groupIds: List<String>): Boolean =
+        kind == ChannelKind.LIVE && groupIds.size > 1
+
     fun orderedCategories(categories: List<ResolvedCustomCategory>): List<ResolvedCustomCategory> =
         categories.sortedByDescending { it.category.createdAt }
 
