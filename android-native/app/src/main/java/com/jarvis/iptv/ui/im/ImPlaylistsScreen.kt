@@ -69,6 +69,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,6 +112,7 @@ internal fun ImPlaylistsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var view by rememberSaveable { mutableIntStateOf(VIEW_MANAGER) }
+    var modifyListId by rememberSaveable { mutableStateOf<String?>(null) }
     var fileToast by remember { mutableStateOf<String?>(null) }
     var readingFile by remember { mutableStateOf(false) }
     val fileReadFailedToast = stringResource(R.string.settings_toast_file_read_failed)
@@ -140,6 +143,11 @@ internal fun ImPlaylistsScreen(
         if (fileToast != null) {
             delay(IM_TOAST_MS)
             fileToast = null
+        }
+    }
+    LaunchedEffect(modifyListId, ui.source.savedLists) {
+        if (modifyListId != null && ui.source.savedLists.none { it.id == modifyListId }) {
+            modifyListId = null
         }
     }
 
@@ -194,12 +202,51 @@ internal fun ImPlaylistsScreen(
                 onOpenMenu = onOpenMenu,
                 onSaveCurrent = viewModel::saveCurrentList,
                 onActivate = viewModel::activateSavedList,
+                onDeactivate = viewModel::deactivateSavedList,
+                onModify = { list -> modifyListId = list.id },
                 onDelete = viewModel::deleteSavedList,
                 onMove = viewModel::moveSavedList,
                 onPurge = viewModel::clearSource,
                 onAdd = { view = VIEW_ADD },
             )
         }
+    }
+    val modifying = ui.source.savedLists.firstOrNull { it.id == modifyListId }
+    if (modifying != null) {
+        var submitting by remember(modifying.id) { mutableStateOf(false) }
+        var error by remember(modifying.id) { mutableStateOf<String?>(null) }
+        ImModifyListDialog(
+            list = modifying,
+            busy = ui.source.loading || submitting || readingFile,
+            onDismiss = { modifyListId = null },
+            onSaveName = { name ->
+                scope.launch {
+                    submitting = true
+                    error = null
+                    val result = viewModel.renameSavedList(modifying.id, name)
+                    submitting = false
+                    if (result.isSuccess) {
+                        modifyListId = null
+                    } else {
+                        error = result.exceptionOrNull()?.message
+                    }
+                }
+            },
+            onRefresh = {
+                scope.launch {
+                    submitting = true
+                    error = null
+                    val result = viewModel.refreshSavedList(modifying.id)
+                    submitting = false
+                    if (result.isSuccess) {
+                        modifyListId = null
+                    } else {
+                        error = result.exceptionOrNull()?.message
+                    }
+                }
+            },
+            error = error,
+        )
     }
 }
 
@@ -211,6 +258,8 @@ private fun PlaylistManagerView(
     onOpenMenu: () -> Unit,
     onSaveCurrent: () -> Unit,
     onActivate: (String) -> Unit,
+    onDeactivate: (String) -> Unit,
+    onModify: (SavedList) -> Unit,
     onDelete: (String) -> Unit,
     onMove: (String, Int) -> Unit,
     onPurge: () -> Unit,
@@ -219,8 +268,8 @@ private fun PlaylistManagerView(
     val source = ui.source
     val activeSource = source.source
     val saved = source.savedLists
-    val activeInSaved = activeSource != null &&
-        saved.any { it.source.sourceId == activeSource.sourceId }
+    val activeInSaved = source.currentListId != null &&
+        saved.any { it.id == source.currentListId }
     val unsavedActive = activeSource != null && !activeInSaved
     var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -280,6 +329,8 @@ private fun PlaylistManagerView(
                     onToggleExpand = { id -> expandedId = if (expandedId == id) null else id },
                     onSaveCurrent = onSaveCurrent,
                     onActivate = onActivate,
+                    onDeactivate = onDeactivate,
+                    onModify = onModify,
                     onDelete = onDelete,
                     onMove = onMove,
                     onAdd = onAdd,
@@ -340,6 +391,8 @@ private fun PlaylistManagerView(
                 onToggleExpand = { id -> expandedId = if (expandedId == id) null else id },
                 onSaveCurrent = onSaveCurrent,
                 onActivate = onActivate,
+                onDeactivate = onDeactivate,
+                onModify = onModify,
                 onDelete = onDelete,
                 onMove = onMove,
                 onAdd = onAdd,
@@ -406,6 +459,8 @@ private fun ManagerListPane(
     onToggleExpand: (String) -> Unit,
     onSaveCurrent: () -> Unit,
     onActivate: (String) -> Unit,
+    onDeactivate: (String) -> Unit,
+    onModify: (SavedList) -> Unit,
     onDelete: (String) -> Unit,
     onMove: (String, Int) -> Unit,
     onAdd: () -> Unit,
@@ -519,7 +574,8 @@ private fun ManagerListPane(
                         active = true,
                         expanded = false,
                         onClick = null,
-                        onActivate = null,
+                        onToggleActive = null,
+                        onModify = null,
                         onDelete = null,
                         busy = busy,
                     )
@@ -556,8 +612,7 @@ private fun ManagerListPane(
             }
             if (reordering) {
                 itemsIndexed(saved, key = { _, list -> list.id }) { index, list ->
-                    val isActive = activeSource != null &&
-                        list.source.sourceId == activeSource.sourceId
+                    val isActive = list.id in source.activeListIds
                     PlaylistReorderRow(
                         name = list.name,
                         subtitle = savedSubtitle(list),
@@ -571,15 +626,15 @@ private fun ManagerListPane(
                 }
             } else {
                 items(saved, key = { it.id }) { list ->
-                    val isActive = activeSource != null &&
-                        list.source.sourceId == activeSource.sourceId
+                    val isActive = list.id in source.activeListIds
                     PlaylistRow(
                         name = list.name,
                         subtitle = savedSubtitle(list),
                         active = isActive,
                         expanded = expandedId == list.id,
                         onClick = { onToggleExpand(list.id) },
-                        onActivate = if (isActive) null else ({ onActivate(list.id) }),
+                        onToggleActive = if (isActive) ({ onDeactivate(list.id) }) else ({ onActivate(list.id) }),
+                        onModify = { onModify(list) },
                         onDelete = { onDelete(list.id) },
                         busy = busy,
                     )
@@ -598,13 +653,110 @@ private fun ManagerListPane(
 }
 
 @Composable
+private fun ImModifyListDialog(
+    list: SavedList,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onSaveName: (String) -> Unit,
+    onRefresh: () -> Unit,
+    error: String? = null,
+) {
+    var name by remember(list.id) { mutableStateOf(list.name) }
+    ImTheme {
+        Dialog(
+            onDismissRequest = { if (!busy) onDismiss() },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ImColors.Scrim),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .widthIn(min = 280.dp, max = 420.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(ImColors.Card)
+                        .border(1.dp, ImColors.Outline, RoundedCornerShape(20.dp))
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.im_modify_list_title),
+                        color = ImColors.Text,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { if (it.length <= 60) name = it },
+                        label = { Text(stringResource(R.string.im_provider_name_label)) },
+                        singleLine = true,
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Words,
+                            keyboardType = KeyboardType.Text,
+                        ),
+                    )
+                    if (busy) {
+                        CircularProgressIndicator(
+                            color = PlaylistCyan,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    if (error != null) {
+                        Text(
+                            text = error,
+                            color = Color(0xFFFF6B6B),
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 13.sp,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PlaylistPillButton(
+                            label = stringResource(R.string.im_save_name),
+                            onClick = { onSaveName(name.trim()) },
+                            enabled = !busy && name.isNotBlank(),
+                            height = 40.dp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PlaylistPillButton(
+                            label = stringResource(R.string.im_refresh_list),
+                            onClick = onRefresh,
+                            enabled = !busy,
+                            height = 40.dp,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    PlaylistPillButton(
+                        label = stringResource(R.string.im_back),
+                        onClick = onDismiss,
+                        enabled = !busy,
+                        height = 40.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PlaylistRow(
     name: String,
     subtitle: String,
     active: Boolean,
     expanded: Boolean,
     onClick: (() -> Unit)?,
-    onActivate: (() -> Unit)?,
+    onToggleActive: (() -> Unit)?,
+    onModify: (() -> Unit)?,
     onDelete: (() -> Unit)?,
     busy: Boolean,
 ) {
@@ -703,7 +855,7 @@ private fun PlaylistRow(
                 )
             }
         }
-        if (expanded && (onActivate != null || onDelete != null)) {
+        if (expanded && (onToggleActive != null || onModify != null || onDelete != null)) {
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier
@@ -711,12 +863,23 @@ private fun PlaylistRow(
                     .padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (onActivate != null) {
+                if (onToggleActive != null) {
                     PlaylistPillButton(
-                        label = stringResource(R.string.im_activate),
-                        onClick = onActivate,
+                        label = if (active) stringResource(R.string.im_deactivate) else stringResource(R.string.im_activate),
+                        onClick = onToggleActive,
                         enabled = !busy,
                         height = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (onModify != null) {
+                    PlaylistPillButton(
+                        label = stringResource(R.string.im_modify),
+                        onClick = onModify,
+                        enabled = !busy,
+                        height = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -726,6 +889,7 @@ private fun PlaylistRow(
                         onClick = onDelete,
                         enabled = !busy,
                         height = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
                         modifier = Modifier.weight(1f),
                     )
                 }

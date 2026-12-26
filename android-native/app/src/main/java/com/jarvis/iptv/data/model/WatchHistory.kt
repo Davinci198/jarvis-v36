@@ -7,6 +7,7 @@ object WatchHistory {
         existing: List<WatchHistoryEntry>,
         channel: Channel,
         watchedAt: Long,
+        listId: String? = null,
     ): List<WatchHistoryEntry> {
         val entry = WatchHistoryEntry(
             channelId = channel.id,
@@ -18,8 +19,14 @@ object WatchHistory {
             seriesId = channel.seriesId,
             seasonNumber = channel.seasonNumber,
             episodeNumber = channel.episodeNumber,
+            listId = listId,
         )
-        return (listOf(entry) + existing.filterNot { it.channelId == channel.id })
+        return (listOf(entry) + existing.filterNot { it.channelId == channel.id && it.listId == listId })
             .take(MAX_ENTRIES)
     }
+
+    fun forList(
+        existing: List<WatchHistoryEntry>,
+        listId: String?,
+    ): List<WatchHistoryEntry> = existing.filter { it.listId == listId }
 }

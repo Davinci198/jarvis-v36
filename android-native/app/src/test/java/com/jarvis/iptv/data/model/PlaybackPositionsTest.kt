@@ -46,4 +46,17 @@ class PlaybackPositionsTest {
 
         assertEquals(listOf("ch-2"), PlaybackPositions.clear(entries, "ch-1").map { it.channelId })
     }
+
+    @Test
+    fun playbackPositionsAreIsolatedByListId() {
+        val first = PlaybackPositions.record(emptyList(), "same", 100L, 10L, "A")
+        val second = PlaybackPositions.record(first, "same", 200L, 20L, "B")
+
+        assertEquals(100L, PlaybackPositions.positionFor(second, "same", "A"))
+        assertEquals(200L, PlaybackPositions.positionFor(second, "same", "B"))
+        val cleared = PlaybackPositions.clear(second, "same", "A")
+        assertEquals(0L, PlaybackPositions.positionFor(cleared, "same", "A"))
+        assertEquals(200L, PlaybackPositions.positionFor(cleared, "same", "B"))
+        assertEquals(listOf("same"), PlaybackPositions.forList(cleared, "B").map { it.channelId })
+    }
 }

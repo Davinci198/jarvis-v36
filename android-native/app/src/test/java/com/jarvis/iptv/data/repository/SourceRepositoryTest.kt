@@ -1,5 +1,7 @@
 package com.jarvis.iptv.data.repository
 
+import com.jarvis.iptv.data.backup.BackupListEntry
+import com.jarvis.iptv.data.backup.BackupPayload
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.FormDraft
@@ -25,6 +27,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,6 +44,10 @@ class SourceRepositoryTest {
         val savedChannels = mutableListOf<Triple<SourceConfig?, List<Channel>, ProviderGroups>>()
         val savedFavorites = mutableListOf<Set<String>>()
         val savedHiddenGroups = mutableListOf<ProviderGroups>()
+        val savedActiveStates = mutableListOf<Pair<Set<String>, String?>>()
+        val savedFavoritesByList = mutableListOf<Map<String, Set<String>>>()
+        val savedHiddenGroupsByList = mutableListOf<Map<String, ProviderGroups>>()
+        val savedHiddenChannelsByList = mutableListOf<Map<String, Set<String>>>()
         val savedHistory = mutableListOf<List<WatchHistoryEntry>>()
         val savedListsWrites = mutableListOf<List<SavedList>>()
         val listChannelWrites = mutableListOf<Triple<SavedList, List<Channel>, ProviderGroups>>()
@@ -83,6 +90,26 @@ class SourceRepositoryTest {
         override suspend fun saveHiddenGroups(groups: ProviderGroups) {
             savedHiddenGroups += groups
             data = data.copy(hiddenGroups = groups)
+        }
+
+        override suspend fun saveActiveState(activeListIds: Set<String>, currentListId: String?) {
+            savedActiveStates += activeListIds to currentListId
+            data = data.copy(activeListIds = activeListIds, currentListId = currentListId)
+        }
+
+        override suspend fun saveFavoritesByList(favorites: Map<String, Set<String>>) {
+            savedFavoritesByList += favorites
+            data = data.copy(favoritesByList = favorites)
+        }
+
+        override suspend fun saveHiddenGroupsByList(groups: Map<String, ProviderGroups>) {
+            savedHiddenGroupsByList += groups
+            data = data.copy(hiddenGroupsByList = groups)
+        }
+
+        override suspend fun saveHiddenChannelsByList(hidden: Map<String, Set<String>>) {
+            savedHiddenChannelsByList += hidden
+            data = data.copy(hiddenChannelsByList = hidden)
         }
 
         override suspend fun saveHistory(entries: List<WatchHistoryEntry>) {
@@ -388,13 +415,11 @@ class SourceRepositoryTest {
         val state = repo.state.value
         assertNull(state.source)
         assertTrue(state.channels.isEmpty())
-        assertEquals(setOf("live-1", "live-2"), state.favorites)
+        assertTrue(state.favorites.isEmpty())
         assertTrue(state.hydrated)
         assertEquals(1, storage.clearCount)
         assertNull(storage.data.source)
         assertTrue(storage.data.channels.isEmpty())
-        assertEquals(setOf("live-1", "live-2"), storage.data.favorites)
-        assertTrue(storage.savedFavorites.isEmpty())
     }
 
     @Test
@@ -1150,15 +1175,15 @@ class SourceRepositoryTest {
         assertEquals(2, storage.data.channels.size)
 
         assertTrue(repo.deleteSavedList(listA.id).isSuccess)
-        assertNull(repo.state.value.source)
-        assertTrue(repo.state.value.channels.isEmpty())
-        assertEquals(listOf("B"), repo.state.value.savedLists.map { it.name })
-        assertTrue(listA.id in storage.deletedListIds)
-        assertNull(storage.data.source)
-
-        assertTrue(repo.activateSavedList(listB.id).isSuccess)
         assertEquals(sourceB, repo.state.value.source)
         assertEquals(1, repo.state.value.channels.size)
+        assertEquals(listOf("B"), repo.state.value.savedLists.map { it.name })
+        assertTrue(listA.id in storage.deletedListIds)
+
+        assertTrue(repo.deleteSavedList(listB.id).isSuccess)
+        assertNull(repo.state.value.source)
+        assertTrue(repo.state.value.channels.isEmpty())
+        assertTrue(repo.state.value.savedLists.isEmpty())
 
         assertTrue(repo.deleteSavedList("missing").isFailure)
         assertTrue(repo.activateSavedList("missing").isFailure)
@@ -1314,5 +1339,814 @@ class SourceRepositoryTest {
         assertEquals(1, target.state.value.savedLists.size)
         val listId = target.state.value.savedLists.single().id
         assertEquals(2, targetStorage.listFiles[listId]?.channels?.size)
+    }
+
+    @Test
+    fun hydrateMigratesLegacySourceStateOnceAndIsIdempotent() = runTest {
+        val storage = FakeStorage(
+            PersistedData(
+                source = xtreamSource,
+                channels = listOf(channel("same", "One", kind = ChannelKind.LIVE)),
+                favorites = setOf("same"),
+                draft = FormDraft(listName = "Legacy"),
+                hiddenGroups = ProviderGroups(live = listOf("News")),
+                history = listOf(WatchHistoryEntry("same", 1000L, "One", ChannelKind.LIVE)),
+                playbackPositions = listOf(PlaybackPositionEntry("same", 5000L, 2000L)),
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        val state = repo.state.value
+        assertEquals(1, state.savedLists.size)
+        val list = state.savedLists.single()
+        assertEquals("Legacy", list.name)
+        assertEquals(xtreamSource, list.source)
+        assertEquals(setOf(list.id), state.activeListIds)
+        assertEquals(list.id, state.currentListId)
+        assertEquals(setOf("same"), state.favorites)
+        assertEquals(listOf("News"), state.hiddenGroups.live)
+        assertEquals(listOf(list.id), state.history.map { it.listId })
+        assertEquals(listOf(list.id), state.playbackPositions.map { it.listId })
+        assertEquals(setOf("same"), storage.data.favoritesByList[list.id])
+        assertTrue(storage.data.favorites.isEmpty())
+        assertEquals(1, storage.listChannelWrites.size)
+
+        val writesBefore = storage.listChannelWrites.size
+        val repo2 = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo2.hydrate()
+        assertEquals(list.id, repo2.state.value.savedLists.single().id)
+        assertEquals(1, repo2.state.value.savedLists.size)
+        assertEquals(setOf(list.id), repo2.state.value.activeListIds)
+        assertEquals(list.id, repo2.state.value.currentListId)
+        assertEquals(writesBefore, storage.listChannelWrites.size)
+    }
+
+    @Test
+    fun hydrateMatchesExistingSavedListForCurrentSource() = runTest {
+        val list = SavedList(id = "list-1", name = "Existing", source = xtreamSource, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = xtreamSource,
+                channels = listOf(channel("same", "One")),
+                favorites = setOf("same"),
+                draft = null,
+                savedLists = listOf(list),
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        assertEquals(1, repo.state.value.savedLists.size)
+        assertEquals(list.id, repo.state.value.savedLists.single().id)
+        assertEquals(list.id, repo.state.value.currentListId)
+        assertEquals(setOf("same"), storage.data.favoritesByList[list.id])
+    }
+
+    @Test
+    fun hydrateRestoresPersistedActiveProvidersAndFiltersVisibleState() = runTest {
+        val sourceA = xtreamSource.copy(sourceId = "xtream-a")
+        val sourceB = xtreamSource.copy(sourceId = "xtream-b")
+        val listA = SavedList(id = "list-a", name = "A", source = sourceA, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "B", source = sourceB, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceB,
+                channels = listOf(channel("b-ch", "B")),
+                favorites = emptySet(),
+                draft = null,
+                providerGroups = ProviderGroups(),
+                savedLists = listOf(listA, listB),
+                hiddenGroups = ProviderGroups(),
+                history = listOf(
+                    WatchHistoryEntry("same", 1000L, "A", ChannelKind.LIVE, listId = "list-a"),
+                    WatchHistoryEntry("same", 2000L, "B", ChannelKind.LIVE, listId = "list-b"),
+                ),
+                playbackPositions = listOf(
+                    PlaybackPositionEntry("same", 100L, 1L, listId = "list-a"),
+                    PlaybackPositionEntry("same", 200L, 2L, listId = "list-b"),
+                ),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-b",
+                favoritesByList = mapOf("list-a" to setOf("a-fav"), "list-b" to setOf("b-fav")),
+                hiddenGroupsByList = mapOf(
+                    "list-a" to ProviderGroups(live = listOf("AHidden")),
+                    "list-b" to ProviderGroups(live = listOf("BHidden")),
+                ),
+                hiddenChannelsByList = mapOf("list-a" to setOf("a-hidden"), "list-b" to setOf("b-hidden")),
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        val state = repo.state.value
+        assertEquals(setOf("b-fav"), state.favorites)
+        assertEquals(listOf("BHidden"), state.hiddenGroups.live)
+        assertEquals(setOf("b-hidden"), state.hiddenChannelIds)
+        assertEquals(listOf("same"), state.history.map { it.channelId })
+        assertEquals(listOf("same"), state.playbackPositions.map { it.channelId })
+        assertEquals(listOf("list-a", "list-b"), state.activeProviders.map { it.id })
+    }
+
+    @Test
+    fun sameIdsStayIsolatedAcrossProviderScopedMutations() = runTest {
+        val sourceA = xtreamSource.copy(sourceId = "xtream-a")
+        val sourceB = xtreamSource.copy(sourceId = "xtream-b")
+        val listA = SavedList(id = "list-a", name = "A", source = sourceA, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "B", source = sourceB, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceB,
+                channels = listOf(channel("b-ch", "B")),
+                favorites = emptySet(),
+                draft = null,
+                providerGroups = ProviderGroups(),
+                savedLists = listOf(listA, listB),
+                hiddenGroups = ProviderGroups(),
+                history = listOf(
+                    WatchHistoryEntry("same", 1000L, "A", ChannelKind.LIVE, listId = "list-a"),
+                    WatchHistoryEntry("same", 2000L, "B", ChannelKind.LIVE, listId = "list-b"),
+                ),
+                playbackPositions = listOf(
+                    PlaybackPositionEntry("same", 100L, 1L, listId = "list-a"),
+                    PlaybackPositionEntry("same", 200L, 2L, listId = "list-b"),
+                ),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-b",
+                favoritesByList = mapOf("list-a" to setOf("a-fav"), "list-b" to setOf("b-fav")),
+                hiddenGroupsByList = mapOf(
+                    "list-a" to ProviderGroups(live = listOf("AHidden")),
+                    "list-b" to ProviderGroups(live = listOf("BHidden")),
+                ),
+                hiddenChannelsByList = mapOf("list-a" to setOf("a-hidden"), "list-b" to setOf("b-hidden")),
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        repo.toggleFavorite("same")
+        repo.toggleGroupHidden(ChannelKind.LIVE, "News")
+        repo.setHiddenGroups(ChannelKind.VOD, listOf("Films"))
+        repo.toggleHiddenChannel("same")
+        repo.recordWatch(channel("same", "B"))
+        repo.recordPlaybackPosition("same", 9000L)
+        advanceUntilIdle()
+
+        assertEquals(setOf("a-fav"), storage.data.favoritesByList["list-a"])
+        assertEquals(setOf("b-fav", "same"), storage.data.favoritesByList["list-b"])
+        assertEquals(listOf("AHidden"), storage.data.hiddenGroupsByList["list-a"]?.live)
+        assertTrue(storage.data.hiddenGroupsByList["list-b"]?.live?.contains("News") == true)
+        assertEquals(listOf("Films"), storage.data.hiddenGroupsByList["list-b"]?.vod)
+        assertEquals(setOf("a-hidden"), storage.data.hiddenChannelsByList["list-a"])
+        assertEquals(setOf("b-hidden", "same"), storage.data.hiddenChannelsByList["list-b"])
+        val historyA = storage.data.history.filter { it.listId == "list-a" }
+        val historyB = storage.data.history.filter { it.listId == "list-b" }
+        assertEquals(1, historyA.size)
+        assertEquals(1, historyB.size)
+        assertEquals("same", historyA.single().channelId)
+        assertEquals("same", historyB.single().channelId)
+        val playbackA = storage.data.playbackPositions.filter { it.listId == "list-a" }
+        val playbackB = storage.data.playbackPositions.filter { it.listId == "list-b" }
+        assertEquals(1, playbackA.size)
+        assertEquals(1, playbackB.size)
+        assertEquals(100L, playbackA.single().positionMs)
+        assertEquals(9000L, playbackB.single().positionMs)
+        assertEquals(setOf("same", "b-fav"), repo.state.value.favorites)
+    }
+
+    @Test
+    fun hydrateClearsStaleLegacyValuesWhenProviderMapAlreadyExists() = runTest {
+        val list = SavedList(id = "list-1", name = "Existing", source = xtreamSource, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = xtreamSource,
+                channels = listOf(channel("same", "One")),
+                favorites = setOf("stale-fav"),
+                draft = null,
+                savedLists = listOf(list),
+                hiddenGroups = ProviderGroups(live = listOf("StaleHidden")),
+                history = listOf(WatchHistoryEntry("same", 1000L, "One", ChannelKind.LIVE)),
+                activeListIds = setOf(list.id),
+                currentListId = list.id,
+                favoritesByList = mapOf(list.id to setOf("map-fav")),
+                hiddenGroupsByList = mapOf(list.id to ProviderGroups(live = listOf("MapHidden"))),
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        assertEquals(setOf("map-fav"), repo.state.value.favorites)
+        assertEquals(listOf("MapHidden"), repo.state.value.hiddenGroups.live)
+        assertTrue(storage.data.favorites.isEmpty())
+        assertTrue(storage.data.hiddenGroups.live.isEmpty())
+        assertEquals(setOf("map-fav"), storage.data.favoritesByList[list.id])
+        assertEquals(listOf("MapHidden"), storage.data.hiddenGroupsByList[list.id]?.live)
+    }
+
+    @Test
+    fun persistLoadMakesSavedListActiveAndCurrent() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+
+        assertTrue(repo.loadM3uUrl("http://example.com/list.m3u", null, "Main").isSuccess)
+        val listId = repo.state.value.savedLists.single().id
+        assertEquals(setOf(listId), repo.state.value.activeListIds)
+        assertEquals(listId, repo.state.value.currentListId)
+        assertEquals(listId, storage.savedActiveStates.last().second)
+        assertTrue(repo.state.value.favorites.isEmpty())
+    }
+
+    @Test
+    fun clearSourceClearsCurrentProviderViewButKeepsSavedListAndMaps() = runTest {
+        val storage = FakeStorage(
+            PersistedData(
+                source = xtreamSource,
+                channels = listOf(channel("live-1", "One", "http://x/1")),
+                favorites = setOf("live-1", "live-2"),
+                draft = null,
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+        val listId = repo.state.value.savedLists.single().id
+
+        repo.clearSource()
+
+        val state = repo.state.value
+        assertNull(state.source)
+        assertTrue(state.channels.isEmpty())
+        assertTrue(state.activeListIds.isEmpty())
+        assertNull(state.currentListId)
+        assertTrue(state.favorites.isEmpty())
+        assertTrue(state.hiddenGroups.live.isEmpty())
+        assertTrue(state.history.isEmpty())
+        assertTrue(state.playbackPositions.isEmpty())
+        assertEquals(1, storage.clearCount)
+        assertEquals(1, storage.data.savedLists.size)
+        assertEquals(setOf("live-1", "live-2"), storage.data.favoritesByList[listId])
+    }
+
+    @Test
+    fun lifecycleSmokeActivateDeactivateSelect() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "A").isSuccess)
+        val listA = repo.state.value.savedLists.single()
+        m3u.content = "#EXTINF:-1,Bee\nhttp://example.com/bee"
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "B").isSuccess)
+        val listB = repo.state.value.savedLists.first { it.name == "B" }
+        assertTrue(repo.activateSavedList(listA.id).isSuccess)
+        assertEquals(listA.source, repo.state.value.source)
+        assertTrue(repo.selectProvider(listA.id).isSuccess)
+        assertTrue(repo.deactivateSavedList(listB.id).isSuccess)
+        assertTrue(repo.state.value.activeListIds.contains(listA.id))
+    }
+
+    @Test
+    fun activateKeepsOtherProvidersActiveAndSelectsAlreadyActiveWithoutReload() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "A").isSuccess)
+        val listA = repo.state.value.savedLists.single()
+        m3u.content = "#EXTINF:-1,Bee\nhttp://example.com/bee"
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "B").isSuccess)
+        val listB = repo.state.value.savedLists.first { it.name == "B" }
+
+        assertEquals(setOf(listA.id, listB.id), repo.state.value.activeListIds)
+        assertEquals(listB.id, repo.state.value.currentListId)
+
+        val activeWritesBefore = storage.savedActiveStates.size
+        val listWritesBefore = storage.listChannelWrites.size
+        assertTrue(repo.activateSavedList(listA.id).isSuccess)
+        assertEquals(listA.id, repo.state.value.currentListId)
+        assertEquals(setOf(listA.id, listB.id), repo.state.value.activeListIds)
+        assertEquals(listA.source, repo.state.value.source)
+        assertEquals(2, repo.state.value.channels.size)
+        assertTrue(storage.savedActiveStates.size > activeWritesBefore)
+
+        val activeWritesBefore2 = storage.savedActiveStates.size
+        val listWritesBefore2 = storage.listChannelWrites.size
+        assertTrue(repo.activateSavedList(listA.id).isSuccess)
+        assertEquals(listA.id, repo.state.value.currentListId)
+        assertEquals(setOf(listA.id, listB.id), repo.state.value.activeListIds)
+        assertEquals(2, repo.state.value.activeListIds.size)
+        assertEquals(listWritesBefore2, storage.listChannelWrites.size)
+        assertEquals(activeWritesBefore2, storage.savedActiveStates.size)
+    }
+
+    @Test
+    fun activateLoadFailureRollsBackNewActivation() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "A").isSuccess)
+        val listA = repo.state.value.savedLists.single()
+        m3u.content = "#EXTINF:-1,Bee\nhttp://example.com/bee"
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "B").isSuccess)
+        val listB = repo.state.value.savedLists.first { it.name == "B" }
+        assertTrue(repo.deactivateSavedList(listB.id).isSuccess)
+
+        storage.listFiles.remove(listB.id)
+
+        val beforeActive = repo.state.value.activeListIds
+        val beforeCurrent = repo.state.value.currentListId
+        val beforeSource = repo.state.value.source
+        val beforeChannels = repo.state.value.channels
+        val activeWritesBefore = storage.savedActiveStates.size
+
+        val result = repo.activateSavedList(listB.id)
+        assertTrue(result.isFailure)
+        assertEquals(beforeActive, repo.state.value.activeListIds)
+        assertEquals(beforeCurrent, repo.state.value.currentListId)
+        assertEquals(beforeSource, repo.state.value.source)
+        assertEquals(beforeChannels, repo.state.value.channels)
+        assertEquals(activeWritesBefore, storage.savedActiveStates.size)
+    }
+
+    @Test
+    fun deactivateRefusesLastActiveAndSwitchesToNextInOrder() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "A").isSuccess)
+        val listA = repo.state.value.savedLists.single()
+        m3u.content = "#EXTINF:-1,Bee\nhttp://example.com/bee"
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "B").isSuccess)
+        val listB = repo.state.value.savedLists.first { it.name == "B" }
+
+        repo.toggleFavorite("b-fav")
+        advanceUntilIdle()
+
+        assertTrue(repo.deactivateSavedList(listB.id).isSuccess)
+        assertEquals(setOf(listA.id), repo.state.value.activeListIds)
+        assertEquals(listA.id, repo.state.value.currentListId)
+        assertEquals(listA.source, repo.state.value.source)
+        assertEquals(2, repo.state.value.channels.size)
+        assertEquals(setOf("b-fav"), storage.data.favoritesByList[listB.id])
+
+        val result = repo.deactivateSavedList(listA.id)
+        assertTrue(result.isFailure)
+        assertEquals("Trebuie să rămână cel puțin un provider activ.", result.exceptionOrNull()?.message)
+        assertEquals(setOf(listA.id), repo.state.value.activeListIds)
+        assertEquals(listA.id, repo.state.value.currentListId)
+        assertEquals(listA.source, repo.state.value.source)
+
+        assertTrue(repo.deactivateSavedList(listB.id).isSuccess)
+        assertTrue(repo.deactivateSavedList("missing").isFailure)
+    }
+
+    @Test
+    fun selectProviderLoadsChannelsRollsBackAndRejectsInactive() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "A").isSuccess)
+        val listA = repo.state.value.savedLists.single()
+        m3u.content = "#EXTINF:-1,Bee\nhttp://example.com/bee"
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "B").isSuccess)
+        val listB = repo.state.value.savedLists.first { it.name == "B" }
+
+        assertTrue(repo.selectProvider(listA.id).isSuccess)
+        assertEquals(listA.id, repo.state.value.currentListId)
+        assertEquals(listA.source, repo.state.value.source)
+        assertEquals(2, repo.state.value.channels.size)
+        assertTrue(repo.state.value.favorites.isEmpty())
+        assertEquals(setOf(listA.id, listB.id), repo.state.value.activeListIds)
+
+        assertTrue(repo.selectProvider(listB.id).isSuccess)
+        storage.listFiles.remove(listA.id)
+        val beforeCurrent = repo.state.value.currentListId
+        val beforeSource = repo.state.value.source
+        val beforeChannels = repo.state.value.channels
+        val beforeActive = repo.state.value.activeListIds
+        val result = repo.selectProvider(listA.id)
+        assertTrue(result.isFailure)
+        assertEquals(beforeCurrent, repo.state.value.currentListId)
+        assertEquals(beforeSource, repo.state.value.source)
+        assertEquals(beforeChannels, repo.state.value.channels)
+        assertEquals(beforeActive, repo.state.value.activeListIds)
+        assertFalse(repo.state.value.loading)
+
+        assertTrue(repo.deactivateSavedList(listA.id).isSuccess)
+
+        m3u.content = "#EXTINF:-1,Cee\nhttp://example.com/cee"
+        assertTrue(repo.loadM3uUrl("http://example.com/c.m3u", null, "C").isSuccess)
+        val listC = repo.state.value.savedLists.first { it.name == "C" }
+        assertTrue(repo.deactivateSavedList(listC.id).isSuccess)
+
+        val inactiveResult = repo.selectProvider(listC.id)
+        assertTrue(inactiveResult.isFailure)
+        assertEquals("Providerul selectat nu este activ.", inactiveResult.exceptionOrNull()?.message)
+
+        assertTrue(repo.selectProvider(repo.state.value.currentListId!!).isSuccess)
+    }
+
+    @Test
+    fun persistLoadActivatesNewListWithoutDeactivatingExisting() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "A").isSuccess)
+        val listA = repo.state.value.savedLists.single()
+        m3u.content = "#EXTINF:-1,Bee\nhttp://example.com/bee"
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "B").isSuccess)
+        val listB = repo.state.value.savedLists.first { it.name == "B" }
+
+        assertEquals(setOf(listA.id, listB.id), repo.state.value.activeListIds)
+        assertEquals(listB.id, repo.state.value.currentListId)
+        assertEquals(2, repo.state.value.savedLists.size)
+        assertEquals(1, repo.state.value.channels.size)
+    }
+
+    @Test
+    fun saveCurrentListMakesSavedListActiveAndCurrent() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uRaw(m3uContent, "A").isSuccess)
+        val original = repo.state.value.savedLists.single()
+
+        assertTrue(repo.saveCurrentList("Copy").isSuccess)
+        assertEquals(listOf("A", "Copy"), repo.state.value.savedLists.map { it.name })
+        val copy = repo.state.value.savedLists.first { it.name == "Copy" }
+        assertTrue(copy.source.sourceId != original.source.sourceId)
+        assertTrue(repo.state.value.activeListIds.contains(original.id))
+        assertTrue(repo.state.value.activeListIds.contains(copy.id))
+        assertEquals(copy.id, repo.state.value.currentListId)
+        assertEquals(copy.source, repo.state.value.source)
+        assertTrue(storage.listFiles.containsKey(copy.id))
+        assertEquals(copy.id, storage.savedActiveStates.last().second)
+
+        assertTrue(repo.saveCurrentList(" A ").isSuccess)
+        assertEquals(2, repo.state.value.savedLists.size)
+        val aUpdated = repo.state.value.savedLists.first { it.name == "A" }
+        assertEquals(original.id, aUpdated.id)
+        val sourceIds = repo.state.value.savedLists.map { it.source.sourceId }
+        assertEquals(2, sourceIds.distinct().size)
+        assertEquals(original.id, repo.state.value.currentListId)
+
+        assertTrue(repo.deleteSavedList(copy.id).isSuccess)
+        assertEquals(original.id, repo.state.value.currentListId)
+        assertTrue(repo.state.value.source != null)
+        assertEquals(listOf("A"), repo.state.value.savedLists.map { it.name })
+    }
+
+    @Test
+    fun deleteSavedListCleansProviderDataAndSelectsRemaining() = runTest {
+        val sourceA = xtreamSource.copy(sourceId = "xtream-a")
+        val sourceB = xtreamSource.copy(sourceId = "xtream-b")
+        val listA = SavedList(id = "list-a", name = "A", source = sourceA, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "B", source = sourceB, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceB,
+                channels = listOf(channel("b-ch", "B")),
+                favorites = emptySet(),
+                draft = null,
+                providerGroups = ProviderGroups(),
+                savedLists = listOf(listA, listB),
+                hiddenGroups = ProviderGroups(),
+                history = listOf(
+                    WatchHistoryEntry("same", 1000L, "A", ChannelKind.LIVE, listId = "list-a"),
+                    WatchHistoryEntry("same", 2000L, "B", ChannelKind.LIVE, listId = "list-b"),
+                ),
+                playbackPositions = listOf(
+                    PlaybackPositionEntry("same", 100L, 1L, listId = "list-a"),
+                    PlaybackPositionEntry("same", 200L, 2L, listId = "list-b"),
+                ),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-b",
+                favoritesByList = mapOf("list-a" to setOf("a-fav"), "list-b" to setOf("b-fav")),
+                hiddenGroupsByList = mapOf(
+                    "list-a" to ProviderGroups(live = listOf("AHidden")),
+                    "list-b" to ProviderGroups(live = listOf("BHidden")),
+                ),
+                hiddenChannelsByList = mapOf("list-a" to setOf("a-hidden"), "list-b" to setOf("b-hidden")),
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        assertTrue(repo.deleteSavedList("list-a").isSuccess)
+        assertFalse(storage.listFiles.containsKey("list-a"))
+        assertFalse(storage.data.favoritesByList.containsKey("list-a"))
+        assertFalse(storage.data.hiddenGroupsByList.containsKey("list-a"))
+        assertFalse(storage.data.hiddenChannelsByList.containsKey("list-a"))
+        assertTrue(storage.data.history.none { it.listId == "list-a" })
+        assertTrue(storage.data.playbackPositions.none { it.listId == "list-a" })
+        assertTrue("list-a" in storage.deletedListIds)
+        assertEquals(setOf("list-b"), repo.state.value.activeListIds)
+        assertEquals("list-b", repo.state.value.currentListId)
+        assertEquals(setOf("b-fav"), repo.state.value.favorites)
+        assertEquals(listOf("BHidden"), repo.state.value.hiddenGroups.live)
+        assertEquals(setOf("b-hidden"), repo.state.value.hiddenChannelIds)
+
+        assertTrue(repo.deleteSavedList("list-b").isSuccess)
+        assertTrue(repo.state.value.savedLists.isEmpty())
+        assertTrue(repo.state.value.activeListIds.isEmpty())
+        assertNull(repo.state.value.currentListId)
+        assertNull(repo.state.value.source)
+        assertTrue(repo.state.value.channels.isEmpty())
+        assertTrue(storage.data.favoritesByList.isEmpty())
+        assertTrue(storage.data.hiddenGroupsByList.isEmpty())
+        assertTrue(storage.data.hiddenChannelsByList.isEmpty())
+        assertTrue(storage.data.history.isEmpty())
+        assertTrue(storage.data.playbackPositions.isEmpty())
+        assertTrue(storage.clearCount >= 1)
+    }
+
+    @Test
+    fun sameChannelIdsStayIsolatedWhenSwitchingProviders() = runTest {
+        val sourceA = xtreamSource.copy(sourceId = "xtream-a")
+        val sourceB = xtreamSource.copy(sourceId = "xtream-b")
+        val listA = SavedList(id = "list-a", name = "A", source = sourceA, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "B", source = sourceB, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceB,
+                channels = listOf(channel("b-ch", "B")),
+                favorites = emptySet(),
+                draft = null,
+                providerGroups = ProviderGroups(),
+                savedLists = listOf(listA, listB),
+                hiddenGroups = ProviderGroups(),
+                history = listOf(
+                    WatchHistoryEntry("same", 1000L, "A", ChannelKind.LIVE, listId = "list-a"),
+                    WatchHistoryEntry("same", 2000L, "B", ChannelKind.LIVE, listId = "list-b"),
+                ),
+                playbackPositions = listOf(
+                    PlaybackPositionEntry("same", 100L, 1L, listId = "list-a"),
+                    PlaybackPositionEntry("same", 200L, 2L, listId = "list-b"),
+                ),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-b",
+                favoritesByList = mapOf("list-a" to setOf("a-fav"), "list-b" to setOf("b-fav")),
+                hiddenGroupsByList = mapOf(
+                    "list-a" to ProviderGroups(live = listOf("AHidden")),
+                    "list-b" to ProviderGroups(live = listOf("BHidden")),
+                ),
+                hiddenChannelsByList = mapOf("list-a" to setOf("a-hidden"), "list-b" to setOf("b-hidden")),
+            ),
+        )
+        storage.listFiles["list-a"] = StoredChannels(listOf(channel("a-ch", "A")), ProviderGroups())
+        storage.listFiles["list-b"] = StoredChannels(listOf(channel("b-ch", "B")), ProviderGroups())
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        assertTrue(repo.selectProvider("list-a").isSuccess)
+        repo.toggleFavorite("same")
+        repo.toggleHiddenChannel("same")
+        repo.recordPlaybackPosition("same", 9999L)
+        repo.recordWatch(channel("same", "A"))
+        advanceUntilIdle()
+
+        assertTrue(repo.selectProvider("list-b").isSuccess)
+        assertFalse(repo.isFavorite("same"))
+        assertFalse(repo.isChannelHidden("same"))
+        assertEquals(200L, repo.playbackPosition("same"))
+
+        repo.toggleFavorite("same")
+        repo.toggleHiddenChannel("same")
+        repo.recordPlaybackPosition("same", 8888L)
+        repo.recordWatch(channel("same", "B"))
+        advanceUntilIdle()
+
+        assertTrue(repo.selectProvider("list-a").isSuccess)
+        assertTrue(repo.isFavorite("same"))
+        assertTrue(repo.isChannelHidden("same"))
+        assertEquals(9999L, repo.playbackPosition("same"))
+
+        assertTrue(repo.selectProvider("list-b").isSuccess)
+        assertTrue(repo.isFavorite("same"))
+        assertTrue(repo.isChannelHidden("same"))
+        assertEquals(8888L, repo.playbackPosition("same"))
+    }
+
+    @Test
+    fun renameSavedListKeepsIdentityStateAndRejectsDuplicates() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "A").isSuccess)
+        val idA = repo.state.value.currentListId!!
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "B").isSuccess)
+        assertTrue(repo.activateSavedList(idA).isSuccess)
+
+        repo.toggleFavorite("fav-chan")
+        repo.toggleHiddenChannel("hid-chan")
+        repo.setHiddenGroups(ChannelKind.LIVE, listOf("News"))
+
+        val beforeSource = repo.state.value.source
+        val beforeChannels = repo.state.value.channels
+        val beforeActive = repo.state.value.activeListIds
+        val beforeCurrent = repo.state.value.currentListId
+        val beforeFavorites = repo.state.value.favorites
+        val idB = repo.state.value.savedLists.first { it.name == "B" }.id
+
+        assertTrue(repo.renameSavedList(idA, "  Renamed  ").isSuccess)
+        assertEquals(listOf("Renamed", "B"), repo.state.value.savedLists.map { it.name })
+        val renamed = repo.state.value.savedLists.first { it.id == idA }
+        assertEquals(idA, renamed.id)
+        assertEquals(beforeSource, renamed.source)
+        assertEquals(2, renamed.channelCount)
+        assertEquals(beforeActive, repo.state.value.activeListIds)
+        assertEquals(beforeCurrent, repo.state.value.currentListId)
+        assertEquals(beforeFavorites, repo.state.value.favorites)
+        assertEquals("Renamed", storage.data.savedLists.first { it.id == idA }.name)
+
+        assertTrue(repo.renameSavedList(idB, "renamed").isFailure)
+        assertEquals(listOf("Renamed", "B"), repo.state.value.savedLists.map { it.name })
+
+        assertTrue(repo.renameSavedList(idA, "   ").isFailure)
+        assertTrue(repo.renameSavedList(idA, "a".repeat(61)).isFailure)
+        assertTrue(repo.renameSavedList("missing", "X").isFailure)
+        assertEquals(listOf("Renamed", "B"), repo.state.value.savedLists.map { it.name })
+    }
+
+    @Test
+    fun refreshSavedListUpdatesOnlyTargetAndKeepsOldOnFailure() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://example.com/a.m3u", null, "A").isSuccess)
+        val idA = repo.state.value.currentListId!!
+        assertTrue(repo.loadM3uUrl("http://example.com/b.m3u", null, "B").isSuccess)
+        val idB = repo.state.value.currentListId!!
+        assertEquals(2, repo.state.value.channels.size)
+
+        val savedChannelsBefore = storage.savedChannels.size
+        m3u.content = m3uContent + "\n#EXTINF:-1 tvg-id=\"three\",Three\nhttp://example.com/three\n"
+        assertTrue(repo.refreshSavedList(idA).isSuccess)
+        assertEquals(3, repo.state.value.savedLists.first { it.id == idA }.channelCount)
+        assertEquals(3, storage.listFiles[idA]?.channels?.size)
+        assertEquals(idB, repo.state.value.currentListId)
+        assertEquals(2, repo.state.value.channels.size)
+        assertEquals(savedChannelsBefore, storage.savedChannels.size)
+
+        m3u.error = IllegalStateException("network down")
+        val beforeCount = repo.state.value.savedLists.first { it.id == idA }.channelCount
+        val beforeFile = storage.listFiles[idA]?.channels?.size
+        assertTrue(repo.refreshSavedList(idA).isFailure)
+        assertEquals("network down", repo.state.value.error)
+        assertEquals(beforeCount, repo.state.value.savedLists.first { it.id == idA }.channelCount)
+        assertEquals(beforeFile, storage.listFiles[idA]?.channels?.size)
+        assertEquals(2, repo.state.value.channels.size)
+        m3u.error = null
+
+        m3u.calls.clear()
+        assertTrue(repo.loadM3uRaw(m3uContent, "Local").isSuccess)
+        val idLocal = repo.state.value.currentListId!!
+        val callsBefore = m3u.calls.size
+        val result = repo.refreshSavedList(idLocal)
+        assertTrue(result.isFailure)
+        assertEquals("Listele din fișier local nu pot fi actualizate automat.", result.exceptionOrNull()?.message)
+        assertEquals(callsBefore, m3u.calls.size)
+    }
+
+    @Test
+    fun backupV2RoundTripsMultipleProvidersAndFiltersUnknownState() = runTest {
+        val sourceA = xtreamSource.copy(sourceId = "xtream-a")
+        val sourceB = xtreamSource.copy(sourceId = "xtream-b")
+        val listA = SavedList(id = "list-a", name = "A", source = sourceA, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "B", source = sourceB, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceB,
+                channels = listOf(channel("b-ch", "B")),
+                favorites = emptySet(),
+                draft = null,
+                providerGroups = ProviderGroups(),
+                savedLists = listOf(listA, listB),
+                hiddenGroups = ProviderGroups(),
+                history = listOf(
+                    WatchHistoryEntry("same", 1000L, "A", ChannelKind.LIVE, listId = "list-a"),
+                    WatchHistoryEntry("same", 2000L, "B", ChannelKind.LIVE, listId = "list-b"),
+                ),
+                playbackPositions = listOf(
+                    PlaybackPositionEntry("same", 100L, 1L, listId = "list-a"),
+                    PlaybackPositionEntry("same", 200L, 2L, listId = "list-b"),
+                ),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-b",
+                favoritesByList = mapOf("list-a" to setOf("a-fav"), "list-b" to setOf("b-fav")),
+                hiddenGroupsByList = mapOf(
+                    "list-a" to ProviderGroups(live = listOf("AHidden")),
+                    "list-b" to ProviderGroups(live = listOf("BHidden")),
+                ),
+                hiddenChannelsByList = mapOf("list-a" to setOf("a-hidden"), "list-b" to setOf("b-hidden")),
+            ),
+        )
+        storage.listFiles["list-a"] = StoredChannels(listOf(channel("a-ch", "A")), ProviderGroups())
+        storage.listFiles["list-b"] = StoredChannels(listOf(channel("b-ch", "B")), ProviderGroups())
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        val settings = com.jarvis.iptv.data.settings.AppSettings()
+            .withGroupSelection("list-ghost", com.jarvis.iptv.data.settings.GroupSelection(live = "G"))
+            .copy(
+                lastPlaylistRefreshByList = mapOf("list-ghost" to 123L),
+                lastEpgRefreshBySource = mapOf("ghost" to 456L),
+                reminders = listOf(
+                    com.jarvis.iptv.data.settings.EpgReminder(
+                        id = "r",
+                        channelId = "c",
+                        channelName = "n",
+                        programTitle = "t",
+                        startMs = System.currentTimeMillis() + 100_000L,
+                        listId = "list-ghost",
+                    ),
+                ),
+            )
+        val payload = repo.buildBackup(settings)
+        assertEquals(2, payload.formatVersion)
+        assertEquals(setOf("list-a", "list-b"), payload.activeListIds)
+        assertEquals("list-b", payload.currentListId)
+        assertEquals(setOf("list-a", "list-b"), payload.favoritesByList.keys)
+        assertEquals(setOf("list-a", "list-b"), payload.hiddenGroupsByList.keys)
+        assertEquals(setOf("list-a", "list-b"), payload.hiddenChannelsByList.keys)
+        assertEquals(2, payload.history.size)
+        assertEquals(2, payload.playbackPositions.size)
+        assertFalse(payload.settings!!.groupSelections.containsKey("list-ghost"))
+        assertFalse(payload.settings.lastPlaylistRefreshByList.containsKey("list-ghost"))
+        assertFalse(payload.settings.lastEpgRefreshBySource.containsKey("ghost"))
+        assertTrue(payload.settings.reminders.isEmpty())
+
+        val targetStorage = FakeStorage()
+        val target = SourceRepository(targetStorage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        target.hydrate()
+        assertTrue(target.restoreBackup(payload).isSuccess)
+        assertEquals(setOf("list-a", "list-b"), target.state.value.activeListIds)
+        assertEquals("list-b", target.state.value.currentListId)
+        assertEquals(2, target.state.value.savedLists.size)
+        assertEquals(payload.channels, target.state.value.channels)
+
+        val listBEntry = payload.savedLists.first { it.list.id == "list-b" }
+        assertEquals(listBEntry.channels, targetStorage.listFiles["list-b"]?.channels)
+
+        assertTrue(target.selectProvider("list-a").isSuccess)
+        assertEquals(setOf("a-fav"), target.state.value.favorites)
+        assertEquals(listOf("AHidden"), target.state.value.hiddenGroups.live)
+        assertEquals(setOf("a-hidden"), target.state.value.hiddenChannelIds)
+        assertEquals(listOf("same"), target.state.value.history.map { it.channelId })
+        assertEquals(100L, target.playbackPosition("same"))
+
+        assertTrue(target.selectProvider("list-b").isSuccess)
+        assertEquals(setOf("b-fav"), target.state.value.favorites)
+        assertEquals(listOf("BHidden"), target.state.value.hiddenGroups.live)
+        assertEquals(setOf("b-hidden"), target.state.value.hiddenChannelIds)
+    }
+
+    @Test
+    fun restoreV1BackupMigratesToCurrentProvider() = runTest {
+        val payload = BackupPayload(
+            formatVersion = 1,
+            source = xtreamSource,
+            channels = listOf(channel("same", "One")),
+            favorites = setOf("same"),
+            hiddenGroups = ProviderGroups(live = listOf("News")),
+            savedLists = emptyList(),
+            history = listOf(WatchHistoryEntry("same", 1000L, "One", ChannelKind.LIVE)),
+            playbackPositions = listOf(PlaybackPositionEntry("same", 5000L, 2000L)),
+        )
+        val targetStorage = FakeStorage()
+        val target = SourceRepository(targetStorage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        target.hydrate()
+        assertTrue(target.restoreBackup(payload).isSuccess)
+        val list = target.state.value.savedLists.single()
+        assertEquals(setOf(list.id), target.state.value.activeListIds)
+        assertEquals(list.id, target.state.value.currentListId)
+        assertEquals(setOf("same"), target.state.value.favorites)
+        assertEquals(listOf("News"), target.state.value.hiddenGroups.live)
+        assertEquals(listOf(list.id), target.state.value.history.map { it.listId })
+        assertEquals(listOf(list.id), target.state.value.playbackPositions.map { it.listId })
+        assertEquals(setOf("same"), targetStorage.data.favoritesByList[list.id])
+        assertNotNull(targetStorage.listFiles[list.id])
+
+        val existingList = SavedList(id = "list-existing", name = "Existing", source = xtreamSource, channelCount = 1)
+        val payload2 = BackupPayload(
+            formatVersion = 1,
+            source = xtreamSource,
+            channels = listOf(channel("same", "One")),
+            favorites = setOf("same"),
+            savedLists = listOf(
+                BackupListEntry(
+                    list = existingList,
+                    channels = listOf(channel("same", "One")),
+                    groups = ProviderGroups(),
+                ),
+            ),
+            history = emptyList(),
+            playbackPositions = emptyList(),
+        )
+        val targetStorage2 = FakeStorage()
+        val target2 = SourceRepository(targetStorage2, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        target2.hydrate()
+        assertTrue(target2.restoreBackup(payload2).isSuccess)
+        assertEquals(1, target2.state.value.savedLists.size)
+        assertEquals(existingList.id, target2.state.value.savedLists.single().id)
+        assertEquals(existingList.id, target2.state.value.currentListId)
     }
 }

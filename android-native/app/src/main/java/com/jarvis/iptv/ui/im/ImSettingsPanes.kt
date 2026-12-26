@@ -137,7 +137,7 @@ internal fun ImPlaybackSettingsPane(
     modifier: Modifier = Modifier,
 ) {
     val settings = ui.settings
-    val reminders = settings.reminders
+    val reminders = settings.remindersFor(ui.source.currentListId)
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(18.dp),
@@ -649,8 +649,9 @@ internal fun ImPlaylistsBackupPane(
     }
 
     val playlistSource = ui.source.source
-    val lastRefreshLabel = if (settings.lastPlaylistRefreshAtMs > 0L) {
-        ImFormat.dateTime(settings.lastPlaylistRefreshAtMs)
+    val lastPlaylistRefreshMs = settings.lastPlaylistRefreshFor(ui.source.currentListId)
+    val lastRefreshLabel = if (lastPlaylistRefreshMs > 0L) {
+        ImFormat.dateTime(lastPlaylistRefreshMs)
     } else {
         stringResource(R.string.im_playlists_never)
     }
@@ -858,13 +859,15 @@ internal fun ImDiagnosticsPane(
         EpgStatus.UNAVAILABLE -> "UNAVAILABLE"
         EpgStatus.ERROR -> "ERROR"
     }
-    val lastPlaylist = if (settings.lastPlaylistRefreshAtMs > 0L) {
-        ImFormat.dateTime(settings.lastPlaylistRefreshAtMs)
+    val lastPlaylistMs = settings.lastPlaylistRefreshFor(ui.source.currentListId)
+    val lastPlaylist = if (lastPlaylistMs > 0L) {
+        ImFormat.dateTime(lastPlaylistMs)
     } else {
         stringResource(R.string.im_playlists_never)
     }
-    val lastEpg = if (settings.lastEpgRefreshAtMs > 0L) {
-        ImFormat.dateTime(settings.lastEpgRefreshAtMs)
+    val lastEpgMs = settings.lastEpgRefreshFor(ui.source.source?.sourceId)
+    val lastEpg = if (lastEpgMs > 0L) {
+        ImFormat.dateTime(lastEpgMs)
     } else {
         stringResource(R.string.im_playlists_never)
     }
@@ -883,9 +886,9 @@ internal fun ImDiagnosticsPane(
                     appendLine("savedLists=${ui.source.savedLists.size}")
                     appendLine("epgStatus=$epgStatusLabel")
                     appendLine("epgChannels=${epg.channelPrograms.size}")
-                    appendLine("lastPlaylistRefreshMs=${settings.lastPlaylistRefreshAtMs}")
-                    appendLine("lastEpgRefreshMs=${settings.lastEpgRefreshAtMs}")
-                    appendLine("reminders=${settings.reminders.size}")
+                    appendLine("lastPlaylistRefreshMs=$lastPlaylistMs")
+                    appendLine("lastEpgRefreshMs=$lastEpgMs")
+                    appendLine("reminders=${settings.remindersFor(ui.source.currentListId).size}")
                     appendLine("bufferMs=${settings.bufferMs}")
                     appendLine("aspect=${settings.aspectMode}")
                     appendLine("parental=${settings.parentalLockEnabled}")
@@ -909,7 +912,7 @@ internal fun ImDiagnosticsPane(
         stringResource(R.string.im_diag_epg_channels) to epg.channelPrograms.size.toString(),
         stringResource(R.string.im_diag_last_playlist) to lastPlaylist,
         stringResource(R.string.im_diag_last_epg) to lastEpg,
-        stringResource(R.string.im_diag_reminders) to settings.reminders.size.toString(),
+        stringResource(R.string.im_diag_reminders) to settings.remindersFor(ui.source.currentListId).size.toString(),
         stringResource(R.string.im_diag_log_lines) to logLines.toString(),
     )
 

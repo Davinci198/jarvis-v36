@@ -79,7 +79,7 @@ private const val TOP_FAV = 6
 private const val TOP_REMINDER = 7
 private const val TOP_ACTION_COUNT = 8
 
-private enum class GuideZone { TOP, ROWS }
+private enum class GuideZone { TOP, PROVIDERS, ROWS }
 
 @Composable
 internal fun ImLiveTvScreen(
@@ -90,6 +90,7 @@ internal fun ImLiveTvScreen(
     onOpenSearch: () -> Unit,
     onOpenPlaylists: () -> Unit,
     onOpenRoute: (ImRoute) -> Unit,
+    onSelectProvider: (String) -> Unit,
     onRequestEpg: (Channel?) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onToggleGroupHidden: (ChannelKind, String) -> Unit,
@@ -117,6 +118,13 @@ internal fun ImLiveTvScreen(
         ChannelFilters.groupNames(liveChannels, ui.source.providerGroups.live)
     }
 
+    val providers = ui.source.activeProviders
+    val showProviders = providers.size >= 2
+    var providerIndex by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(providers.map { it.id }, ui.source.currentListId) {
+        val idx = providers.indexOfFirst { it.id == ui.source.currentListId }
+        providerIndex = if (idx >= 0) idx else 0
+    }
     var focusZone by rememberSaveable { mutableStateOf(GuideZone.ROWS) }
     var topIndex by rememberSaveable { mutableIntStateOf(TOP_GROUP) }
     var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -183,7 +191,7 @@ internal fun ImLiveTvScreen(
         ?: focusedPrograms.firstOrNull()
 
     val playlistName = ui.draft.listName.trim().ifEmpty {
-        ui.source.savedLists.firstOrNull { it.source.sourceId == ui.source.source?.sourceId }?.name
+        ui.source.savedLists.firstOrNull { it.id == ui.source.currentListId }?.name
             ?: ui.source.source?.let { ImFormat.sourceLabel(it) }
             ?: stringResource(R.string.im_menu_no_playlist)
     }
@@ -233,6 +241,13 @@ internal fun ImLiveTvScreen(
                             }
                         }
                     }
+                    GuideZone.PROVIDERS -> {
+                        if (!ui.source.loading) {
+                            providers.getOrNull(providerIndex)?.let { p ->
+                                if (p.id != ui.source.currentListId) onSelectProvider(p.id)
+                            }
+                        }
+                    }
                     GuideZone.ROWS -> focusedChannel?.let { onPlay(it) }
                 }
             }
@@ -246,14 +261,34 @@ internal fun ImLiveTvScreen(
             GuideZone.TOP -> when (key) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> topIndex = (topIndex - 1 + TOP_ACTION_COUNT) % TOP_ACTION_COUNT
                 KeyEvent.KEYCODE_DPAD_RIGHT -> topIndex = (topIndex + 1) % TOP_ACTION_COUNT
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (showProviders) {
+                    focusZone = GuideZone.PROVIDERS
+                    providerIndex = providers.indexOfFirst { it.id == ui.source.currentListId }.coerceAtLeast(0)
+                } else {
+                    focusZone = GuideZone.ROWS
+                }
+            }
+            GuideZone.PROVIDERS -> when (key) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (providers.isNotEmpty()) providerIndex = (providerIndex - 1).coerceIn(0, providers.lastIndex)
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (providers.isNotEmpty()) providerIndex = (providerIndex + 1).coerceIn(0, providers.lastIndex)
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> focusZone = GuideZone.TOP
                 KeyEvent.KEYCODE_DPAD_DOWN -> focusZone = GuideZone.ROWS
             }
             GuideZone.ROWS -> when (key) {
                 KeyEvent.KEYCODE_DPAD_UP -> {
                     if (focusedIndex > 0) moveToRow(focusedIndex - 1)
                     else {
-                        focusZone = GuideZone.TOP
-                        topIndex = TOP_GROUP
+                        if (showProviders) {
+                            focusZone = GuideZone.PROVIDERS
+                            providerIndex = providers.indexOfFirst { it.id == ui.source.currentListId }.coerceAtLeast(0)
+                        } else {
+                            focusZone = GuideZone.TOP
+                            topIndex = TOP_GROUP
+                        }
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -323,7 +358,7 @@ internal fun ImLiveTvScreen(
                         displayProgram.startMs > now &&
                         focusedChannel != null,
                     hasReminder = focusedChannel != null && displayProgram != null &&
-                        ui.settings.hasReminder(focusedChannel.id, displayProgram.startMs),
+                        ui.settings.hasReminder(ui.source.currentListId, focusedChannel.id, displayProgram.startMs),
                     focusZone = focusZone,
                     topIndex = topIndex,
                     onOpenMenu = onOpenMenu,
@@ -336,6 +371,14 @@ internal fun ImLiveTvScreen(
                             onToggleReminder(focusedChannel, displayProgram)
                         }
                     },
+                )
+                if (showProviders) ImProviderSelector(
+                    providers = providers,
+                    selectedId = ui.source.currentListId,
+                    focusedId = providers.getOrNull(providerIndex)?.id.takeIf { focusZone == GuideZone.PROVIDERS },
+                    loading = ui.source.loading,
+                    onSelect = onSelectProvider,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 GuideTimelineHeader(
                     now = now,
@@ -463,6 +506,15 @@ internal fun ImLiveTvScreen(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
+                if (showProviders) ImProviderSelector(
+                    providers = providers,
+                    selectedId = ui.source.currentListId,
+                    focusedId = providers.getOrNull(providerIndex)?.id.takeIf { focusZone == GuideZone.PROVIDERS },
+                    loading = ui.source.loading,
+                    onSelect = onSelectProvider,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (showProviders) Spacer(Modifier.height(6.dp))
                 ImPill(
                     text = stringResource(R.string.im_group_label, groupLabelText),
                     focused = focusZone == GuideZone.TOP && topIndex == TOP_GROUP,

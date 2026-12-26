@@ -1,7 +1,14 @@
 package com.jarvis.iptv.ui
 
+import com.jarvis.iptv.data.backup.BackupCodec
+import com.jarvis.iptv.data.backup.BackupPayload
+import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.settings.AppSettings
+import com.jarvis.iptv.data.settings.EpgReminder
+import com.jarvis.iptv.data.settings.GroupSelection
+import com.jarvis.iptv.data.settings.InMemoryAppSettingsStore
 import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
@@ -68,6 +75,10 @@ class JarvisViewModelTest {
         val events = mutableListOf<String>()
         val listFiles = mutableMapOf<String, StoredChannels>()
         val deletedListIds = mutableListOf<String>()
+        val savedActiveStates = mutableListOf<Pair<Set<String>, String?>>()
+        val savedFavoritesByList = mutableListOf<Map<String, Set<String>>>()
+        val savedHiddenGroupsByList = mutableListOf<Map<String, ProviderGroups>>()
+        val savedHiddenChannelsByList = mutableListOf<Map<String, Set<String>>>()
 
         override suspend fun loadAll(): PersistedData {
             loadAllCalls++
@@ -99,6 +110,26 @@ class JarvisViewModelTest {
 
         override suspend fun saveHiddenGroups(groups: ProviderGroups) {
             data = data.copy(hiddenGroups = groups)
+        }
+
+        override suspend fun saveActiveState(activeListIds: Set<String>, currentListId: String?) {
+            savedActiveStates += activeListIds to currentListId
+            data = data.copy(activeListIds = activeListIds, currentListId = currentListId)
+        }
+
+        override suspend fun saveFavoritesByList(favorites: Map<String, Set<String>>) {
+            savedFavoritesByList += favorites
+            data = data.copy(favoritesByList = favorites)
+        }
+
+        override suspend fun saveHiddenGroupsByList(groups: Map<String, ProviderGroups>) {
+            savedHiddenGroupsByList += groups
+            data = data.copy(hiddenGroupsByList = groups)
+        }
+
+        override suspend fun saveHiddenChannelsByList(hidden: Map<String, Set<String>>) {
+            savedHiddenChannelsByList += hidden
+            data = data.copy(hiddenChannelsByList = hidden)
         }
 
         override suspend fun saveHistory(entries: List<WatchHistoryEntry>) {
@@ -649,5 +680,320 @@ class JarvisViewModelTest {
             listOf(1, 2),
             vm.ui.value.activeSeriesEpisodes.map { it.episodeNumber },
         )
+    }
+
+    // Task 7 tests
+
+    @Test
+    fun startupMigratesLegacySettingsToCurrentProvider() = runTest {
+        val source = SourceConfig.M3uUrl(
+            url = "http://example.com/list.m3u",
+            mac = null,
+            sourceId = "src-1",
+        )
+        val channel = Channel(
+            id = "ch1",
+            name = "One",
+            url = "http://example.com/one",
+            group = "News",
+            kind = ChannelKind.LIVE,
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = source,
+                channels = listOf(channel),
+                favorites = setOf("ch1"),
+                draft = null,
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val store = InMemoryAppSettingsStore(
+            AppSettings(
+                liveGroup = "News",
+                lastPlaylistRefreshAtMs = 111L,
+                lastEpgRefreshAtMs = 222L,
+                reminders = listOf(EpgReminder("ch1|5000", "ch1", "One", "Film", 5000L)),
+            ),
+        )
+        val vm = JarvisViewModel(repo, settingsStore = store)
+        advanceUntilIdle()
+
+        val currentId = repo.state.value.currentListId
+        val sourceId = repo.state.value.source?.sourceId
+        val migrated = store.load()
+        assertEquals("News", migrated.groupSelections[currentId!!]!!.live)
+        assertEquals(111L, migrated.lastPlaylistRefreshByList[currentId])
+        assertEquals(222L, migrated.lastEpgRefreshBySource[sourceId!!])
+        val rem = migrated.reminders.single()
+        assertEquals(currentId, rem.listId)
+        assertEquals(EpgReminder.idFor(currentId, "ch1", 5000L), rem.id)
+
+        val vm2 = JarvisViewModel(repo, settingsStore = store)
+        advanceUntilIdle()
+        assertEquals(1, store.load().reminders.size)
+    }
+
+    @Test
+    fun toggleReminderUsesCurrentProviderId() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one" }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        // create two providers
+        vm.onM3uUrlChange("http://example.com/a.m3u")
+        vm.onListNameChange("A")
+        vm.submit()
+        advanceUntilIdle()
+        vm.onM3uUrlChange("http://example.com/b.m3u")
+        vm.onListNameChange("B")
+        vm.submit()
+        advanceUntilIdle()
+        val listB = vm.ui.value.source.savedLists.first { it.name == "B" }
+        vm.activateSavedList(listB.id)
+        advanceUntilIdle()
+
+        val channel = Channel(
+            id = "ch-rem",
+            name = "Reminder Channel",
+            url = "http://example.com/ch",
+            group = "News",
+            kind = ChannelKind.LIVE,
+        )
+        val futureProgram = com.jarvis.iptv.data.epg.EpgProgram(
+            title = "Show",
+            startMs = System.currentTimeMillis() + 60_000L,
+            endMs = System.currentTimeMillis() + 120_000L,
+        )
+        val bId = vm.ui.value.source.currentListId!!
+        vm.toggleReminder(channel, futureProgram)
+        advanceUntilIdle()
+        val stored = vm.ui.value.settings.reminders.single()
+        assertEquals(bId, stored.listId)
+        assertEquals(EpgReminder.idFor(bId, channel.id, futureProgram.startMs), stored.id)
+
+        vm.toggleReminder(channel, futureProgram)
+        advanceUntilIdle()
+        assertTrue(vm.ui.value.settings.reminders.isEmpty())
+    }
+
+    @Test
+    fun renameAndRefreshSavedListUpdateDraftAndTimestamp() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one" }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.onM3uUrlChange("http://example.com/list.m3u")
+        vm.onListNameChange("A")
+        vm.submit()
+        advanceUntilIdle()
+
+        val id = vm.ui.value.source.savedLists.single().id
+        val renamed = vm.renameSavedList(id, "Renamed")
+        advanceUntilIdle()
+        assertTrue(renamed.isSuccess)
+        assertEquals("Renamed", vm.ui.value.draft.listName)
+        assertEquals("Nume actualizat", vm.ui.value.draft.toast)
+
+        val dup = vm.renameSavedList(id, "")
+        advanceUntilIdle()
+        assertTrue(dup.isFailure)
+
+        // refresh non-current? make a second list
+        vm.onM3uUrlChange("http://example.com/list2.m3u")
+        vm.onListNameChange("B")
+        vm.submit()
+        advanceUntilIdle()
+        val idB = vm.ui.value.source.savedLists.first { it.name == "B" }.id
+        // ensure current is B; refresh A (non-current)
+        val res = vm.refreshSavedList(id)
+        advanceUntilIdle()
+        assertTrue(res.isSuccess)
+        assertTrue(vm.ui.value.settings.lastPlaylistRefreshByList[id]!! > 0L)
+        assertEquals("Listă actualizată", vm.ui.value.draft.toast)
+    }
+
+    @Test
+    fun deactivateSwitchesOrShowsLastActiveError() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one" }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.onM3uUrlChange("http://example.com/a.m3u")
+        vm.onListNameChange("A")
+        vm.submit()
+        advanceUntilIdle()
+        vm.onM3uUrlChange("http://example.com/b.m3u")
+        vm.onListNameChange("B")
+        vm.submit()
+        advanceUntilIdle()
+
+        val listB = vm.ui.value.source.savedLists.first { it.name == "B" }
+        vm.activateSavedList(listB.id)
+        advanceUntilIdle()
+
+        vm.deactivateSavedList(listB.id)
+        advanceUntilIdle()
+        assertEquals("A", vm.ui.value.source.savedLists.first { it.id == vm.ui.value.source.currentListId }.name)
+        assertEquals("A", vm.ui.value.draft.listName)
+        assertEquals("Provider dezactivat", vm.ui.value.draft.toast)
+
+        val currentA = vm.ui.value.source.currentListId!!
+        vm.deactivateSavedList(currentA)
+        advanceUntilIdle()
+        assertEquals(currentA, vm.ui.value.source.currentListId)
+        assertEquals("Trebuie să rămână cel puțin un provider activ.", vm.ui.value.draft.toast)
+    }
+
+    @Test
+    fun deleteSavedListCleansSettingsAndSwitchesDraft() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one" }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val store = InMemoryAppSettingsStore()
+        val vm = JarvisViewModel(repo, settingsStore = store)
+        advanceUntilIdle()
+
+        vm.onM3uUrlChange("http://example.com/a.m3u")
+        vm.onListNameChange("A")
+        vm.submit()
+        advanceUntilIdle()
+        vm.onM3uUrlChange("http://example.com/b.m3u")
+        vm.onListNameChange("B")
+        vm.submit()
+        advanceUntilIdle()
+
+        val listA = vm.ui.value.source.savedLists.first { it.name == "A" }
+        val listB = vm.ui.value.source.savedLists.first { it.name == "B" }
+        vm.activateSavedList(listB.id)
+        advanceUntilIdle()
+
+        // set settings for both
+        val srcA = listA.source.sourceId
+        val srcB = listB.source.sourceId
+        vm.updateSettings { s ->
+            s.copy(
+                groupSelections = mapOf(listA.id to GroupSelection(live = "GA"), listB.id to GroupSelection(live = "GB")),
+                lastPlaylistRefreshByList = mapOf(listA.id to 10L, listB.id to 20L),
+                lastEpgRefreshBySource = mapOf(srcA to 30L, srcB to 40L),
+                reminders = listOf(
+                    EpgReminder("rA", "c", "t", "g", 5000L, listId = listA.id),
+                    EpgReminder("rB", "c", "t", "g", 6000L, listId = listB.id),
+                ),
+            )
+        }
+        advanceUntilIdle()
+
+        vm.deleteSavedList(listA.id)
+        advanceUntilIdle()
+
+        val s = vm.ui.value.settings
+        assertFalse(s.groupSelections.containsKey(listA.id))
+        assertTrue(s.groupSelections.containsKey(listB.id))
+        assertFalse(s.lastPlaylistRefreshByList.containsKey(listA.id))
+        assertTrue(s.lastPlaylistRefreshByList.containsKey(listB.id))
+        assertFalse(s.lastEpgRefreshBySource.containsKey(srcA))
+        assertTrue(s.lastEpgRefreshBySource.containsKey(srcB))
+        assertTrue(s.reminders.none { it.listId == listA.id })
+        assertTrue(s.reminders.any { it.listId == listB.id })
+    }
+
+    @Test
+    fun selectProviderSwitchesDraftAndAutoRefreshesStaleProvider() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one\n#EXTINF:-1,Two\nhttp://example.com/two" }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val store = InMemoryAppSettingsStore(AppSettings(autoRefreshHours = 12))
+        val vm = JarvisViewModel(repo, settingsStore = store)
+        advanceUntilIdle()
+
+        // create two providers
+        vm.onM3uUrlChange("http://example.com/a.m3u")
+        vm.onListNameChange("A")
+        vm.submit()
+        advanceUntilIdle()
+        vm.onM3uUrlChange("http://example.com/b.m3u")
+        vm.onListNameChange("B")
+        vm.submit()
+        advanceUntilIdle()
+
+        val listA = vm.ui.value.source.savedLists.first { it.name == "A" }
+        val listB = vm.ui.value.source.savedLists.first { it.name == "B" }
+        // current B? submit last makes B current. ensure active both
+        // Make B current
+        vm.activateSavedList(listB.id)
+        advanceUntilIdle()
+
+        val callsBefore = m3u.calls.size
+        // init already refreshed B; timestamp B > 0
+        assertTrue(vm.ui.value.settings.lastPlaylistRefreshByList[listB.id]!! > 0L)
+
+        // set A stale/absent
+        vm.updateSettings { it.copy(lastPlaylistRefreshByList = it.lastPlaylistRefreshByList - listA.id) }
+        advanceUntilIdle()
+
+        vm.selectProvider(listA.id)
+        advanceUntilIdle()
+        assertEquals("A", vm.ui.value.draft.listName)
+        assertEquals(listA.id, vm.ui.value.source.currentListId)
+        assertTrue(vm.ui.value.settings.lastPlaylistRefreshByList[listA.id]!! > 0L)
+        assertTrue(m3u.calls.size > callsBefore)
+
+        // switch back to B with fresh timestamp does not fetch
+        val callsBefore2 = m3u.calls.size
+        vm.selectProvider(listB.id)
+        advanceUntilIdle()
+        // B timestamp fresh -> no fetch
+        assertTrue(m3u.calls.size == callsBefore2 || m3u.calls.size == callsBefore2)
+    }
+
+    @Test
+    fun restoreBackupMigratesLegacySettings() = runTest {
+        val source = SourceConfig.M3uUrl(
+            url = "http://example.com/list.m3u",
+            mac = null,
+            sourceId = "src-restore",
+        )
+        val channel = Channel(
+            id = "ch1",
+            name = "One",
+            url = "http://example.com/one",
+            group = "News",
+            kind = ChannelKind.LIVE,
+        )
+        val legacyReminder = EpgReminder("ch1|5000", "ch1", "One", "Film", 5000L)
+        val payload = BackupPayload(
+            formatVersion = 1,
+            source = source,
+            channels = listOf(channel),
+            favorites = setOf("ch1"),
+            settings = AppSettings(
+                liveGroup = "News",
+                lastPlaylistRefreshAtMs = 111L,
+                reminders = listOf(legacyReminder),
+            ),
+        )
+        val bytes = BackupCodec.encode(payload, "passphrase")
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val store = InMemoryAppSettingsStore()
+        val vm = JarvisViewModel(repo, settingsStore = store)
+        advanceUntilIdle()
+
+        val res = vm.restoreBackup(bytes, "passphrase")
+        advanceUntilIdle()
+        assertTrue(res.isSuccess)
+
+        val currentId = repo.state.value.currentListId!!
+        val sourceId = repo.state.value.source?.sourceId!!
+        val settings = store.load()
+        assertEquals("News", settings.groupSelections[currentId]?.live)
+        // reminder migrated
+        assertTrue(settings.reminders.any { it.listId == currentId })
     }
 }

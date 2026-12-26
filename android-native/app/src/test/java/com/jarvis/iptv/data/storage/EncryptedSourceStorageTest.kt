@@ -450,4 +450,65 @@ class EncryptedSourceStorageTest {
         storage.deleteListChannels("../evil")
         assertFalse(File(tempFolder.root.parentFile, "evil.enc").exists())
     }
+
+    @Test
+    fun activeAndPerProviderStateRoundTripEncrypted() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val activeListIds = setOf("list-a", "list-b")
+        val currentListId = "list-b"
+        val favorites = mapOf("list-a" to setOf("fav-a"))
+        val hiddenGroups = mapOf("list-a" to ProviderGroups(live = listOf("News")))
+        val hiddenChannels = mapOf("list-b" to setOf("chan-1"))
+
+        storage.saveActiveState(activeListIds, currentListId)
+        storage.saveFavoritesByList(favorites)
+        storage.saveHiddenGroupsByList(hiddenGroups)
+        storage.saveHiddenChannelsByList(hiddenChannels)
+
+        val loaded = newStorage(prefs = prefs).loadAll()
+
+        assertEquals(activeListIds, loaded.activeListIds)
+        assertEquals(currentListId, loaded.currentListId)
+        assertEquals(favorites, loaded.favoritesByList)
+        assertEquals(hiddenGroups, loaded.hiddenGroupsByList)
+        assertEquals(hiddenChannels, loaded.hiddenChannelsByList)
+
+        val rawPrefs = prefs.values.values.joinToString("\n")
+        assertFalse(rawPrefs.contains("fav-a"))
+        assertFalse(rawPrefs.contains("chan-1"))
+    }
+
+    @Test
+    fun legacyFavoritesAndHiddenGroupsStillReadable() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        storage.saveFavorites(setOf("old"))
+        storage.saveHiddenGroups(ProviderGroups(live = listOf("Old")))
+
+        val loaded = newStorage(prefs = prefs).loadAll()
+
+        assertEquals(setOf("old"), loaded.favorites)
+        assertEquals(ProviderGroups(live = listOf("Old")), loaded.hiddenGroups)
+        assertTrue(loaded.favoritesByList.isEmpty())
+        assertTrue(loaded.hiddenGroupsByList.isEmpty())
+        assertTrue(loaded.hiddenChannelsByList.isEmpty())
+        assertTrue(loaded.activeListIds.isEmpty())
+        assertNull(loaded.currentListId)
+    }
+
+    @Test
+    fun activeStateEmptyClearsKey() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        storage.saveActiveState(setOf("list-a"), "list-a")
+        assertTrue(prefs.values.containsKey("jarvis.active.state.v1"))
+
+        storage.saveActiveState(emptySet(), null)
+
+        val loaded = newStorage(prefs = prefs).loadAll()
+        assertTrue(loaded.activeListIds.isEmpty())
+        assertNull(loaded.currentListId)
+        assertFalse(prefs.values.containsKey("jarvis.active.state.v1"))
+    }
 }

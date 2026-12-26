@@ -36,6 +36,11 @@ data class BackupPayload(
     val history: List<WatchHistoryEntry> = emptyList(),
     val playbackPositions: List<PlaybackPositionEntry> = emptyList(),
     val settings: AppSettings? = null,
+    val activeListIds: Set<String> = emptySet(),
+    val currentListId: String? = null,
+    val favoritesByList: Map<String, Set<String>> = emptyMap(),
+    val hiddenGroupsByList: Map<String, ProviderGroups> = emptyMap(),
+    val hiddenChannelsByList: Map<String, Set<String>> = emptyMap(),
 )
 
 class BackupException(message: String) : Exception(message)

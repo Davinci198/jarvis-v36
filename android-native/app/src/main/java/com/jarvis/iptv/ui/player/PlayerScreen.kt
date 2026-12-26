@@ -103,7 +103,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.jarvis.iptv.data.epg.EpgState
+import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.seasonsForEpisodes
@@ -424,6 +424,8 @@ private fun PlayerContent(
     var pickerGroup by remember { mutableStateOf<String?>(null) }
     var pickerGroupsOpen by remember { mutableStateOf(false) }
     var pickerGroupIndex by remember { mutableIntStateOf(0) }
+    var pickerEpgFocused by remember { mutableStateOf(false) }
+    var pickerProgramIndex by remember { mutableIntStateOf(0) }
     var historyIndex by remember { mutableIntStateOf(0) }
     var showChannelBanner by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableStateOf(0) }
@@ -465,6 +467,9 @@ private fun PlayerContent(
     val pickerPreview = pickerChannels.getOrNull(
         pickerIndex.coerceIn(0, (pickerChannels.size - 1).coerceAtLeast(0)),
     )
+    val pickerPrograms = remember(pickerPreview?.id, uiState.epg.channelPrograms, now) {
+        PlayerChannels.selectablePrograms(uiState.epg.programsFor(pickerPreview), now)
+    }
     val playFocus = remember { FocusRequester() }
     val rootFocus = remember { FocusRequester() }
     val activity = remember(context) { context.findActivity() }
@@ -877,6 +882,16 @@ private fun PlayerContent(
             pickerListState.scrollToItem(target)
         }
     }
+    LaunchedEffect(pickerPreview?.id) {
+        pickerProgramIndex = 0
+    }
+    LaunchedEffect(pickerPrograms.size) {
+        if (pickerPrograms.isEmpty()) {
+            pickerProgramIndex = 0
+        } else {
+            pickerProgramIndex = pickerProgramIndex.coerceIn(0, pickerPrograms.lastIndex)
+        }
+    }
     LaunchedEffect(channelListOpen, pickerPreview?.id) {
         if (channelListOpen) pickerPreview?.let { viewModel.ensureEpg(it) }
     }
@@ -904,6 +919,7 @@ private fun PlayerContent(
             } else {
                 JarvisLog.i("PLAYER channel list close")
                 channelListOpen = false
+                pickerEpgFocused = false
             }
         } else if (seriesPanelOpen) {
             if (seriesPanelZoneEpisodes) {
@@ -1000,6 +1016,8 @@ private fun PlayerContent(
         val currentIndex = pickerChannels.indexOfFirst { it.id == channel.id }
         pickerIndex = if (currentIndex >= 0) currentIndex else 0
         pickerGroupsOpen = false
+        pickerEpgFocused = false
+        pickerProgramIndex = 0
         controlsVisible = false
         historyListOpen = false
         channelListOpen = true
@@ -1018,6 +1036,7 @@ private fun PlayerContent(
             else -> pickerProviderGroups.indexOf(mappedPreview).coerceAtLeast(0)
         }
         pickerGroupsOpen = true
+        pickerEpgFocused = false
         interactionTick += 1
         JarvisLog.i("PLAYER channel list groups open groups=${pickerProviderGroups.size} index=$pickerGroupIndex")
     }
@@ -1032,6 +1051,8 @@ private fun PlayerContent(
         val currentIndex = next.indexOfFirst { it.id == channel.id }
         pickerIndex = if (currentIndex >= 0) currentIndex else 0
         pickerGroupsOpen = false
+        pickerEpgFocused = false
+        pickerProgramIndex = 0
         interactionTick += 1
         JarvisLog.i("PLAYER channel list group=${group.take(80)} channels=${next.size} index=$pickerIndex")
     }
@@ -1083,6 +1104,7 @@ private fun PlayerContent(
         JarvisLog.i("PLAYER channel select id=${target.id} name=${target.name.take(80)}")
         channelListOpen = false
         pickerGroupsOpen = false
+        pickerEpgFocused = false
         historyListOpen = false
         seriesPanelOpen = false
         controlsVisible = false
@@ -1262,6 +1284,7 @@ private fun PlayerContent(
         if (entered) {
             isInPip = true
             channelListOpen = false
+            pickerEpgFocused = false
             historyListOpen = false
             controlsVisible = false
         } else {
@@ -1331,8 +1354,42 @@ private fun PlayerContent(
                                         JarvisLog.i("PLAYER channel list close")
                                         pickerGroupsOpen = false
                                         channelListOpen = false
+                                        pickerEpgFocused = false
                                     }
                                 }
+                            }
+                        } else if (pickerEpgFocused) {
+                            when {
+                                isUp -> {
+                                    if (pickerPrograms.isNotEmpty()) {
+                                        pickerProgramIndex = PlayerChannels.stepIndex(
+                                            pickerProgramIndex,
+                                            -1,
+                                            pickerPrograms.size,
+                                        )
+                                        interactionTick += 1
+                                    }
+                                }
+
+                                isDown -> {
+                                    if (pickerPrograms.isNotEmpty()) {
+                                        pickerProgramIndex = PlayerChannels.stepIndex(
+                                            pickerProgramIndex,
+                                            1,
+                                            pickerPrograms.size,
+                                        )
+                                        interactionTick += 1
+                                    }
+                                }
+
+                                isLeft -> {
+                                    pickerEpgFocused = false
+                                    interactionTick += 1
+                                }
+
+                                isRight -> { }
+
+                                isCenterKey -> { }
                             }
                         } else {
                             when {
@@ -1343,6 +1400,7 @@ private fun PlayerContent(
                                             -1,
                                             pickerChannels.size,
                                         )
+                                        pickerProgramIndex = 0
                                         interactionTick += 1
                                     }
                                 }
@@ -1354,6 +1412,7 @@ private fun PlayerContent(
                                             1,
                                             pickerChannels.size,
                                         )
+                                        pickerProgramIndex = 0
                                         interactionTick += 1
                                     }
                                 }
@@ -1370,12 +1429,21 @@ private fun PlayerContent(
                                     } else {
                                         JarvisLog.i("PLAYER channel list close")
                                         channelListOpen = false
+                                        pickerEpgFocused = false
                                     }
                                 }
 
                                 isRight -> {
-                                    JarvisLog.i("PLAYER channel list close")
-                                    channelListOpen = false
+                                    val preview = pickerChannels.getOrNull(pickerIndex)
+                                    if (preview?.kind == ChannelKind.LIVE) {
+                                        pickerProgramIndex = 0
+                                        pickerEpgFocused = true
+                                        interactionTick += 1
+                                    } else {
+                                        JarvisLog.i("PLAYER channel list close")
+                                        channelListOpen = false
+                                        pickerEpgFocused = false
+                                    }
                                 }
                             }
                         }
@@ -2156,7 +2224,16 @@ private fun PlayerContent(
                     currentChannelId = channel.id,
                     listState = pickerListState,
                     seasonNumber = channel.seasonNumber.takeIf { isSeriesEpisode },
-                    epg = uiState.epg,
+                    programs = pickerPrograms,
+                    programsLoading = uiState.epg.isLoadingFor(pickerPreview),
+                    programsFocused = pickerEpgFocused,
+                    selectedProgramIndex = pickerProgramIndex,
+                    programsEnabled = channel.kind == ChannelKind.LIVE,
+                    onProgramTap = { idx ->
+                        pickerProgramIndex = idx
+                        pickerEpgFocused = true
+                        interactionTick += 1
+                    },
                     groups = if (canBrowsePickerGroups) pickerProviderGroups else emptyList(),
                     groupCounts = pickerGroupCounts,
                     activeGroup = pickerGroup,
@@ -2671,7 +2748,12 @@ private fun ChannelPickerPanel(
     currentChannelId: String?,
     listState: LazyListState,
     seasonNumber: Int? = null,
-    epg: EpgState = EpgState(),
+    programs: List<EpgProgram> = emptyList(),
+    programsLoading: Boolean = false,
+    programsFocused: Boolean = false,
+    selectedProgramIndex: Int = 0,
+    programsEnabled: Boolean = false,
+    onProgramTap: (Int) -> Unit = {},
     groups: List<String> = emptyList(),
     groupCounts: Map<String, Int> = emptyMap(),
     activeGroup: String? = null,
@@ -2683,8 +2765,8 @@ private fun ChannelPickerPanel(
     val previewChannel = channels.getOrNull(
         selectedIndex.coerceIn(0, (channels.size - 1).coerceAtLeast(0)),
     )
-    val previewPrograms = epg.programsFor(previewChannel)
-    val previewLoading = epg.isLoadingFor(previewChannel)
+    val previewPrograms = programs
+    val previewLoading = programsLoading
     val now = rememberClockMillis()
     val uncategorizedLabel = stringResource(R.string.player_uncategorized)
     val nowLabel = stringResource(R.string.player_now)
@@ -2696,6 +2778,8 @@ private fun ChannelPickerPanel(
     val groupsLabel = stringResource(R.string.player_groups_label)
     val groupsHintFormat = stringResource(R.string.player_picker_groups_hint)
     val channelsGroupsHintFormat = stringResource(R.string.player_picker_channels_hint_groups)
+    val programsHintFormat = stringResource(R.string.player_picker_programs_hint)
+    val epgLoadingLabel = stringResource(R.string.player_epg_loading)
     val widePanel = LocalConfiguration.current.screenWidthDp >= 720
     val showGroupsColumn = groupsOpen && groups.isNotEmpty()
     val groupListState = rememberLazyListState()
@@ -2705,18 +2789,25 @@ private fun ChannelPickerPanel(
             groupListState.scrollToItem(target)
         }
     }
+    val programListState = rememberLazyListState()
+    LaunchedEffect(programsFocused, selectedProgramIndex, programs.size) {
+        if (programs.isNotEmpty()) {
+            val target = (selectedProgramIndex.coerceIn(0, programs.lastIndex) - 2).coerceAtLeast(0)
+            programListState.scrollToItem(target)
+        }
+    }
     Row(
         modifier = modifier
             .fillMaxHeight()
-            .widthIn(max = if (showGroupsColumn) 1180.dp else 860.dp)
-            .fillMaxWidth(if (showGroupsColumn) 0.98f else 0.94f)
+            .widthIn(max = if (showGroupsColumn) 1200.dp else 900.dp)
+            .fillMaxWidth(if (showGroupsColumn) 0.98f else 0.96f)
             .background(ImColors.Panel)
             .border(1.dp, ImColors.Accent.copy(alpha = 0.7f)),
     ) {
         if (showGroupsColumn) {
             Column(
                 modifier = Modifier
-                    .weight(if (widePanel) 0.62f else 1f)
+                    .weight(if (widePanel) 0.55f else 1f)
                     .fillMaxHeight()
                     .background(ImColors.Bg.copy(alpha = 0.55f))
                     .padding(vertical = 12.dp),
@@ -2816,7 +2907,7 @@ private fun ChannelPickerPanel(
         if (!showGroupsColumn || widePanel) {
         Column(
             modifier = Modifier
-                .weight(1.45f)
+                .weight(1f)
                 .fillMaxHeight()
                 .padding(vertical = 12.dp),
         ) {
@@ -2833,6 +2924,7 @@ private fun ChannelPickerPanel(
                     text = when {
                         seasonNumber != null -> stringResource(R.string.player_picker_episodes_hint, channels.size)
                         groups.isNotEmpty() -> String.format(channelsGroupsHintFormat, channels.size)
+                        programsEnabled -> String.format(stringResource(R.string.player_picker_channels_hint_programs), channels.size)
                         else -> stringResource(R.string.player_picker_channels_hint, channels.size)
                     },
                     color = ImColors.TextDim,
@@ -2929,7 +3021,7 @@ private fun ChannelPickerPanel(
         )
         Column(
             modifier = Modifier
-                .weight(1f)
+                .weight(1.3f)
                 .fillMaxHeight()
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -2938,8 +3030,15 @@ private fun ChannelPickerPanel(
                 text = if (seasonNumber != null) stringResource(R.string.player_episode_label) else stringResource(R.string.player_program_label),
                 color = ImColors.Accent,
                 fontFamily = FontFamily.SansSerif,
-                fontSize = 13.sp,
-                letterSpacing = 1.5.sp,
+                fontSize = 16.sp,
+                letterSpacing = 2.sp,
+            )
+            Text(
+                text = String.format(programsHintFormat, programs.size),
+                color = ImColors.TextDim,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
+                letterSpacing = 0.5.sp,
             )
             Row(
                 modifier = Modifier
@@ -3033,45 +3132,48 @@ private fun ChannelPickerPanel(
                         .height(1.dp)
                         .background(ImColors.Outline),
                 )
-                Text(
-                    text = "EPG",
-                    color = ImColors.AccentDim,
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 11.sp,
-                    letterSpacing = 1.5.sp,
+                val selectedProgram = programs.getOrNull(
+                    selectedProgramIndex.coerceIn(0, (programs.size - 1).coerceAtLeast(0)),
                 )
-                Text(
-                    text = TvGuideState.epgCellText(item, previewPrograms, now, previewLoading),
-                    color = ImColors.Text,
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 11.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val currentDescription = TvGuideState.currentProgram(previewPrograms, now)
-                    ?.description
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
-                if (currentDescription != null) {
+                if (selectedProgram != null) {
+                    val isCurrent = now >= selectedProgram.startMs && now < selectedProgram.endMs
                     Text(
-                        text = currentDescription,
-                        color = ImColors.TextDim,
+                        text = TvGuideState.formatRange(selectedProgram),
+                        color = ImColors.Accent,
                         fontFamily = FontFamily.SansSerif,
-                        fontSize = 10.sp,
-                        lineHeight = 14.sp,
-                        maxLines = 3,
+                        fontSize = 15.sp,
+                        letterSpacing = 0.5.sp,
+                    )
+                    if (isCurrent) {
+                        Text(
+                            text = nowLabel,
+                            color = ImColors.Amber,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 12.sp,
+                            letterSpacing = 1.sp,
+                        )
+                    }
+                    Text(
+                        text = selectedProgram.title,
+                        color = ImColors.Text,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-                TvGuideState.epgNextText(previewPrograms, now)?.let { nextText ->
-                    Text(
-                        text = nextText,
-                        color = ImColors.AccentDim,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val desc = selectedProgram.description?.trim()?.takeIf { it.isNotEmpty() }
+                    if (desc != null) {
+                        Text(
+                            text = desc,
+                            color = ImColors.TextDim,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 if (item.id == currentChannelId) {
                     Text(
@@ -3081,14 +3183,79 @@ private fun ChannelPickerPanel(
                         fontSize = 9.sp,
                         letterSpacing = 0.5.sp,
                     )
-                } else if (previewPrograms.isEmpty() && !previewLoading) {
+                }
+            }
+            if (programsEnabled) {
+                if (programs.isEmpty()) {
                     Text(
-                        text = noEpgInfoLabel,
+                        text = if (programsLoading) epgLoadingLabel else noEpgInfoLabel,
                         color = ImColors.TextMuted,
                         fontFamily = FontFamily.SansSerif,
-                        fontSize = 9.sp,
-                        lineHeight = 13.sp,
+                        fontSize = 13.sp,
+                        lineHeight = 17.sp,
                     )
+                } else {
+                    LazyColumn(
+                        state = programListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(vertical = 6.dp),
+                    ) {
+                        itemsIndexed(programs, key = { _, p -> "${p.startMs}-${p.title}" }) { index, program ->
+                            val selected = index == selectedProgramIndex.coerceIn(0, programs.lastIndex)
+                            val isCurrent = now >= program.startMs && now < program.endMs
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(
+                                        if (selected) ImColors.Accent.copy(alpha = if (programsFocused) 0.28f else 0.20f)
+                                        else Color.Transparent,
+                                    )
+                                    .border(
+                                        1.dp,
+                                        when {
+                                            selected && programsFocused -> ImColors.Text
+                                            selected -> ImColors.Accent
+                                            else -> Color.Transparent
+                                        },
+                                        RoundedCornerShape(6.dp),
+                                    )
+                                    .clickable { onProgramTap(index) }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = TvGuideState.formatClock(program.startMs),
+                                    color = if (selected) ImColors.Accent else ImColors.TextDim,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 15.sp,
+                                    modifier = Modifier.width(52.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = program.title,
+                                        color = if (selected) ImColors.Accent else ImColors.Text,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (isCurrent) {
+                                        Text(
+                                            text = nowLabel,
+                                            color = ImColors.Amber,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 11.sp,
+                                            letterSpacing = 1.sp,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

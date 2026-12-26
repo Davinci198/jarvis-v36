@@ -35,7 +35,10 @@
     <string name="player_season_number">SEASON %1$d</string>
     <string name="player_groups_label">GROUPS</string>
     <string name="player_picker_groups_hint">%1$d groups · ↑↓ select · OK filter · → channels</string>
-    <string name="player_picker_channels_hint_groups">%1$d channels · ↑↓ select · OK play · ← groups · → close</string>
+    <string name="player_picker_channels_hint_groups">%1$d channels · ↑↓ select · OK play · ← groups · → programs</string>
+    <string name="player_picker_channels_hint_programs">%1$d channels · ↑↓ select · OK play · ← close · → programs</string>
+    <string name="player_picker_programs_hint">%1$d programs · ↑↓ select · ← channels · Back close</string>
+    <string name="player_epg_loading">Loading EPG...</string>
     <string name="player_picker_episodes_hint">%1$d episodes · ↑↓ select · OK play · ← close</string>
     <string name="player_picker_channels_hint">%1$d channels · ↑↓ select · OK play · ← close</string>
     <string name="player_season_episode">SEASON %1$d · EPISODE %2$d</string>

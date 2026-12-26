@@ -1,6 +1,7 @@
 package com.jarvis.iptv.ui.player
 
 import android.view.KeyEvent
+import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.SeriesEpisode
@@ -203,5 +204,24 @@ class PlayerChannelsTest {
                 seriesEpisodes = listOf(otherSeason),
             ),
         )
+    }
+
+    @Test
+    fun selectableProgramsExcludesEndedKeepsCurrentAndUpcomingSorted() {
+        val now = 1000L
+        val ended = EpgProgram(startMs = 0, endMs = 500, title = "Ended")
+        val current = EpgProgram(startMs = 800, endMs = 1200, title = "Current")
+        val upcoming = EpgProgram(startMs = 1300, endMs = 1500, title = "Upcoming")
+        assertEquals(
+            listOf(current, upcoming),
+            PlayerChannels.selectablePrograms(listOf(upcoming, ended, current), now),
+        )
+    }
+
+    @Test
+    fun selectableProgramsEmptyWhenNoneFuture() {
+        val now = 1000L
+        val ended = EpgProgram(startMs = 0, endMs = 500, title = "Ended")
+        assertEquals(emptyList<EpgProgram>(), PlayerChannels.selectablePrograms(listOf(ended), now))
     }
 }

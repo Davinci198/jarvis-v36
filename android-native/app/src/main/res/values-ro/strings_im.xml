@@ -98,6 +98,12 @@
     <string name="im_list_active">ACTIVĂ</string>
     <string name="im_activate">Activează</string>
     <string name="im_delete">Șterge</string>
+    <string name="im_deactivate">Dezactivează</string>
+    <string name="im_modify">Modifică</string>
+    <string name="im_modify_list_title">Modifică lista</string>
+    <string name="im_provider_name_label">Nume provider</string>
+    <string name="im_save_name">Salvează numele</string>
+    <string name="im_refresh_list">Actualizează lista</string>
     <string name="im_cache_empty">Nicio sursă activă.</string>
     <string name="im_cache_total">Total</string>
     <string name="im_cache_live">Live</string>

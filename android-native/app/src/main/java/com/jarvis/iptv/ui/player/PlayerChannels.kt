@@ -1,5 +1,6 @@
 package com.jarvis.iptv.ui.player
 
+import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.SeriesEpisode
@@ -50,4 +51,7 @@ internal object PlayerChannels {
         val base = currentIndex.coerceIn(0, size - 1)
         return ((base + delta) % size + size) % size
     }
+
+    fun selectablePrograms(programs: List<EpgProgram>, nowMs: Long): List<EpgProgram> =
+        programs.filter { it.endMs > nowMs }.sortedBy { it.startMs }
 }

@@ -36,6 +36,12 @@ class BackupCodecTest {
             channelCount = 1,
         )
         return BackupPayload(
+            formatVersion = 2,
+            activeListIds = setOf("list-1"),
+            currentListId = "list-1",
+            favoritesByList = mapOf("list-1" to setOf("live-1")),
+            hiddenGroupsByList = mapOf("list-1" to ProviderGroups(vod = listOf("Adult"))),
+            hiddenChannelsByList = mapOf("list-1" to setOf("hidden-1")),
             createdAtMs = 42L,
             source = source,
             channels = listOf(channel),
@@ -56,10 +62,11 @@ class BackupCodecTest {
                     name = "One",
                     kind = ChannelKind.LIVE,
                     group = "News",
+                    listId = "list-1",
                 ),
             ),
             playbackPositions = listOf(
-                PlaybackPositionEntry(channelId = "vod-1", positionMs = 1200L, updatedAt = 99L),
+                PlaybackPositionEntry(channelId = "vod-1", positionMs = 1200L, updatedAt = 99L, listId = "list-1"),
             ),
             settings = AppSettings(
                 bufferMs = 60_000,
@@ -73,6 +80,19 @@ class BackupCodecTest {
                 autoRefreshHours = 12,
                 parentalLockEnabled = true,
                 parentalPinHash = "abc",
+                groupSelections = mapOf("list-1" to com.jarvis.iptv.data.settings.GroupSelection(live = "News")),
+                lastPlaylistRefreshByList = mapOf("list-1" to 5L),
+                lastEpgRefreshBySource = mapOf("xtream-1" to 7L),
+                reminders = listOf(
+                    com.jarvis.iptv.data.settings.EpgReminder(
+                        id = "r1",
+                        channelId = "live-1",
+                        channelName = "One",
+                        programTitle = "Show",
+                        startMs = 200L,
+                        listId = "list-1",
+                    ),
+                ),
             ),
         )
     }
@@ -111,5 +131,58 @@ class BackupCodecTest {
         assertThrows(BackupException::class.java) {
             BackupCodec.encode(samplePayload(), "abc")
         }
+    }
+
+    @Test
+    fun v1PayloadStillDecodes() {
+        val source = SourceConfig.Xtream(
+            host = "http://example.test:8080",
+            username = "u",
+            password = "p",
+            sourceId = "xtream-1",
+        )
+        val channel = Channel(
+            id = "live-1",
+            name = "One",
+            url = "http://example.test/live/1.m3u8",
+            kind = ChannelKind.LIVE,
+            group = "News",
+        )
+        val list = SavedList(
+            id = "list-1",
+            name = "Main",
+            source = source,
+            channelCount = 1,
+        )
+        val payload = BackupPayload(
+            formatVersion = 1,
+            source = source,
+            channels = listOf(channel),
+            favorites = setOf("live-1"),
+            hiddenGroups = ProviderGroups(vod = listOf("Adult")),
+            savedLists = listOf(
+                BackupListEntry(
+                    list = list,
+                    channels = listOf(channel),
+                    groups = ProviderGroups(live = listOf("News")),
+                ),
+            ),
+            history = listOf(
+                WatchHistoryEntry(
+                    channelId = "live-1",
+                    watchedAt = 100L,
+                    name = "One",
+                    kind = ChannelKind.LIVE,
+                    group = "News",
+                ),
+            ),
+            playbackPositions = listOf(
+                PlaybackPositionEntry(channelId = "vod-1", positionMs = 1200L, updatedAt = 99L),
+            ),
+        )
+        val bytes = BackupCodec.encode(payload, "secret123")
+        val decoded = BackupCodec.decode(bytes, "secret123")
+        assertEquals(payload, decoded)
+        assertEquals(1, decoded.formatVersion)
     }
 }

@@ -27,11 +27,20 @@ data class EpgReminder(
     val channelName: String,
     val programTitle: String,
     val startMs: Long,
+    val listId: String? = null,
 ) {
     companion object {
-        fun idFor(channelId: String, startMs: Long): String = "$channelId|$startMs"
+        fun idFor(listId: String?, channelId: String, startMs: Long): String =
+            "${listId.orEmpty()}|$channelId|$startMs"
     }
 }
+
+@Serializable
+data class GroupSelection(
+    val live: String = "",
+    val movies: String = "",
+    val series: String = "",
+)
 
 @Serializable
 data class AppSettings(
@@ -49,6 +58,9 @@ data class AppSettings(
     val parentalLockEnabled: Boolean = false,
     val parentalPinHash: String? = null,
     val reminders: List<EpgReminder> = emptyList(),
+    val groupSelections: Map<String, GroupSelection> = emptyMap(),
+    val lastPlaylistRefreshByList: Map<String, Long> = emptyMap(),
+    val lastEpgRefreshBySource: Map<String, Long> = emptyMap(),
 ) {
     val videoAspect: VideoAspect
         get() = VideoAspect.fromKey(aspectMode)
@@ -66,8 +78,109 @@ data class AppSettings(
         return copy(reminders = next)
     }
 
-    fun hasReminder(channelId: String, startMs: Long): Boolean =
-        reminders.any { it.id == EpgReminder.idFor(channelId, startMs) }
+    fun hasReminder(listId: String?, channelId: String, startMs: Long): Boolean =
+        reminders.any { it.id == EpgReminder.idFor(listId, channelId, startMs) }
+
+    fun remindersFor(listId: String?): List<EpgReminder> =
+        reminders.filter { it.listId == listId }
+
+    fun groupSelectionFor(listId: String?): GroupSelection =
+        (if (listId == null) null else groupSelections[listId]) ?: if (groupSelections.isEmpty()) {
+            GroupSelection(liveGroup, moviesGroup, seriesGroup)
+        } else {
+            GroupSelection()
+        }
+
+    fun withGroupSelection(listId: String?, selection: GroupSelection): AppSettings =
+        if (listId == null) {
+            copy(liveGroup = selection.live, moviesGroup = selection.movies, seriesGroup = selection.series)
+        } else {
+            copy(groupSelections = groupSelections + (listId to selection))
+        }
+
+    fun lastPlaylistRefreshFor(listId: String?): Long {
+        val value = if (listId == null) null else lastPlaylistRefreshByList[listId]
+        return value ?: if (lastPlaylistRefreshByList.isEmpty()) lastPlaylistRefreshAtMs else 0L
+    }
+
+    fun lastEpgRefreshFor(sourceId: String?): Long {
+        val value = if (sourceId == null) null else lastEpgRefreshBySource[sourceId]
+        return value ?: if (lastEpgRefreshBySource.isEmpty()) lastEpgRefreshAtMs else 0L
+    }
+
+    fun migrateForProvider(listId: String?, sourceId: String?): AppSettings {
+        var result = this
+        var changed = false
+        if (listId != null) {
+            if (listId !in groupSelections && groupSelections.isEmpty()) {
+                val sel = GroupSelection(liveGroup, moviesGroup, seriesGroup)
+                if (sel != GroupSelection()) {
+                    result = result.copy(groupSelections = result.groupSelections + (listId to sel))
+                    changed = true
+                }
+            }
+            if (listId !in lastPlaylistRefreshByList && lastPlaylistRefreshByList.isEmpty() && lastPlaylistRefreshAtMs > 0L) {
+                result = result.copy(lastPlaylistRefreshByList = result.lastPlaylistRefreshByList + (listId to lastPlaylistRefreshAtMs))
+                changed = true
+            }
+            if (reminders.any { it.listId == null }) {
+                val merged = mutableListOf<EpgReminder>()
+                val posById = mutableMapOf<String, Int>()
+                val legacyById = mutableMapOf<String, Boolean>()
+                reminders.forEach { r ->
+                    val legacy = r.listId == null
+                    val newReminder = if (legacy) {
+                        r.copy(listId = listId, id = EpgReminder.idFor(listId, r.channelId, r.startMs))
+                    } else {
+                        r
+                    }
+                    val idx = posById[newReminder.id]
+                    if (idx == null) {
+                        posById[newReminder.id] = merged.size
+                        legacyById[newReminder.id] = legacy
+                        merged.add(newReminder)
+                    } else if (legacyById[newReminder.id] == true && !legacy) {
+                        // Prefer the already provider-scoped reminder on id collision.
+                        merged[idx] = newReminder
+                        legacyById[newReminder.id] = false
+                    }
+                }
+                if (merged != reminders) {
+                    result = result.copy(reminders = merged)
+                    changed = true
+                }
+            }
+        }
+        if (sourceId != null) {
+            if (sourceId !in lastEpgRefreshBySource && lastEpgRefreshBySource.isEmpty() && lastEpgRefreshAtMs > 0L) {
+                result = result.copy(lastEpgRefreshBySource = result.lastEpgRefreshBySource + (sourceId to lastEpgRefreshAtMs))
+                changed = true
+            }
+        }
+        return if (changed) result else this
+    }
+
+    fun withoutProvider(listId: String?, sourceId: String?): AppSettings {
+        val gs = if (listId == null) groupSelections else groupSelections - listId
+        val pl = if (listId == null) lastPlaylistRefreshByList else lastPlaylistRefreshByList - listId
+        val es = if (sourceId == null) lastEpgRefreshBySource else lastEpgRefreshBySource - sourceId
+        val newReminders = reminders.filterNot { it.listId == listId }
+        return copy(
+            groupSelections = gs,
+            lastPlaylistRefreshByList = pl,
+            lastEpgRefreshBySource = es,
+            reminders = newReminders,
+        )
+    }
+
+    fun retainProviders(listIds: Set<String>, sourceIds: Set<String>): AppSettings {
+        return copy(
+            groupSelections = groupSelections.filterKeys { it in listIds },
+            lastPlaylistRefreshByList = lastPlaylistRefreshByList.filterKeys { it in listIds },
+            lastEpgRefreshBySource = lastEpgRefreshBySource.filterKeys { it in sourceIds },
+            reminders = reminders.filter { it.listId != null && it.listId in listIds },
+        )
+    }
 
     companion object {
         const val DEFAULT_BUFFER_MS = 30_000
