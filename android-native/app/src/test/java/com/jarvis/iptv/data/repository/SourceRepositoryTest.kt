@@ -1891,6 +1891,8 @@ class SourceRepositoryTest {
                 hiddenChannelsByList = mapOf("list-a" to setOf("a-hidden"), "list-b" to setOf("b-hidden")),
             ),
         )
+        storage.listFiles["list-a"] = StoredChannels(listOf(channel("a-ch", "A")), ProviderGroups())
+        storage.listFiles["list-b"] = StoredChannels(listOf(channel("b-ch", "B")), ProviderGroups())
         val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
         repo.hydrate()
 
