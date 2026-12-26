@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.PlaybackTarget
 import com.jarvis.iptv.data.model.SeriesEpisode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -223,5 +224,107 @@ class PlayerChannelsTest {
         val now = 1000L
         val ended = EpgProgram(startMs = 0, endMs = 500, title = "Ended")
         assertEquals(emptyList<EpgProgram>(), PlayerChannels.selectablePrograms(listOf(ended), now))
+    }
+
+    @Test
+    fun forPlayerExcludesHiddenChannelsAndEpisodesOfHiddenSeries() {
+        val pro = channel("1", "ProTV", group = "News")
+        val hiddenLive = channel("2", "Hidden", group = "News")
+        val otherLive = channel("3", "Other", group = "News")
+        val series = channel("series-7", "Show", kind = ChannelKind.SERIES)
+        fun episode(number: Int) = SeriesEpisode(
+            seasonNumber = 1,
+            episodeNumber = number,
+            channel = Channel(
+                id = "series-7-s1-e$number",
+                name = "Show · S01E0$number",
+                kind = ChannelKind.SERIES,
+                seriesId = "7",
+                seasonNumber = 1,
+                episodeNumber = number,
+            ),
+        )
+        val ep1 = episode(1)
+        val ep2 = episode(2)
+
+        assertEquals(
+            listOf(pro, otherLive),
+            PlayerChannels.forPlayer(
+                allChannels = listOf(pro, hiddenLive, otherLive),
+                favorites = emptySet(),
+                activeChannel = pro,
+                activeTabKind = ChannelKind.LIVE,
+                isFavoritesTab = false,
+                activeGroup = "ALL",
+                hiddenChannelIds = setOf(hiddenLive.id),
+            ),
+        )
+        assertEquals(
+            listOf(series),
+            PlayerChannels.forPlayer(
+                allChannels = listOf(series, hiddenLive),
+                favorites = emptySet(),
+                activeChannel = series,
+                activeTabKind = ChannelKind.SERIES,
+                isFavoritesTab = false,
+                activeGroup = "ALL",
+                hiddenChannelIds = setOf(hiddenLive.id),
+            ),
+        )
+        assertEquals(
+            listOf(ep1.channel),
+            PlayerChannels.forPlayer(
+                allChannels = listOf(series),
+                favorites = emptySet(),
+                activeChannel = ep1.channel,
+                activeTabKind = ChannelKind.SERIES,
+                isFavoritesTab = false,
+                activeGroup = "ALL",
+                seriesEpisodes = listOf(ep1, ep2),
+                hiddenChannelIds = setOf("series-7-s1-e2"),
+            ),
+        )
+        // Hiding the parent series removes all its episodes.
+        assertEquals(
+            listOf(ep1.channel),
+            PlayerChannels.forPlayer(
+                allChannels = listOf(series),
+                favorites = emptySet(),
+                activeChannel = ep1.channel,
+                activeTabKind = ChannelKind.SERIES,
+                isFavoritesTab = false,
+                activeGroup = "ALL",
+                seriesEpisodes = listOf(ep1, ep2),
+                hiddenChannelIds = setOf("series-7"),
+            ),
+        )
+    }
+
+    @Test
+    fun sameTargetDistinguishesProvidersByListIdAndTreatsNullAsWildcard() {
+        val a = PlaybackTarget("list-a", channel("1", "One"))
+        val aOther = PlaybackTarget("list-b", channel("1", "One B"))
+        val legacy = PlaybackTarget(null, channel("1", "One"))
+
+        assertTrue(PlayerChannels.sameTarget(a, PlaybackTarget("list-a", channel("1", "Renamed"))))
+        assertFalse(PlayerChannels.sameTarget(a, aOther))
+        assertTrue(PlayerChannels.sameTarget(legacy, a))
+        assertTrue(PlayerChannels.sameTarget(a, PlaybackTarget(null, channel("1", "One"))))
+        assertFalse(PlayerChannels.sameTarget(a, PlaybackTarget("list-a", channel("2", "Two"))))
+    }
+
+    @Test
+    fun targetIndexUsesCompositeIdentityAndKeepsDuplicateIdsApart() {
+        val targets = listOf(
+            PlaybackTarget("list-a", channel("1", "A1")),
+            PlaybackTarget("list-b", channel("1", "B1")),
+            PlaybackTarget("list-a", channel("2", "A2")),
+        )
+        assertEquals(0, PlayerChannels.targetIndex(targets, "list-a", "1"))
+        assertEquals(1, PlayerChannels.targetIndex(targets, "list-b", "1"))
+        assertEquals(-1, PlayerChannels.targetIndex(targets, "list-c", "1"))
+        assertEquals(2, PlayerChannels.targetIndex(targets, PlaybackTarget("list-a", channel("2", "X"))))
+        // A null listId matches the first channel with that id.
+        assertEquals(0, PlayerChannels.targetIndex(targets, null, "1"))
     }
 }

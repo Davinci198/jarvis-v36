@@ -109,7 +109,7 @@ internal fun HistoryPanel(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(vertical = 6.dp),
             ) {
-                itemsIndexed(channels, key = { _, item -> item.id }) { index, item ->
+                itemsIndexed(channels, key = { index, item -> "$index|${item.id}" }) { index, item ->
                     val selected = index == selectedIndex
                     val current = item.id == currentChannelId
                     Row(

@@ -14,6 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -27,18 +28,34 @@ import com.jarvis.iptv.R
 import com.jarvis.iptv.data.epg.EpgReminderScheduler
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelRef
+import com.jarvis.iptv.data.model.PlaybackTarget
+import com.jarvis.iptv.data.model.ResolvedCategoryEntry
 import com.jarvis.iptv.data.settings.ParentalControl
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.channels.ChannelFilters
 import com.jarvis.iptv.ui.player.PlayerChannels
 import com.jarvis.iptv.ui.player.PlayerScreen
+import com.jarvis.iptv.util.AppMessages
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val TOAST_MS = 2600L
+
+private enum class CategoryNameMode { CREATE, RENAME }
+
+private data class CategoryNameRequest(
+    val mode: CategoryNameMode,
+    val initialName: String = "",
+    val categoryId: String? = null,
+    val initialRef: ChannelRef? = null,
+    val resumeMenu: ChannelMenuTarget? = null,
+)
 
 @Composable
 fun ImApp(viewModel: JarvisViewModel) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     var routeName by rememberSaveable { mutableStateOf(ImRoute.LIVE.name) }
     val route = ImRoute.entries.firstOrNull { it.name == routeName } ?: ImRoute.LIVE
     val currentSelection = ui.settings.groupSelectionFor(ui.source.currentListId)
@@ -55,6 +72,13 @@ fun ImApp(viewModel: JarvisViewModel) {
     var playerOpen by rememberSaveable { mutableStateOf(false) }
     var settingsUnlocked by rememberSaveable { mutableStateOf(false) }
     var settingsPinOpen by rememberSaveable { mutableStateOf(false) }
+    var selectedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var categoryReturnRouteName by rememberSaveable { mutableStateOf(ImRoute.LIVE.name) }
+    var categoryManageOpen by rememberSaveable { mutableStateOf(false) }
+    var categoryNameRequest by remember { mutableStateOf<CategoryNameRequest?>(null) }
+    var categoryNameError by remember { mutableStateOf<String?>(null) }
+    var channelMenuTarget by remember { mutableStateOf<ChannelMenuTarget?>(null) }
+    var channelMenuStage by remember { mutableStateOf(ImChannelMenuStage.MENU) }
     val appContext = LocalContext.current
 
     val showingPlayer = playerOpen && ui.activeChannel != null
@@ -65,25 +89,46 @@ fun ImApp(viewModel: JarvisViewModel) {
         else -> null
     }
     val isFavoritesRoute = route == ImRoute.FAVORITES
-    val playerZapChannels = remember(
+    val playerScopeCategoryId = if (route == ImRoute.CATEGORY) selectedCategoryId else null
+    val playerZapTargets = remember(
         ui.source.channels,
         ui.source.favorites,
+        ui.source.hiddenChannelIds,
         ui.activeChannel,
         ui.activeSeriesEpisodes,
         routeKind,
         isFavoritesRoute,
         activeGroup,
+        ui.activeListId,
+        route,
+        selectedCategoryId,
+        ui.resolvedCategories,
     ) {
-        val active = ui.activeChannel ?: return@remember emptyList<Channel>()
-        PlayerChannels.forPlayer(
-            allChannels = ui.source.channels,
-            favorites = ui.source.favorites,
-            activeChannel = active,
-            activeTabKind = routeKind,
-            isFavoritesTab = isFavoritesRoute,
-            activeGroup = activeGroup,
-            seriesEpisodes = ui.activeSeriesEpisodes,
-        )
+        val active = ui.activeChannel ?: return@remember emptyList<PlaybackTarget>()
+        if (route == ImRoute.CATEGORY) {
+            ui.resolvedCategories.firstOrNull { it.id == selectedCategoryId }
+                ?.entries
+                ?.mapNotNull { entry ->
+                    val entryChannel = entry.channel
+                    if (entry.providerActive && entryChannel != null) {
+                        PlaybackTarget(entry.listId, entryChannel)
+                    } else {
+                        null
+                    }
+                }
+                .orEmpty()
+        } else {
+            PlayerChannels.forPlayer(
+                allChannels = ui.source.channels,
+                favorites = ui.source.favorites,
+                activeChannel = active,
+                activeTabKind = routeKind,
+                isFavoritesTab = isFavoritesRoute,
+                activeGroup = activeGroup,
+                seriesEpisodes = ui.activeSeriesEpisodes,
+                hiddenChannelIds = ui.source.hiddenChannelIds,
+            ).map { PlaybackTarget(ui.activeListId, it) }
+        }
     }
     val playlistName = ui.draft.listName.trim().ifEmpty {
         ui.source.savedLists.firstOrNull { it.id == ui.source.currentListId }?.name
@@ -95,8 +140,23 @@ fun ImApp(viewModel: JarvisViewModel) {
     LaunchedEffect(playerOpen, ui.activeChannel) {
         if (playerOpen && ui.activeChannel == null) playerOpen = false
     }
+    LaunchedEffect(route, selectedCategoryId, ui.source.customCategories, ui.source.hydrated) {
+        if (route == ImRoute.CATEGORY && ui.source.hydrated) {
+            val categoryId = selectedCategoryId
+            if (categoryId == null || ui.source.customCategories.none { it.id == categoryId }) {
+                selectedCategoryId = null
+                val backRoute = ImRoute.entries.firstOrNull { it.name == categoryReturnRouteName }
+                    ?.takeIf { it != ImRoute.CATEGORY }
+                    ?: ImRoute.LIVE
+                routeName = backRoute.name
+            }
+        }
+    }
     LaunchedEffect(ui.settings.reminders) {
         EpgReminderScheduler.sync(appContext, ui.settings.reminders)
+    }
+    LaunchedEffect(categoryNameRequest) {
+        categoryNameError = null
     }
     LaunchedEffect(toastMessage) {
         if (toastMessage != null) {
@@ -128,10 +188,71 @@ fun ImApp(viewModel: JarvisViewModel) {
         viewModel.updateSettings { it.withGroupSelection(currentListId, updated) }
     }
 
+    fun updateGroupSelectionForKind(kind: ChannelKind, group: String) {
+        val normalized = if (group == ChannelFilters.ALL) "" else group
+        val currentListId = ui.source.currentListId
+        val currentSelection = ui.settings.groupSelectionFor(currentListId)
+        val updated = when (kind) {
+            ChannelKind.LIVE -> currentSelection.copy(live = normalized)
+            ChannelKind.VOD -> currentSelection.copy(movies = normalized)
+            ChannelKind.SERIES -> currentSelection.copy(series = normalized)
+        }
+        viewModel.updateSettings { it.withGroupSelection(currentListId, updated) }
+        val targetRoute = when (kind) {
+            ChannelKind.LIVE -> ImRoute.LIVE
+            ChannelKind.VOD -> ImRoute.MOVIES
+            ChannelKind.SERIES -> ImRoute.SERIES
+        }
+        if (route != targetRoute) {
+            detailChannel = null
+            seriesDetail = null
+            quickSeries = null
+            routeName = targetRoute.name
+        }
+    }
+
     fun switchRoute(target: ImRoute) {
         quickSeries = null
+        if (target != ImRoute.CATEGORY) selectedCategoryId = null
         if (target != route) {
             routeName = target.name
+        }
+    }
+
+    fun openCategory(categoryId: String) {
+        if (route != ImRoute.CATEGORY) {
+            categoryReturnRouteName = route.name
+        }
+        selectedCategoryId = categoryId
+        detailChannel = null
+        seriesDetail = null
+        quickSeries = null
+        routeName = ImRoute.CATEGORY.name
+    }
+
+    fun openChannelMenu(channel: Channel, listId: String, categoryId: String? = null) {
+        channelMenuStage = ImChannelMenuStage.MENU
+        channelMenuTarget = ChannelMenuTarget(
+            channel = channel,
+            listId = listId,
+            categoryId = categoryId,
+        )
+    }
+
+    fun openEntry(entry: ResolvedCategoryEntry) {
+        val channel = entry.channel
+        if (channel == null || !entry.providerActive) {
+            viewModel.playCategoryEntry(entry)
+            return
+        }
+        if (channel.kind == ChannelKind.LIVE) {
+            viewModel.playCategoryEntry(entry) {
+                playerOpen = true
+            }
+        } else {
+            viewModel.withProvider(entry.listId) {
+                openDetails(channel)
+            }
         }
     }
 
@@ -151,6 +272,14 @@ fun ImApp(viewModel: JarvisViewModel) {
             quickSeries != null -> quickSeries = null
             detailChannel != null -> detailChannel = null
             seriesDetail != null -> seriesDetail = null
+            route == ImRoute.CATEGORY -> {
+                selectedCategoryId = null
+                val backRoute = ImRoute.entries.firstOrNull { it.name == categoryReturnRouteName }
+                    ?.takeIf { it != ImRoute.CATEGORY }
+                    ?: ImRoute.LIVE
+                routeName = backRoute.name
+            }
+
             route != ImRoute.LIVE -> {
                 routeName = ImRoute.LIVE.name
             }
@@ -184,162 +313,216 @@ fun ImApp(viewModel: JarvisViewModel) {
                     else Modifier.windowInsetsPadding(WindowInsets.systemBars)
                 ),
         ) {
-        when {
-            showingPlayer -> {
-                val channel = ui.activeChannel
-                if (channel != null) {
-                    PlayerScreen(
-                        viewModel = viewModel,
-                        channel = channel,
-                        onBack = { playerOpen = false },
-                        zapChannels = playerZapChannels,
-                    )
+            when {
+                showingPlayer -> {
+                    val channel = ui.activeChannel
+                    if (channel != null) {
+                        PlayerScreen(
+                            viewModel = viewModel,
+                            channel = channel,
+                            onBack = { playerOpen = false },
+                            zapTargets = playerZapTargets,
+                            scopeCategoryId = playerScopeCategoryId,
+                        )
+                    }
                 }
-            }
 
-            seriesDetail != null -> {
-                val series = seriesDetail
-                if (series != null) {
-                    ImSeriesDetailScreen(
-                        series = series,
-                        favorite = series.id in ui.source.favorites,
-                        loadEpisodes = viewModel::loadEpisodes,
-                        onToggleFavorite = { viewModel.toggleFavorite(series.id) },
-                        onPlay = { channel -> play(channel) },
-                        onBack = { seriesDetail = null },
+                seriesDetail != null -> {
+                    val series = seriesDetail
+                    if (series != null) {
+                        ImSeriesDetailScreen(
+                            series = series,
+                            favorite = series.id in ui.source.favorites,
+                            loadEpisodes = viewModel::loadEpisodes,
+                            onToggleFavorite = { viewModel.toggleFavorite(series.id) },
+                            onPlay = { channel -> play(channel) },
+                            onBack = { seriesDetail = null },
+                            onOpenMenu = { openMenu() },
+                            modifier = Modifier.fillMaxSize(),
+                            hiddenChannelIds = ui.source.hiddenChannelIds,
+                        )
+                    }
+                }
+
+                detailChannel != null -> {
+                    val channel = detailChannel
+                    if (channel != null) {
+                        ImChannelDetailScreen(
+                            channel = channel,
+                            favorite = channel.id in ui.source.favorites,
+                            onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
+                            onPlay = { play(channel) },
+                            onBack = { detailChannel = null },
+                            onOpenMenu = { openMenu() },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+
+                route == ImRoute.LIVE -> ImLiveTvScreen(
+                    ui = ui,
+                    activeGroup = activeGroup,
+                    onGroupSelected = { group -> selectGroup(group) },
+                    onOpenMenu = { openMenu() },
+                    onOpenSearch = { routeName = ImRoute.SEARCH.name },
+                    onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
+                    onOpenRoute = { target -> switchRoute(target) },
+                    onSelectProvider = viewModel::selectProvider,
+                    onRequestEpg = { channel -> viewModel.ensureEpg(channel) },
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    onToggleGroupHidden = viewModel::toggleGroupHidden,
+                    onSetHiddenGroups = viewModel::setHiddenGroups,
+                    onSelectGroupKind = { kind, group -> updateGroupSelectionForKind(kind, group) },
+                    onOpenCategory = { categoryId -> openCategory(categoryId) },
+                    onCreateCategory = { categoryNameRequest = CategoryNameRequest(mode = CategoryNameMode.CREATE) },
+                    onOpenChannelMenu = { channel ->
+                        openChannelMenu(channel, ui.source.currentListId.orEmpty())
+                    },
+                    onToggleReminder = { channel, program -> viewModel.toggleReminder(channel, program) },
+                    onPlay = { channel -> play(channel) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                route == ImRoute.GUIDE -> ImGuideScreen(
+                    ui = ui,
+                    onOpenMenu = { openMenu() },
+                    onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
+                    onRequestEpg = { channel -> viewModel.ensureEpg(channel) },
+                    onPlay = { channel -> play(channel) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                route == ImRoute.MOVIES -> ImBrowseScreen(
+                    kind = ChannelKind.VOD,
+                    ui = ui,
+                    activeGroup = activeGroup,
+                    onGroupSelected = { group -> selectGroup(group) },
+                    onSelectGroupKind = { kind, group -> updateGroupSelectionForKind(kind, group) },
+                    onOpenCategory = { categoryId -> openCategory(categoryId) },
+                    onCreateCategory = { categoryNameRequest = CategoryNameRequest(mode = CategoryNameMode.CREATE) },
+                    onOpenMenu = { openMenu() },
+                    onOpenSearch = { routeName = ImRoute.SEARCH.name },
+                    onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
+                    onToggleGroupHidden = viewModel::toggleGroupHidden,
+                    onSetHiddenGroups = viewModel::setHiddenGroups,
+                    onOpenChannelMenu = { channel ->
+                        openChannelMenu(channel, ui.source.currentListId.orEmpty())
+                    },
+                    onOpenDetails = { channel -> openDetails(channel) },
+                    onPlay = { channel -> play(channel) },
+                    onOpenRoute = { target -> switchRoute(target) },
+                    onSelectProvider = viewModel::selectProvider,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                route == ImRoute.SERIES -> ImBrowseScreen(
+                    kind = ChannelKind.SERIES,
+                    ui = ui,
+                    activeGroup = activeGroup,
+                    onGroupSelected = { group -> selectGroup(group) },
+                    onSelectGroupKind = { kind, group -> updateGroupSelectionForKind(kind, group) },
+                    onOpenCategory = { categoryId -> openCategory(categoryId) },
+                    onCreateCategory = { categoryNameRequest = CategoryNameRequest(mode = CategoryNameMode.CREATE) },
+                    onOpenMenu = { openMenu() },
+                    onOpenSearch = { routeName = ImRoute.SEARCH.name },
+                    onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
+                    onToggleGroupHidden = viewModel::toggleGroupHidden,
+                    onSetHiddenGroups = viewModel::setHiddenGroups,
+                    onOpenChannelMenu = { channel ->
+                        openChannelMenu(channel, ui.source.currentListId.orEmpty())
+                    },
+                    onOpenDetails = { channel -> openDetails(channel) },
+                    onPlay = { channel -> play(channel) },
+                    onOpenRoute = { target -> switchRoute(target) },
+                    onSelectProvider = viewModel::selectProvider,
+                    onOpenSeriesSeasons = { channel -> quickSeries = channel },
+                    loadEpisodes = viewModel::loadEpisodes,
+                    overlayOpen = quickSeries != null,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                route == ImRoute.FAVORITES -> ImBrowseScreen(
+                    kind = null,
+                    ui = ui,
+                    activeGroup = activeGroup,
+                    onGroupSelected = { group -> selectGroup(group) },
+                    onSelectGroupKind = { kind, group -> updateGroupSelectionForKind(kind, group) },
+                    onOpenCategory = { categoryId -> openCategory(categoryId) },
+                    onCreateCategory = { categoryNameRequest = CategoryNameRequest(mode = CategoryNameMode.CREATE) },
+                    onOpenMenu = { openMenu() },
+                    onOpenSearch = { routeName = ImRoute.SEARCH.name },
+                    onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
+                    onToggleGroupHidden = viewModel::toggleGroupHidden,
+                    onSetHiddenGroups = viewModel::setHiddenGroups,
+                    onOpenChannelMenu = { channel ->
+                        openChannelMenu(channel, ui.source.currentListId.orEmpty())
+                    },
+                    onOpenDetails = { channel -> openDetails(channel) },
+                    onPlay = { channel -> play(channel) },
+                    onOpenRoute = { target -> switchRoute(target) },
+                    onSelectProvider = viewModel::selectProvider,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                route == ImRoute.HISTORY -> ImHistoryScreen(
+                    ui = ui,
+                    onOpenMenu = { openMenu() },
+                    onPlay = { channel -> play(channel) },
+                    onResolveEpisode = { entry -> viewModel.resolveHistoryEpisode(entry) },
+                    onClear = { viewModel.clearHistory() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                route == ImRoute.HIDDEN -> ImHiddenChannelsScreen(
+                    ui = ui,
+                    onOpenMenu = { openMenu() },
+                    onRestoreAll = viewModel::clearHiddenChannels,
+                    onRestore = viewModel::toggleHiddenChannel,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                route == ImRoute.SEARCH -> ImSearchScreen(
+                    ui = ui,
+                    onOpenMenu = { openMenu() },
+                    onOpenDetails = { channel -> openDetails(channel) },
+                    onPlay = { channel -> play(channel) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                route == ImRoute.PLAYLISTS -> ImPlaylistsScreen(
+                    ui = ui,
+                    viewModel = viewModel,
+                    onOpenMenu = { openMenu() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                route == ImRoute.SETTINGS -> ImSettingsScreen(
+                    ui = ui,
+                    viewModel = viewModel,
+                    onOpenMenu = { openMenu() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                route == ImRoute.CATEGORY -> {
+                    val categoryId = selectedCategoryId
+                    val resolvedCategory = ui.resolvedCategories.firstOrNull { it.id == categoryId }
+                    val rawCategory = ui.source.customCategories.firstOrNull { it.id == categoryId }
+                    ImCategoryScreen(
+                        category = resolvedCategory,
+                        categoryName = rawCategory?.name ?: resolvedCategory?.name.orEmpty(),
                         onOpenMenu = { openMenu() },
+                        onManage = { categoryManageOpen = true },
+                        onEntryClick = { entry -> openEntry(entry) },
+                        onEntryLongClick = { entry ->
+                            val entryChannel = entry.channel
+                            if (entryChannel != null) {
+                                openChannelMenu(entryChannel, entry.listId, categoryId = categoryId)
+                            }
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
-
-            detailChannel != null -> {
-                val channel = detailChannel
-                if (channel != null) {
-                    ImChannelDetailScreen(
-                        channel = channel,
-                        favorite = channel.id in ui.source.favorites,
-                        onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
-                        onPlay = { play(channel) },
-                        onBack = { detailChannel = null },
-                        onOpenMenu = { openMenu() },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
-
-            route == ImRoute.LIVE -> ImLiveTvScreen(
-                ui = ui,
-                activeGroup = activeGroup,
-                onGroupSelected = { group -> selectGroup(group) },
-                onOpenMenu = { openMenu() },
-                onOpenSearch = { routeName = ImRoute.SEARCH.name },
-                onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
-                onOpenRoute = { target -> switchRoute(target) },
-                onSelectProvider = viewModel::selectProvider,
-                onRequestEpg = { channel -> viewModel.ensureEpg(channel) },
-                onToggleFavorite = viewModel::toggleFavorite,
-                onToggleGroupHidden = viewModel::toggleGroupHidden,
-                onSetHiddenGroups = viewModel::setHiddenGroups,
-                onToggleReminder = { channel, program -> viewModel.toggleReminder(channel, program) },
-                onPlay = { channel -> play(channel) },
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            route == ImRoute.GUIDE -> ImGuideScreen(
-                ui = ui,
-                onOpenMenu = { openMenu() },
-                onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
-                onRequestEpg = { channel -> viewModel.ensureEpg(channel) },
-                onPlay = { channel -> play(channel) },
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            route == ImRoute.MOVIES -> ImBrowseScreen(
-                kind = ChannelKind.VOD,
-                ui = ui,
-                activeGroup = activeGroup,
-                onGroupSelected = { group -> selectGroup(group) },
-                onOpenMenu = { openMenu() },
-                onOpenSearch = { routeName = ImRoute.SEARCH.name },
-                onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
-                onToggleGroupHidden = viewModel::toggleGroupHidden,
-                onSetHiddenGroups = viewModel::setHiddenGroups,
-                onOpenDetails = { channel -> openDetails(channel) },
-                onPlay = { channel -> play(channel) },
-                onOpenRoute = { target -> switchRoute(target) },
-                onSelectProvider = viewModel::selectProvider,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            route == ImRoute.SERIES -> ImBrowseScreen(
-                kind = ChannelKind.SERIES,
-                ui = ui,
-                activeGroup = activeGroup,
-                onGroupSelected = { group -> selectGroup(group) },
-                onOpenMenu = { openMenu() },
-                onOpenSearch = { routeName = ImRoute.SEARCH.name },
-                onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
-                onToggleGroupHidden = viewModel::toggleGroupHidden,
-                onSetHiddenGroups = viewModel::setHiddenGroups,
-                onOpenDetails = { channel -> openDetails(channel) },
-                onPlay = { channel -> play(channel) },
-                onOpenRoute = { target -> switchRoute(target) },
-                onSelectProvider = viewModel::selectProvider,
-                onOpenSeriesSeasons = { channel -> quickSeries = channel },
-                loadEpisodes = viewModel::loadEpisodes,
-                overlayOpen = quickSeries != null,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            route == ImRoute.FAVORITES -> ImBrowseScreen(
-                kind = null,
-                ui = ui,
-                activeGroup = activeGroup,
-                onGroupSelected = { group -> selectGroup(group) },
-                onOpenMenu = { openMenu() },
-                onOpenSearch = { routeName = ImRoute.SEARCH.name },
-                onOpenPlaylists = { routeName = ImRoute.PLAYLISTS.name },
-                onToggleGroupHidden = viewModel::toggleGroupHidden,
-                onSetHiddenGroups = viewModel::setHiddenGroups,
-                onOpenDetails = { channel -> openDetails(channel) },
-                onPlay = { channel -> play(channel) },
-                onOpenRoute = { target -> switchRoute(target) },
-                onSelectProvider = viewModel::selectProvider,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            route == ImRoute.HISTORY -> ImHistoryScreen(
-                ui = ui,
-                onOpenMenu = { openMenu() },
-                onPlay = { channel -> play(channel) },
-                onResolveEpisode = { entry -> viewModel.resolveHistoryEpisode(entry) },
-                onClear = { viewModel.clearHistory() },
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            route == ImRoute.SEARCH -> ImSearchScreen(
-                ui = ui,
-                onOpenMenu = { openMenu() },
-                onOpenDetails = { channel -> openDetails(channel) },
-                onPlay = { channel -> play(channel) },
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            route == ImRoute.PLAYLISTS -> ImPlaylistsScreen(
-                ui = ui,
-                viewModel = viewModel,
-                onOpenMenu = { openMenu() },
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            route == ImRoute.SETTINGS -> ImSettingsScreen(
-                ui = ui,
-                viewModel = viewModel,
-                onOpenMenu = { openMenu() },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
         }
 
         val quick = quickSeries
@@ -349,6 +532,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 loadEpisodes = viewModel::loadEpisodes,
                 onPlay = { channel -> play(channel) },
                 onDismiss = { quickSeries = null },
+                hiddenChannelIds = ui.source.hiddenChannelIds,
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.systemBars),
@@ -364,6 +548,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                     detailChannel = null
                     seriesDetail = null
                     quickSeries = null
+                    if (selected != ImRoute.CATEGORY) selectedCategoryId = null
                     val settingsLocked = selected == ImRoute.SETTINGS &&
                         ui.settings.parentalLockEnabled &&
                         !ui.settings.parentalPinHash.isNullOrBlank() &&
@@ -378,6 +563,8 @@ fun ImApp(viewModel: JarvisViewModel) {
                     menuOpen = false
                     detailChannel = null
                     seriesDetail = null
+                    quickSeries = null
+                    selectedCategoryId = null
                     if (ui.source.source == null || !ui.draft.formReady) {
                         routeName = ImRoute.PLAYLISTS.name
                     } else {
@@ -395,6 +582,132 @@ fun ImApp(viewModel: JarvisViewModel) {
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            )
+        }
+
+        if (categoryManageOpen) {
+            ImCategoryManageDialog(
+                categories = ui.source.customCategories,
+                counts = ui.resolvedCategories.associate { it.id to it.entries.size },
+                onRename = { category ->
+                    categoryManageOpen = false
+                    categoryNameRequest = CategoryNameRequest(
+                        mode = CategoryNameMode.RENAME,
+                        initialName = category.name,
+                        categoryId = category.id,
+                    )
+                },
+                onDelete = { categoryId ->
+                    categoryManageOpen = false
+                    scope.launch { viewModel.deleteCategory(categoryId) }
+                },
+                onCreate = {
+                    categoryManageOpen = false
+                    categoryNameRequest = CategoryNameRequest(mode = CategoryNameMode.CREATE)
+                },
+                onDismiss = { categoryManageOpen = false },
+            )
+        }
+
+        val nameRequest = categoryNameRequest
+        if (nameRequest != null) {
+            ImCategoryNameDialog(
+                title = stringResource(
+                    if (nameRequest.mode == CategoryNameMode.RENAME) {
+                        R.string.im_category_rename_title
+                    } else {
+                        R.string.im_category_new_title
+                    },
+                ),
+                initialName = nameRequest.initialName,
+                confirmLabel = stringResource(R.string.im_category_save),
+                errorMessage = categoryNameError,
+                onConfirm = { name ->
+                    scope.launch {
+                        val result: Result<Unit> = if (nameRequest.mode == CategoryNameMode.RENAME) {
+                            val categoryId = nameRequest.categoryId
+                            if (categoryId != null) {
+                                viewModel.renameCategory(categoryId, name)
+                            } else {
+                                Result.failure<Unit>(IllegalStateException("Missing category id"))
+                            }
+                        } else {
+                            viewModel.createCategory(name, nameRequest.initialRef)
+                        }
+                        if (result.isSuccess) {
+                            categoryNameError = null
+                            categoryNameRequest = null
+                            val resume = nameRequest.resumeMenu
+                            if (resume != null) {
+                                channelMenuStage = ImChannelMenuStage.CATEGORIES
+                                channelMenuTarget = resume
+                            }
+                        } else {
+                            categoryNameError = result.exceptionOrNull()?.message
+                                ?: AppMessages.t(
+                                    "The category could not be saved.",
+                                    "Categoria nu a putut fi salvată.",
+                                )
+                        }
+                    }
+                },
+                onDismiss = {
+                    categoryNameRequest = null
+                    val resume = nameRequest.resumeMenu
+                    if (resume != null) {
+                        channelMenuStage = ImChannelMenuStage.CATEGORIES
+                        channelMenuTarget = resume
+                    }
+                },
+            )
+        }
+
+        val menuTarget = channelMenuTarget
+        if (menuTarget != null) {
+            ImChannelMenuDialog(
+                target = menuTarget,
+                ui = ui,
+                stage = channelMenuStage,
+                onStageChange = { channelMenuStage = it },
+                onToggleFavorite = {
+                    if (menuTarget.listId == ui.source.currentListId) {
+                        viewModel.toggleFavorite(menuTarget.channel.id)
+                    }
+                    channelMenuTarget = null
+                },
+                onHide = {
+                    if (menuTarget.listId == ui.source.currentListId) {
+                        viewModel.toggleHiddenChannel(menuTarget.channel.id)
+                    }
+                    channelMenuTarget = null
+                },
+                onToggleCategory = { categoryId ->
+                    viewModel.toggleChannelInCategory(
+                        categoryId,
+                        menuTarget.listId,
+                        menuTarget.channel.id,
+                    )
+                },
+                onCreateCategory = {
+                    channelMenuTarget = null
+                    categoryNameRequest = CategoryNameRequest(
+                        mode = CategoryNameMode.CREATE,
+                        initialRef = ChannelRef(menuTarget.listId, menuTarget.channel.id),
+                        resumeMenu = menuTarget,
+                    )
+                },
+                onRemoveFromCategory = {
+                    val categoryId = menuTarget.categoryId
+                    if (categoryId != null) {
+                        viewModel.removeChannelFromCategory(
+                            categoryId,
+                            menuTarget.listId,
+                            menuTarget.channel.id,
+                        )
+                    }
+                    channelMenuTarget = null
+                },
+                onDismiss = { channelMenuTarget = null },
             )
         }
 

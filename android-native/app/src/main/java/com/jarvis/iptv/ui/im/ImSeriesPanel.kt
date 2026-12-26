@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.SeasonEpisodes
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.seasonsForEpisodes
@@ -66,6 +67,7 @@ internal fun ImSeriesSeasonsPanel(
     loadEpisodes: suspend (Channel) -> Result<List<SeriesEpisode>>,
     onPlay: (Channel) -> Unit,
     onDismiss: () -> Unit,
+    hiddenChannelIds: Set<String> = emptySet(),
     modifier: Modifier = Modifier,
 ) {
     val rootFocus = remember { FocusRequester() }
@@ -94,7 +96,9 @@ internal fun ImSeriesSeasonsPanel(
         error = null
         val result = loadEpisodes(series)
         result.fold(
-            onSuccess = { episodes = it },
+            onSuccess = { loaded ->
+                episodes = loaded.filterNot { ChannelVisibility.isHidden(it.channel, hiddenChannelIds) }
+            },
             onFailure = { episodes = emptyList(); error = it.message ?: loadError },
         )
     }

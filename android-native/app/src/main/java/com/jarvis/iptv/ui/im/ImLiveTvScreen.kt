@@ -95,13 +95,26 @@ internal fun ImLiveTvScreen(
     onToggleFavorite: (String) -> Unit,
     onToggleGroupHidden: (ChannelKind, String) -> Unit,
     onSetHiddenGroups: (ChannelKind, List<String>) -> Unit,
+    onSelectGroupKind: (ChannelKind, String) -> Unit,
+    onOpenCategory: (String) -> Unit,
+    onCreateCategory: () -> Unit,
+    onOpenChannelMenu: (Channel) -> Unit,
     onToggleReminder: (Channel, EpgProgram) -> Unit,
     onPlay: (Channel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val liveChannels = remember(ui.source.channels, ui.source.favorites) {
-        ChannelFilters.forTab(ui.source.channels, ChannelKind.LIVE, ui.source.favorites)
+    val liveChannels = remember(ui.source.channels, ui.source.favorites, ui.source.hiddenChannelIds) {
+        ChannelFilters.forTab(
+            ui.source.channels,
+            ChannelKind.LIVE,
+            ui.source.favorites,
+            hidden = ui.source.hiddenChannelIds,
+        )
     }
+    val anyLiveInSource = remember(ui.source.channels) {
+        ui.source.channels.any { it.kind == ChannelKind.LIVE }
+    }
+    val allLiveHidden = anyLiveInSource && liveChannels.isEmpty()
     val hiddenSet = remember(ui.source.hiddenGroups) {
         ui.source.hiddenGroups.live.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     }
@@ -112,11 +125,9 @@ internal fun ImLiveTvScreen(
         if (activeGroup in groups) activeGroup else ChannelFilters.ALL
     }
     val filtered = remember(liveChannels, selectedGroup) {
-        ChannelFilters.filter(liveChannels, "", selectedGroup)
+        ChannelFilters.filter(liveChannels, "", selectedGroup, hidden = ui.source.hiddenChannelIds)
     }
-    val allGroupNames = remember(liveChannels, ui.source.providerGroups) {
-        ChannelFilters.groupNames(liveChannels, ui.source.providerGroups.live)
-    }
+    val centerHold = remember { ImCenterHold() }
 
     val providers = ui.source.activeProviders
     val showProviders = providers.size >= 2
@@ -209,6 +220,9 @@ internal fun ImLiveTvScreen(
     fun handleKey(event: KeyEvent): Boolean {
         val action = event.action
         val key = event.keyCode
+        val centerKey = key == KeyEvent.KEYCODE_DPAD_CENTER ||
+            key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER
+        if (!centerKey && action == KeyEvent.ACTION_DOWN) centerHold.reset()
         if (key == KeyEvent.KEYCODE_MENU && action == KeyEvent.ACTION_DOWN) {
             onOpenMenu()
             return true
@@ -217,7 +231,9 @@ internal fun ImLiveTvScreen(
             val isCenter = key == KeyEvent.KEYCODE_DPAD_CENTER ||
                 key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER
             if (isCenter) {
-                if (action == KeyEvent.ACTION_UP && event.repeatCount == 0) onOpenPlaylists()
+                if (action == KeyEvent.ACTION_UP && event.repeatCount == 0) {
+                    if (allLiveHidden) onOpenRoute(ImRoute.HIDDEN) else onOpenPlaylists()
+                }
                 return true
             }
             return false
@@ -225,6 +241,25 @@ internal fun ImLiveTvScreen(
         val center = key == KeyEvent.KEYCODE_DPAD_CENTER ||
             key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER
         if (center) {
+            if (focusZone == GuideZone.ROWS && focusedChannel != null) {
+                if (action == KeyEvent.ACTION_DOWN) {
+                    val hold = centerHold.onDown(event.eventTime, event.repeatCount)
+                    if (hold == ImHoldEvent.LONG_PRESS) {
+                        centerHold.reset()
+                        focusedChannel?.let { onOpenChannelMenu(it) }
+                    }
+                    return true
+                }
+                if (action == KeyEvent.ACTION_UP) {
+                    when (centerHold.onUp(event.eventTime)) {
+                        ImHoldEvent.TAP -> focusedChannel?.let { onPlay(it) }
+                        ImHoldEvent.LONG_PRESS -> focusedChannel?.let { onOpenChannelMenu(it) }
+                        else -> Unit
+                    }
+                    return true
+                }
+                return true
+            }
             if (action == KeyEvent.ACTION_UP && event.repeatCount == 0) {
                 when (focusZone) {
                     GuideZone.TOP -> when (topIndex) {
@@ -248,7 +283,7 @@ internal fun ImLiveTvScreen(
                             }
                         }
                     }
-                    GuideZone.ROWS -> focusedChannel?.let { onPlay(it) }
+                    GuideZone.ROWS -> Unit
                 }
             }
             return true
@@ -327,20 +362,34 @@ internal fun ImLiveTvScreen(
             val loading = ui.source.loading
             val error = ui.source.error
             ImStatusView(
-                iconRes = if (error != null) R.drawable.ic_live_tv else R.drawable.ic_playlist,
+                iconRes = when {
+                    error != null -> R.drawable.ic_live_tv
+                    allLiveHidden -> R.drawable.ic_star_outline_im
+                    else -> R.drawable.ic_playlist
+                },
                 title = when {
                     loading -> stringResource(R.string.guide_status_syncing_title)
                     error != null -> stringResource(R.string.guide_status_signal_error_title)
+                    allLiveHidden -> stringResource(R.string.im_hidden_all_title)
                     else -> stringResource(R.string.guide_status_no_data_title)
                 },
                 subtitle = when {
                     loading -> stringResource(R.string.guide_status_syncing_subtitle)
                     error != null -> error
+                    allLiveHidden -> stringResource(R.string.im_hidden_all_subtitle)
                     else -> stringResource(R.string.guide_status_no_data_source)
                 },
                 loading = loading,
-                actionLabel = if (!loading) stringResource(R.string.im_add_playlist_cta) else null,
-                onAction = if (!loading) onOpenPlaylists else null,
+                actionLabel = when {
+                    loading -> null
+                    allLiveHidden -> stringResource(R.string.im_menu_hidden_channels)
+                    else -> stringResource(R.string.im_add_playlist_cta)
+                },
+                onAction = when {
+                    loading -> null
+                    allLiveHidden -> ({ onOpenRoute(ImRoute.HIDDEN) })
+                    else -> onOpenPlaylists
+                },
                 actionFocused = true,
                 modifier = Modifier.align(Alignment.Center),
             )
@@ -398,7 +447,7 @@ internal fun ImLiveTvScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    itemsIndexed(filtered, key = { _, c -> c.id }) { index, channel ->
+                    itemsIndexed(filtered, key = { index, c -> "$index|${c.id}" }) { index, channel ->
                         val programs = programsFor(channel)
                         GuideTvRow(
                             index = index,
@@ -414,6 +463,7 @@ internal fun ImLiveTvScreen(
                             favorite = channel.id in ui.source.favorites,
                             density = density,
                             onClick = { onPlay(channel) },
+                            onLongClick = { onOpenChannelMenu(channel) },
                         )
                     }
                 }
@@ -529,7 +579,7 @@ internal fun ImLiveTvScreen(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    itemsIndexed(filtered, key = { _, c -> c.id }) { index, channel ->
+                    itemsIndexed(filtered, key = { index, c -> "$index|${c.id}" }) { index, channel ->
                         val programs = programsFor(channel)
                         val current = programs.firstOrNull { now >= it.startMs && now < it.endMs }
                             ?: programs.firstOrNull { it.startMs > now }
@@ -552,7 +602,10 @@ internal fun ImLiveTvScreen(
                                     if (focused) Modifier.border(1.5.dp, ImColors.Text, RoundedCornerShape(18.dp))
                                     else Modifier
                                 )
-                                .imTap { onPlay(channel) }
+                                .imTapLong(
+                                    onClick = { onPlay(channel) },
+                                    onLongClick = { onOpenChannelMenu(channel) },
+                                )
                                 .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -598,23 +651,18 @@ internal fun ImLiveTvScreen(
 
         if (groupsOpen) {
             ImGroupsDialog(
-                kind = ChannelKind.LIVE,
+                initialKind = ChannelKind.LIVE,
                 channels = ui.source.channels,
+                hiddenChannelIds = ui.source.hiddenChannelIds,
                 providerGroups = ui.source.providerGroups,
                 hiddenGroups = ui.source.hiddenGroups,
-                activeGroup = selectedGroup,
-                onSelectGroup = { group ->
-                    groupsOpen = false
-                    if (group != selectedGroup) onGroupSelected(group) else Unit
-                },
-                onToggleHidden = { group -> onToggleGroupHidden(ChannelKind.LIVE, group) },
-                onShowAll = { onSetHiddenGroups(ChannelKind.LIVE, emptyList()) },
-                onHideAll = {
-                    onSetHiddenGroups(
-                        ChannelKind.LIVE,
-                        allGroupNames.filter { it != ChannelFilters.ALL },
-                    )
-                },
+                selection = ui.settings.groupSelectionFor(ui.source.currentListId),
+                categories = ui.resolvedCategories,
+                onSelectGroup = onSelectGroupKind,
+                onOpenCategory = onOpenCategory,
+                onCreateCategory = onCreateCategory,
+                onToggleHidden = onToggleGroupHidden,
+                onSetHiddenGroups = onSetHiddenGroups,
                 onDismiss = { groupsOpen = false },
             )
         }
@@ -929,6 +977,7 @@ private fun GuideTvRow(
     favorite: Boolean,
     density: androidx.compose.ui.unit.Density,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = onClick,
 ) {
     val nowOffset = with(density) {
         (((now - windowStart).toFloat() / SLOT_MS) * ImDimens.GuideSlotWidth.toPx()).toDp()
@@ -945,7 +994,7 @@ private fun GuideTvRow(
                 .height(ImDimens.ChannelRowHeight)
                 .clip(RoundedCornerShape(ImDimens.CardRadius))
                 .background(if (rowFocused) ImColors.Accent else ImColors.ChannelRow)
-                .imTap(onClick)
+                .imTapLong(onClick = onClick, onLongClick = onLongClick)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1011,7 +1060,7 @@ private fun GuideTvRow(
                         .fillMaxSize()
                         .clip(RoundedCornerShape(ImDimens.CardRadius))
                         .background(ImColors.Glass)
-                        .imTap(onClick)
+                        .imTapLong(onClick = onClick, onLongClick = onLongClick)
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -1053,7 +1102,7 @@ private fun GuideTvRow(
                                     else -> Modifier
                                 }
                             )
-                            .imTap(onClick)
+                            .imTapLong(onClick = onClick, onLongClick = onLongClick)
                             .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {

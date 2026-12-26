@@ -59,6 +59,8 @@ import androidx.navigation.compose.rememberNavController
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelVisibility
+import com.jarvis.iptv.data.model.PlaybackTarget
 import com.jarvis.iptv.ui.channels.ChannelFilters
 import com.jarvis.iptv.ui.channels.ChannelListScreen
 import com.jarvis.iptv.ui.channels.HistoryScreen
@@ -149,11 +151,17 @@ fun JarvisApp(viewModel: JarvisViewModel) {
         ui.source.providerGroups,
         panelTabKind,
         panelHiddenGroups,
+        ui.source.hiddenChannelIds,
     ) {
         if (panelTabKind == null) {
             emptyList()
         } else {
-            val base = ChannelFilters.forTab(ui.source.channels, panelTabKind, ui.source.favorites)
+            val base = ChannelFilters.forTab(
+                ui.source.channels,
+                panelTabKind,
+                ui.source.favorites,
+                hidden = ui.source.hiddenChannelIds,
+            )
             ChannelFilters.groups(
                 base,
                 ui.source.providerGroups.forKind(panelTabKind),
@@ -166,11 +174,17 @@ fun JarvisApp(viewModel: JarvisViewModel) {
         ui.source.favorites,
         ui.source.providerGroups,
         panelTabKind,
+        ui.source.hiddenChannelIds,
     ) {
         if (panelTabKind == null) {
             emptyList()
         } else {
-            val base = ChannelFilters.forTab(ui.source.channels, panelTabKind, ui.source.favorites)
+            val base = ChannelFilters.forTab(
+                ui.source.channels,
+                panelTabKind,
+                ui.source.favorites,
+                hidden = ui.source.hiddenChannelIds,
+            )
             ChannelFilters.groupNames(base, ui.source.providerGroups.forKind(panelTabKind))
         }
     }
@@ -181,6 +195,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
         ui.activeSeriesEpisodes,
         selectedTab,
         activeGroup,
+        ui.source.hiddenChannelIds,
     ) {
         val active = ui.activeChannel ?: return@remember emptyList<Channel>()
         PlayerChannels.forPlayer(
@@ -191,6 +206,7 @@ fun JarvisApp(viewModel: JarvisViewModel) {
             isFavoritesTab = selectedTab == JarvisTab.FAVS,
             activeGroup = activeGroup,
             seriesEpisodes = ui.activeSeriesEpisodes,
+            hiddenChannelIds = ui.source.hiddenChannelIds,
         )
     }
 
@@ -628,7 +644,12 @@ fun JarvisApp(viewModel: JarvisViewModel) {
             manageSelection = emptySet()
             val tabKind = selectedTab.kind
             if (tabKind != null) {
-                val base = ChannelFilters.forTab(ui.source.channels, tabKind, ui.source.favorites)
+                val base = ChannelFilters.forTab(
+                    ui.source.channels,
+                    tabKind,
+                    ui.source.favorites,
+                    hidden = ui.source.hiddenChannelIds,
+                )
                 val hidden = ui.source.hiddenGroups.forKind(tabKind)
                     .map { it.trim() }
                     .filter { it.isNotEmpty() }
@@ -682,7 +703,10 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                             panelIndex = panelIndex,
                             selectedTab = selectedTab,
                             activeGroup = activeGroup,
-                            channels = ui.source.channels,
+                            channels = ChannelVisibility.filterVisible(
+                                ui.source.channels,
+                                ui.source.hiddenChannelIds,
+                            ),
                             favorites = ui.source.favorites,
                             historyCount = ui.source.history.size,
                             providerGroups = ui.source.providerGroups,
@@ -733,8 +757,14 @@ fun JarvisApp(viewModel: JarvisViewModel) {
 
                                 JarvisTab.HISTORY -> stateHolder.SaveableStateProvider(selectedTab.name) {
                                     HistoryScreen(
-                                        entries = ui.source.history,
-                                        channels = ui.source.channels,
+                                        entries = ChannelVisibility.filterHistory(
+                                            ui.source.history,
+                                            ui.source.hiddenChannelIds,
+                                        ),
+                                        channels = ChannelVisibility.filterVisible(
+                                            ui.source.channels,
+                                            ui.source.hiddenChannelIds,
+                                        ),
                                         onPlay = { channel ->
                                             viewModel.playChannel(channel)
                                             navController.navigate(ROUTE_PLAYER)
@@ -751,7 +781,10 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                     ChannelListScreen(
                                         kind = selectedTab.kind,
                                         title = stringResource(selectedTab.titleRes),
-                                        channels = ui.source.channels,
+                                        channels = ChannelVisibility.filterVisible(
+                                            ui.source.channels,
+                                            ui.source.hiddenChannelIds,
+                                        ),
                                         favorites = ui.source.favorites,
                                         providerGroups = ui.source.providerGroups,
                                         activeGroup = activeGroup,
@@ -801,14 +834,20 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                         }
                         composable(ROUTE_GUIDE) {
                             TvGuideScreen(
-                                channels = ui.source.channels,
+                                channels = ChannelVisibility.filterVisible(
+                                    ui.source.channels,
+                                    ui.source.hiddenChannelIds,
+                                ),
                                 favorites = ui.source.favorites,
                                 providerGroups = ui.source.providerGroups,
                                 hiddenGroups = ui.source.hiddenGroups,
                                 activeGroup = activeGroup,
                                 activeChannelId = ui.activeChannel?.id,
                                 initialFocusId = guideFocusId,
-                                history = ui.source.history,
+                                history = ChannelVisibility.filterHistory(
+                                    ui.source.history,
+                                    ui.source.hiddenChannelIds,
+                                ),
                                 epg = ui.epg,
                                 onRequestEpg = viewModel::ensureEpg,
                                 onGroupSelected = { group ->
@@ -831,7 +870,9 @@ fun JarvisApp(viewModel: JarvisViewModel) {
                                     viewModel = viewModel,
                                     channel = channel,
                                     onBack = { navController.popBackStack() },
-                                    zapChannels = playerZapChannels,
+                                    zapTargets = playerZapChannels.map {
+                                        PlaybackTarget(ui.source.currentListId, it)
+                                    },
                                 )
                             } else {
                                 PlayerPlaceholder(

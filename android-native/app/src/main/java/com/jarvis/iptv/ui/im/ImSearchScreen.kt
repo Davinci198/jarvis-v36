@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.ui.JarvisUiState
 
 private enum class SearchZone { TOP, LIST }
@@ -93,9 +94,10 @@ internal fun ImSearchScreen(
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
 
-    val base = remember(ui.source.channels, filter) {
+    val base = remember(ui.source.channels, filter, ui.source.hiddenChannelIds) {
         val kind = filterKind(filter)
-        if (kind == null) ui.source.channels else ui.source.channels.filter { it.kind == kind }
+        val byKind = if (kind == null) ui.source.channels else ui.source.channels.filter { it.kind == kind }
+        ChannelVisibility.filterVisible(byKind, ui.source.hiddenChannelIds)
     }
     val trimmed = query.trim()
     val results = remember(base, trimmed) {
