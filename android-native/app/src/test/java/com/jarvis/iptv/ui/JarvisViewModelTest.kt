@@ -721,7 +721,7 @@ class JarvisViewModelTest {
         val currentId = repo.state.value.currentListId
         val sourceId = repo.state.value.source?.sourceId
         val migrated = store.load()
-        assertEquals("News", migrated.groupSelections[currentId!!].live)
+        assertEquals("News", migrated.groupSelections[currentId!!]!!.live)
         assertEquals(111L, migrated.lastPlaylistRefreshByList[currentId])
         assertEquals(222L, migrated.lastEpgRefreshBySource[sourceId!!])
         val rem = migrated.reminders.single()
@@ -762,7 +762,6 @@ class JarvisViewModelTest {
             kind = ChannelKind.LIVE,
         )
         val futureProgram = com.jarvis.iptv.data.epg.EpgProgram(
-            channelId = channel.id,
             title = "Show",
             startMs = System.currentTimeMillis() + 60_000L,
             endMs = System.currentTimeMillis() + 120_000L,
