@@ -13,8 +13,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImGroupDialogModelTest {
-    private fun category(id: String, name: String, count: Int) = ResolvedCustomCategory(
-        category = CustomCategory(id = id, name = name),
+    private fun category(id: String, name: String, count: Int, createdAt: Long = 0L) = ResolvedCustomCategory(
+        category = CustomCategory(id = id, name = name, createdAt = createdAt, updatedAt = createdAt),
         entries = (0 until count).map { index ->
             ResolvedCategoryEntry(
                 listId = "list-a",
@@ -30,7 +30,7 @@ class ImGroupDialogModelTest {
     private val groups = listOf(ChannelFilters.ALL, "News", "Sport")
 
     @Test
-    fun buildRowsSelectModeStartsWithManageThenCategoriesThenAllAndGroups() {
+    fun buildRowsSelectModeStartsWithCategoriesThenAllAndFavorites() {
         val rows = ImGroupDialogModel.buildRows(
             tab = ImGroupTab.LIVE,
             manage = false,
@@ -41,29 +41,58 @@ class ImGroupDialogModelTest {
             allCount = 4,
             activeSelection = "News",
             categories = categories,
+            favoriteCount = 5,
         )
 
         assertEquals(
             listOf(
-                ImGroupRowAction.Manage,
                 ImGroupRowAction.OpenCategory("cat-1"),
                 ImGroupRowAction.CreateCategory,
+                ImGroupRowAction.Manage,
                 ImGroupRowAction.SelectAll,
+                ImGroupRowAction.OpenFavorites,
                 ImGroupRowAction.SelectGroup("News"),
                 ImGroupRowAction.SelectGroup("Sport"),
             ),
             rows.map { it.action },
         )
-        assertEquals("Mix", rows[1].categoryName)
-        assertEquals(2, rows[1].count)
+        assertEquals("Mix", rows[0].categoryName)
+        assertEquals(2, rows[0].count)
         assertEquals(4, rows[3].count)
         assertFalse(rows[3].selected)
-        assertTrue(rows[4].selected)
-        assertEquals(3, rows[4].count)
-        assertEquals(5, ImGroupDialogModel.initialIndex(rows, false, "Sport"))
+        assertEquals(5, rows[4].count)
+        assertTrue(rows[5].selected)
+        assertEquals(3, rows[5].count)
+        assertEquals(6, ImGroupDialogModel.initialIndex(rows, false, "Sport"))
         assertEquals(3, ImGroupDialogModel.initialIndex(rows, false, ChannelFilters.ALL))
         // Missing selection falls back to the "All" row.
         assertEquals(3, ImGroupDialogModel.initialIndex(rows, false, "Missing"))
+    }
+
+    @Test
+    fun buildRowsOrdersNewestCategoryFirst() {
+        val rows = ImGroupDialogModel.buildRows(
+            tab = ImGroupTab.LIVE,
+            manage = false,
+            allGroups = groups,
+            visibleGroups = listOf("News", "Sport"),
+            hiddenGroups = emptySet(),
+            counts = emptyMap(),
+            allCount = 4,
+            activeSelection = ChannelFilters.ALL,
+            categories = listOf(
+                category("older", "Older", 1, createdAt = 10L),
+                category("newer", "Newer", 1, createdAt = 20L),
+            ),
+        )
+
+        assertEquals(
+            listOf(
+                ImGroupRowAction.OpenCategory("newer"),
+                ImGroupRowAction.OpenCategory("older"),
+            ),
+            rows.take(2).map { it.action },
+        )
     }
 
     @Test
@@ -169,16 +198,19 @@ class ImGroupDialogModelTest {
         assertFalse(done.state.manage)
         assertEquals(ImGroupZone.LIST, done.state.zone)
         assertEquals(3, done.state.index)
-        val manageRow = key(done.state.copy(index = 0), ImGroupKey.CENTER)
+        val manageRow = key(done.state.copy(index = 2), ImGroupKey.CENTER)
         assertTrue(manageRow.state.manage)
         assertEquals(0, manageRow.state.index)
 
-        val selectRow = key(start.copy(index = 4), ImGroupKey.CENTER)
+        val selectRow = key(start.copy(index = 5), ImGroupKey.CENTER)
         assertEquals(ImGroupRowAction.SelectGroup("News"), selectRow.activate?.action)
         assertEquals(ImGroupZone.LIST, selectRow.state.zone)
 
-        val categoryRow = key(start.copy(index = 1), ImGroupKey.CENTER)
+        val categoryRow = key(start.copy(index = 0), ImGroupKey.CENTER)
         assertEquals(ImGroupRowAction.OpenCategory("cat-1"), categoryRow.activate?.action)
+
+        val favoritesRow = key(start.copy(index = 4), ImGroupKey.CENTER)
+        assertEquals(ImGroupRowAction.OpenFavorites, favoritesRow.activate?.action)
 
         val hiddenRow = key(
             start.copy(manage = true, index = 2),

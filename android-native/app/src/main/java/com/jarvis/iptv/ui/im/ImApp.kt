@@ -230,8 +230,13 @@ fun ImApp(viewModel: JarvisViewModel) {
         routeName = ImRoute.CATEGORY.name
     }
 
-    fun openChannelMenu(channel: Channel, listId: String, categoryId: String? = null) {
-        channelMenuStage = ImChannelMenuStage.MENU
+    fun openChannelMenu(
+        channel: Channel,
+        listId: String,
+        categoryId: String? = null,
+        openCategories: Boolean = false,
+    ) {
+        channelMenuStage = if (openCategories) ImChannelMenuStage.CATEGORIES else ImChannelMenuStage.MENU
         channelMenuTarget = ChannelMenuTarget(
             channel = channel,
             listId = listId,
@@ -323,6 +328,13 @@ fun ImApp(viewModel: JarvisViewModel) {
                             onBack = { playerOpen = false },
                             zapTargets = playerZapTargets,
                             scopeCategoryId = playerScopeCategoryId,
+                            onOpenChannelMenu = { targetChannel, listId, openCategories ->
+                                openChannelMenu(
+                                    channel = targetChannel,
+                                    listId = listId,
+                                    openCategories = openCategories,
+                                )
+                            },
                         )
                     }
                 }

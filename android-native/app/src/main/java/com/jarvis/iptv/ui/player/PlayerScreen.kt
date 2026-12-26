@@ -119,13 +119,16 @@ import com.jarvis.iptv.ui.channels.ChannelHistory
 import com.jarvis.iptv.ui.channels.TvGlyph
 import com.jarvis.iptv.ui.components.rememberClockMillis
 import com.jarvis.iptv.ui.guide.TvGuideState
+import com.jarvis.iptv.ui.im.ImCenterHold
 import com.jarvis.iptv.ui.im.ImColors
 import com.jarvis.iptv.ui.im.ImDimens
 import com.jarvis.iptv.ui.im.ImFormat
+import com.jarvis.iptv.ui.im.ImHoldEvent
 import com.jarvis.iptv.ui.im.ImLogo
 import com.jarvis.iptv.ui.im.ImPill
 import com.jarvis.iptv.ui.im.ImProgressBar
 import com.jarvis.iptv.ui.im.ImSeriesSidePane
+import com.jarvis.iptv.ui.im.imTapLong
 import com.jarvis.iptv.ui.im.rememberImNow
 import com.jarvis.iptv.data.subtitles.AutoSubtitleAction
 import com.jarvis.iptv.data.subtitles.OpenSubtitlesClient
@@ -254,6 +257,7 @@ fun PlayerScreen(
     onBack: () -> Unit,
     zapTargets: List<PlaybackTarget> = listOf(PlaybackTarget(null, channel)),
     scopeCategoryId: String? = null,
+    onOpenChannelMenu: (Channel, String, Boolean) -> Unit = { _, _, _ -> },
 ) {
     var attempt by remember(channel) { mutableStateOf(0) }
     var streamState by remember(channel) { mutableStateOf<StreamState>(StreamState.Resolving) }
@@ -299,6 +303,7 @@ fun PlayerScreen(
             streamUrl = state.url,
             streamHeaders = state.headers,
             onBack = onBack,
+            onOpenChannelMenu = onOpenChannelMenu,
         )
     }
 }
@@ -396,6 +401,7 @@ private fun PlayerContent(
     streamUrl: String,
     streamHeaders: Map<String, String>,
     onBack: () -> Unit,
+    onOpenChannelMenu: (Channel, String, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val localView = LocalView.current
@@ -500,6 +506,7 @@ private fun PlayerContent(
     var pickerGroupIndex by remember { mutableIntStateOf(0) }
     var pickerEpgFocused by remember { mutableStateOf(false) }
     var pickerProgramIndex by remember { mutableIntStateOf(0) }
+    val pickerCenterHold = remember { ImCenterHold() }
     var historyIndex by remember { mutableIntStateOf(0) }
     var showChannelBanner by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableStateOf(0) }
@@ -527,13 +534,6 @@ private fun PlayerContent(
             .toSet()
         ChannelFilters.groups(pickerLiveChannels, uiState.source.providerGroups.live, hidden)
     }
-    val pickerGroupCounts = remember(pickerLiveChannels, pickerProviderGroups) {
-        val counts = ChannelFilters.groupCounts(pickerLiveChannels)
-        val withAll = LinkedHashMap<String, Int>()
-        withAll[ChannelFilters.ALL] = pickerLiveChannels.size
-        withAll.putAll(counts)
-        withAll
-    }
     val categoryTargets = remember(scopeCategoryId, uiState.resolvedCategories) {
         if (scopeCategoryId == null) {
             emptyList<PlaybackTarget>()
@@ -554,8 +554,34 @@ private fun PlayerContent(
     val currentLiveTargets = remember(pickerLiveChannels, activeProviderListId) {
         pickerLiveChannels.map { PlaybackTarget(activeProviderListId, it) }
     }
+    val pickerGroupIds = remember(pickerProviderGroups, uiState.resolvedCategories) {
+        PlayerPickerGroups.groupIds(
+            categories = uiState.resolvedCategories,
+            providerGroups = pickerProviderGroups,
+        )
+    }
+    val pickerGroupCounts = remember(
+        pickerGroupIds,
+        currentLiveTargets,
+        uiState.source.favorites,
+        uiState.resolvedCategories,
+    ) {
+        pickerGroupIds.associateWith { group ->
+            PlayerPickerGroups.groupCount(
+                group = group,
+                currentLiveTargets = currentLiveTargets,
+                favorites = uiState.source.favorites,
+                categories = uiState.resolvedCategories,
+            )
+        }
+    }
+    val pickerCategoryLabels = remember(uiState.resolvedCategories) {
+        uiState.resolvedCategories.associate {
+            PlayerPickerGroups.categoryGroupId(it.id) to it.name
+        }
+    }
     val canBrowsePickerGroups =
-        scopeCategoryId == null && channel.kind == ChannelKind.LIVE && pickerProviderGroups.size > 1
+        scopeCategoryId == null && channel.kind == ChannelKind.LIVE && pickerGroupIds.size > 1
     val pickerTargets = remember(
         scopeCategoryId,
         categoryTargets,
@@ -563,18 +589,19 @@ private fun PlayerContent(
         pickerGroup,
         channel.kind,
         currentLiveTargets,
+        uiState.source.favorites,
+        uiState.resolvedCategories,
     ) {
         val group = pickerGroup
         when {
             scopeCategoryId != null -> categoryTargets.ifEmpty { zapTargets }
-            group != null && channel.kind == ChannelKind.LIVE && currentLiveTargets.isNotEmpty() ->
-                if (group == ChannelFilters.ALL) {
-                    currentLiveTargets
-                } else {
-                    currentLiveTargets
-                        .filter { ChannelFilters.matchesGroup(it.channel, group) }
-                        .ifEmpty { currentLiveTargets }
-                }
+            group != null && channel.kind == ChannelKind.LIVE ->
+                PlayerPickerGroups.targetsForGroup(
+                    group = group,
+                    currentLiveTargets = currentLiveTargets,
+                    favorites = uiState.source.favorites,
+                    categories = uiState.resolvedCategories,
+                )
 
             else -> zapTargets
         }
@@ -1184,13 +1211,23 @@ private fun PlayerContent(
         }
     }
 
+    fun openPlayerChannelMenu(target: PlaybackTarget, openCategories: Boolean = false) {
+        val listId = target.listId ?: activeProviderListId ?: uiState.source.currentListId.orEmpty()
+        if (listId.isBlank()) return
+        JarvisLog.i(
+            "PLAYER channel menu open id=${target.channel.id} list=$listId categories=$openCategories",
+        )
+        onOpenChannelMenu(target.channel, listId, openCategories)
+    }
+
     fun openChannelList() {
-        if (pickerTargets.isEmpty()) return
+        if (pickerTargets.isEmpty() && !canBrowsePickerGroups) return
         val currentIndex = PlayerChannels.targetIndex(pickerTargets, currentTarget)
         pickerIndex = if (currentIndex >= 0) currentIndex else 0
         pickerGroupsOpen = false
         pickerEpgFocused = false
         pickerProgramIndex = 0
+        pickerCenterHold.reset()
         controlsVisible = false
         historyListOpen = false
         channelListOpen = true
@@ -1203,26 +1240,31 @@ private fun PlayerContent(
         val currentGroup = pickerGroup
         val previewGroup = pickerPreview?.group?.trim().orEmpty()
         val mappedPreview = if (previewGroup.isEmpty()) ChannelFilters.UNCATEGORIZED else previewGroup
+        val currentIndex = currentGroup?.let { pickerGroupIds.indexOf(it) } ?: -1
+        val previewIndex = pickerGroupIds.indexOf(mappedPreview)
         pickerGroupIndex = when {
-            currentGroup != null && pickerProviderGroups.indexOf(currentGroup) >= 0 ->
-                pickerProviderGroups.indexOf(currentGroup)
-            else -> pickerProviderGroups.indexOf(mappedPreview).coerceAtLeast(0)
+            currentIndex >= 0 -> currentIndex
+            previewIndex >= 0 -> previewIndex
+            else -> pickerGroupIds.indexOf(ChannelFilters.ALL).coerceAtLeast(0)
         }
+        pickerCenterHold.reset()
         pickerGroupsOpen = true
         pickerEpgFocused = false
         interactionTick += 1
-        JarvisLog.i("PLAYER channel list groups open groups=${pickerProviderGroups.size} index=$pickerGroupIndex")
+        JarvisLog.i("PLAYER channel list groups open groups=${pickerGroupIds.size} index=$pickerGroupIndex")
     }
 
     fun choosePickerGroup(group: String) {
         pickerGroup = group
-        val next = if (group == ChannelFilters.ALL) {
-            currentLiveTargets
-        } else {
-            currentLiveTargets.filter { ChannelFilters.matchesGroup(it.channel, group) }.ifEmpty { currentLiveTargets }
-        }
+        val next = PlayerPickerGroups.targetsForGroup(
+            group = group,
+            currentLiveTargets = currentLiveTargets,
+            favorites = uiState.source.favorites,
+            categories = uiState.resolvedCategories,
+        )
         val currentIndex = PlayerChannels.targetIndex(next, currentTarget)
         pickerIndex = if (currentIndex >= 0) currentIndex else 0
+        pickerCenterHold.reset()
         pickerGroupsOpen = false
         pickerEpgFocused = false
         pickerProgramIndex = 0
@@ -1275,6 +1317,7 @@ private fun PlayerContent(
 
     fun selectTarget(target: PlaybackTarget) {
         JarvisLog.i("PLAYER channel select id=${target.channel.id} name=${target.channel.name.take(80)}")
+        pickerCenterHold.reset()
         channelListOpen = false
         pickerGroupsOpen = false
         pickerEpgFocused = false
@@ -1621,25 +1664,26 @@ private fun PlayerContent(
 
                 if (!isInPip && isFullscreen && channelListOpen) {
                     if (action == KeyEvent.ACTION_DOWN) {
+                        if (!isCenterKey) pickerCenterHold.reset()
                         if (pickerGroupsOpen) {
                             when {
                                 isUp -> {
-                                    if (pickerProviderGroups.isNotEmpty()) {
+                                    if (pickerGroupIds.isNotEmpty()) {
                                         pickerGroupIndex = PlayerChannels.stepIndex(
                                             pickerGroupIndex,
                                             -1,
-                                            pickerProviderGroups.size,
+                                            pickerGroupIds.size,
                                         )
                                         interactionTick += 1
                                     }
                                 }
 
                                 isDown -> {
-                                    if (pickerProviderGroups.isNotEmpty()) {
+                                    if (pickerGroupIds.isNotEmpty()) {
                                         pickerGroupIndex = PlayerChannels.stepIndex(
                                             pickerGroupIndex,
                                             1,
-                                            pickerProviderGroups.size,
+                                            pickerGroupIds.size,
                                         )
                                         interactionTick += 1
                                     }
@@ -1647,7 +1691,7 @@ private fun PlayerContent(
 
                                 isCenterKey -> {
                                     if (native.repeatCount == 0) {
-                                        pickerProviderGroups.getOrNull(pickerGroupIndex)
+                                        pickerGroupIds.getOrNull(pickerGroupIndex)
                                             ?.let { choosePickerGroup(it) }
                                     }
                                 }
@@ -1659,6 +1703,7 @@ private fun PlayerContent(
                                 isLeft -> {
                                     if (native.repeatCount == 0) {
                                         JarvisLog.i("PLAYER channel list close")
+                                        pickerCenterHold.reset()
                                         pickerGroupsOpen = false
                                         channelListOpen = false
                                         pickerEpgFocused = false
@@ -1725,12 +1770,16 @@ private fun PlayerContent(
                                 }
 
                                 isCenterKey -> {
-                                    if (native.repeatCount == 0) {
-                                        pickerTargets.getOrNull(pickerIndex)?.let { selectTarget(it) }
+                                    val hold = pickerCenterHold.onDown(native.eventTime, native.repeatCount)
+                                    if (hold == ImHoldEvent.LONG_PRESS) {
+                                        pickerCenterHold.reset()
+                                        pickerTargets.getOrNull(pickerIndex)
+                                            ?.let { openPlayerChannelMenu(it) }
                                     }
                                 }
 
                                 isLeft -> {
+                                    pickerCenterHold.reset()
                                     if (canBrowsePickerGroups) {
                                         openPickerGroups()
                                     } else {
@@ -1741,6 +1790,7 @@ private fun PlayerContent(
                                 }
 
                                 isRight -> {
+                                    pickerCenterHold.reset()
                                     val preview = pickerTargets.getOrNull(pickerIndex)?.channel
                                     if (preview?.kind == ChannelKind.LIVE) {
                                         pickerProgramIndex = 0
@@ -1754,12 +1804,23 @@ private fun PlayerContent(
                                 }
                             }
                         }
-                    } else if (action == KeyEvent.ACTION_UP && isBackKey) {
-                        if (pickerGroupsOpen) {
-                            pickerGroupsOpen = false
-                        } else {
-                            JarvisLog.i("PLAYER channel list close")
-                            channelListOpen = false
+                    } else if (action == KeyEvent.ACTION_UP) {
+                        if (isCenterKey && !pickerGroupsOpen && !pickerEpgFocused) {
+                            when (pickerCenterHold.onUp(native.eventTime)) {
+                                ImHoldEvent.TAP -> pickerTargets.getOrNull(pickerIndex)?.let { selectTarget(it) }
+                                ImHoldEvent.LONG_PRESS -> pickerTargets.getOrNull(pickerIndex)
+                                    ?.let { openPlayerChannelMenu(it) }
+
+                                else -> Unit
+                            }
+                        } else if (isBackKey) {
+                            pickerCenterHold.reset()
+                            if (pickerGroupsOpen) {
+                                pickerGroupsOpen = false
+                            } else {
+                                JarvisLog.i("PLAYER channel list close")
+                                channelListOpen = false
+                            }
                         }
                     }
                     return@onPreviewKeyEvent true
@@ -2269,6 +2330,7 @@ private fun PlayerContent(
                                 onPip = { enterPip() },
                                 onChannels = { if (isSeriesEpisode) openSeriesPanel() else openChannelList() },
                                 onHistory = { openHistoryList() },
+                                onGroups = { openPlayerChannelMenu(currentTarget, openCategories = true) },
                                 onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
                             )
                         }
@@ -2289,6 +2351,7 @@ private fun PlayerContent(
                             onPip = { enterPip() },
                             onChannels = { if (isSeriesEpisode) openSeriesPanel() else openChannelList() },
                             onHistory = { openHistoryList() },
+                            onGroups = { openPlayerChannelMenu(currentTarget, openCategories = true) },
                             onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -2550,12 +2613,14 @@ private fun PlayerContent(
                         pickerEpgFocused = true
                         interactionTick += 1
                     },
-                    groups = if (canBrowsePickerGroups) pickerProviderGroups else emptyList(),
+                    groups = if (canBrowsePickerGroups) pickerGroupIds else emptyList(),
                     groupCounts = pickerGroupCounts,
+                    categoryLabels = pickerCategoryLabels,
                     activeGroup = pickerGroup,
                     groupsOpen = pickerGroupsOpen,
                     focusedGroupIndex = pickerGroupIndex,
                     onSelect = { selectTarget(it) },
+                    onChannelLongPress = { openPlayerChannelMenu(it) },
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
             }
@@ -3147,10 +3212,12 @@ private fun ChannelPickerPanel(
     onProgramTap: (Int) -> Unit = {},
     groups: List<String> = emptyList(),
     groupCounts: Map<String, Int> = emptyMap(),
+    categoryLabels: Map<String, String> = emptyMap(),
     activeGroup: String? = null,
     groupsOpen: Boolean = false,
     focusedGroupIndex: Int = 0,
     onSelect: (PlaybackTarget) -> Unit,
+    onChannelLongPress: (PlaybackTarget) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val channels = targets.map { it.channel }
@@ -3169,10 +3236,13 @@ private fun ChannelPickerPanel(
     val nowPlayingFullLabel = stringResource(R.string.player_now_playing_full)
     val noEpgInfoLabel = stringResource(R.string.player_no_epg_info)
     val allGroupsLabel = stringResource(R.string.im_group_all)
+    val favoritesGroupLabel = stringResource(R.string.im_menu_favorites)
     val uncategorizedGroupLabel = stringResource(R.string.guide_uncategorized)
     val groupsLabel = stringResource(R.string.player_groups_label)
     val groupsHintFormat = stringResource(R.string.player_picker_groups_hint)
     val channelsGroupsHintFormat = stringResource(R.string.player_picker_channels_hint_groups)
+    val holdGroupsHint = stringResource(R.string.im_player_picker_hold_groups)
+    val emptyGroupLabel = stringResource(R.string.player_picker_empty_group)
     val programsHintFormat = stringResource(R.string.player_picker_programs_hint)
     val epgLoadingLabel = stringResource(R.string.player_epg_loading)
     val widePanel = LocalConfiguration.current.screenWidthDp >= 720
@@ -3239,9 +3309,11 @@ private fun ChannelPickerPanel(
                     itemsIndexed(groups, key = { _, group -> group }) { index, group ->
                         val focused = index == focusedGroupIndex
                         val selected = activeGroup != null && group == activeGroup
-                        val label = when (group) {
-                            ChannelFilters.ALL -> allGroupsLabel
-                            ChannelFilters.UNCATEGORIZED -> uncategorizedGroupLabel
+                        val label = when {
+                            group == ChannelFilters.ALL -> allGroupsLabel
+                            group == ChannelFilters.UNCATEGORIZED -> uncategorizedGroupLabel
+                            group == PlayerPickerGroups.FAVORITES -> favoritesGroupLabel
+                            PlayerPickerGroups.isCategoryGroup(group) -> categoryLabels[group] ?: group
                             else -> group
                         }
                         val count = groupCounts[group]
@@ -3318,7 +3390,9 @@ private fun ChannelPickerPanel(
                 Text(
                     text = when {
                         seasonNumber != null -> stringResource(R.string.player_picker_episodes_hint, channels.size)
-                        groups.isNotEmpty() -> String.format(channelsGroupsHintFormat, channels.size)
+                        groups.isNotEmpty() ->
+                            String.format(channelsGroupsHintFormat, channels.size) + " · " + holdGroupsHint
+
                         programsEnabled -> String.format(stringResource(R.string.player_picker_channels_hint_programs), channels.size)
                         else -> stringResource(R.string.player_picker_channels_hint, channels.size)
                     },
@@ -3335,76 +3409,89 @@ private fun ChannelPickerPanel(
                     .height(1.dp)
                     .background(ImColors.Outline),
             )
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = 6.dp),
-            ) {
-                itemsIndexed(channels, key = { index, item -> "$index|${item.id}" }) { index, item ->
-                    val selected = index == selectedIndex
-                    val target = targets.getOrNull(index)
-                    val current = target != null && currentTarget != null &&
-                        PlayerChannels.sameTarget(target, currentTarget)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(
-                                if (selected) {
-                                    ImColors.Accent.copy(alpha = 0.20f)
-                                } else {
-                                    Color.Transparent
-                                },
-                            )
-                            .border(
-                                1.dp,
-                                if (selected) ImColors.Accent else Color.Transparent,
-                                RoundedCornerShape(6.dp),
-                            )
-                            .clickable { target?.let(onSelect) }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = (index + 1).toString().padStart(3, '0'),
-                            color = if (selected) ImColors.Accent else ImColors.AccentDim,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 10.sp,
-                            modifier = Modifier.width(38.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+            if (channels.isEmpty()) {
+                Text(
+                    text = emptyGroupLabel,
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                )
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 6.dp),
+                ) {
+                    itemsIndexed(channels, key = { index, item -> "$index|${item.id}" }) { index, item ->
+                        val selected = index == selectedIndex
+                        val target = targets.getOrNull(index)
+                        val current = target != null && currentTarget != null &&
+                            PlayerChannels.sameTarget(target, currentTarget)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(
+                                    if (selected) {
+                                        ImColors.Accent.copy(alpha = 0.20f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) ImColors.Accent else Color.Transparent,
+                                    RoundedCornerShape(6.dp),
+                                )
+                                .imTapLong(
+                                    onClick = { target?.let(onSelect) },
+                                    onLongClick = { target?.let(onChannelLongPress) },
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                text = item.name,
-                                color = if (selected) ImColors.Accent else ImColors.Text,
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (item.episodeNumber != null) {
-                                    String.format(seasonEpisodeFormat, item.seasonNumber ?: seasonNumber ?: 1, item.episodeNumber ?: 0)
-                                } else {
-                                    item.group?.trim()?.takeIf { it.isNotBlank() } ?: uncategorizedLabel
-                                },
-                                color = ImColors.TextDim,
+                                text = (index + 1).toString().padStart(3, '0'),
+                                color = if (selected) ImColors.Accent else ImColors.AccentDim,
                                 fontFamily = FontFamily.SansSerif,
                                 fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(38.dp),
                             )
-                        }
-                        if (current) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = nowLabel,
-                                color = ImColors.Amber,
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 9.sp,
-                                letterSpacing = 1.sp,
-                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.name,
+                                    color = if (selected) ImColors.Accent else ImColors.Text,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (item.episodeNumber != null) {
+                                        String.format(seasonEpisodeFormat, item.seasonNumber ?: seasonNumber ?: 1, item.episodeNumber ?: 0)
+                                    } else {
+                                        item.group?.trim()?.takeIf { it.isNotBlank() } ?: uncategorizedLabel
+                                    },
+                                    color = ImColors.TextDim,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (current) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = nowLabel,
+                                    color = ImColors.Amber,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 9.sp,
+                                    letterSpacing = 1.sp,
+                                )
+                            }
                         }
                     }
                 }
@@ -4012,6 +4099,7 @@ private fun PlayerOverlayIconRow(
     onPip: () -> Unit,
     onChannels: () -> Unit,
     onHistory: () -> Unit,
+    onGroups: () -> Unit,
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -4041,6 +4129,11 @@ private fun PlayerOverlayIconRow(
                 onClick = onHistory,
             )
         }
+        PlayerIconButton(
+            iconRes = R.drawable.ic_group_add,
+            contentDescription = stringResource(R.string.im_player_add_to_group),
+            onClick = onGroups,
+        )
         PlayerIconButton(
             iconRes = if (isFavorite) R.drawable.ic_star_menu else R.drawable.ic_star_outline_im,
             contentDescription = stringResource(R.string.im_menu_favorites),

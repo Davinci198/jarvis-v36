@@ -298,4 +298,7 @@
     <string name="im_subtitle_search_retry">Reîncearcă</string>
     <string name="im_subtitle_back">Înapoi</string>
     <string name="im_subtitle_result_meta">%1$s · %2$d descărcări</string>
+    <string name="im_player_add_to_group">Adaugă în grup</string>
+    <string name="im_player_picker_hold_groups">ține OK: categorii</string>
+    <string name="player_picker_empty_group">Niciun canal în acest grup.</string>
 </resources>

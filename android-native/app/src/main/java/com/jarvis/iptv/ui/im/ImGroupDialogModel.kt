@@ -28,6 +28,7 @@ sealed interface ImGroupRowAction {
     data object Manage : ImGroupRowAction
     data object Done : ImGroupRowAction
     data object SelectAll : ImGroupRowAction
+    data object OpenFavorites : ImGroupRowAction
     data class SelectGroup(val group: String) : ImGroupRowAction
     data class OpenCategory(val categoryId: String) : ImGroupRowAction
     data object CreateCategory : ImGroupRowAction
@@ -85,6 +86,7 @@ object ImGroupDialogModel {
         allCount: Int,
         activeSelection: String,
         categories: List<ResolvedCustomCategory>,
+        favoriteCount: Int = 0,
     ): List<ImGroupRow> {
         val tabKind = tab.kind
         return if (manage) {
@@ -107,22 +109,30 @@ object ImGroupDialogModel {
             }
         } else {
             buildList {
-                add(ImGroupRow(ImGroupRowAction.Manage))
-                categories.forEach { category ->
-                    add(
-                        ImGroupRow(
-                            action = ImGroupRowAction.OpenCategory(category.id),
-                            categoryName = category.name,
-                            count = category.entries.size,
-                        ),
-                    )
-                }
+                categories
+                    .sortedByDescending { it.category.createdAt }
+                    .forEach { category ->
+                        add(
+                            ImGroupRow(
+                                action = ImGroupRowAction.OpenCategory(category.id),
+                                categoryName = category.name,
+                                count = category.entries.size,
+                            ),
+                        )
+                    }
                 add(ImGroupRow(ImGroupRowAction.CreateCategory))
+                add(ImGroupRow(ImGroupRowAction.Manage))
                 add(
                     ImGroupRow(
                         action = ImGroupRowAction.SelectAll,
                         count = allCount,
                         selected = activeSelection == ChannelFilters.ALL,
+                    ),
+                )
+                add(
+                    ImGroupRow(
+                        action = ImGroupRowAction.OpenFavorites,
+                        count = favoriteCount,
                     ),
                 )
                 visibleGroups.forEach { group ->
