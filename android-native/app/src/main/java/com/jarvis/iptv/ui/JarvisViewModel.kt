@@ -65,6 +65,8 @@ class JarvisViewModel(
     private var draftSaveJob: Job? = null
     private var categoriesJob: Job? = null
     private var providerChannelsJob: Job? = null
+    private var providerChannelsRefreshPending = false
+    private var pendingSilentRefresh = false
     private var rawProviderChannels: List<ActiveProviderChannels> = emptyList()
     private val providerSwitchMutex = Mutex()
     private var downloadedUpdate: Pair<Int, File>? = null
@@ -140,16 +142,22 @@ class JarvisViewModel(
     }
 
     private fun scheduleProviderChannelsRefresh() {
-        providerChannelsJob?.cancel()
+        if (providerChannelsJob?.isActive == true) {
+            providerChannelsRefreshPending = true
+            return
+        }
         providerChannelsJob = viewModelScope.launch {
             try {
-                val providers = repo.resolveActiveProviderChannels()
-                rawProviderChannels = providers
-                _ui.update { state ->
-                    state.copy(
-                        activeProviderChannels = filterParentalProviders(providers, state.settings),
-                    )
-                }
+                do {
+                    providerChannelsRefreshPending = false
+                    val providers = repo.resolveActiveProviderChannels()
+                    rawProviderChannels = providers
+                    _ui.update { state ->
+                        state.copy(
+                            activeProviderChannels = filterParentalProviders(providers, state.settings),
+                        )
+                    }
+                } while (providerChannelsRefreshPending)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -922,7 +930,10 @@ class JarvisViewModel(
     }
 
     fun refreshPlaylist(silent: Boolean = false) {
-        if (_ui.value.refreshingPlaylist) return
+        if (_ui.value.refreshingPlaylist) {
+            if (silent) pendingSilentRefresh = true
+            return
+        }
         if (_ui.value.source.source == null) {
             if (!silent) showToast(AppMessages.t("There is no active playlist.", "Nu există o listă activă."))
             return
@@ -931,7 +942,11 @@ class JarvisViewModel(
         _ui.update { it.copy(refreshingPlaylist = true) }
         val capturedListId = repo.state.value.currentListId
         viewModelScope.launch {
-            val result = repo.refreshActive()
+            val result = if (silent) {
+                repo.refreshActiveInBackground(capturedListId)
+            } else {
+                repo.refreshActive()
+            }
             val now = System.currentTimeMillis()
             _ui.update { it.copy(refreshingPlaylist = false) }
             result.onSuccess {
@@ -952,6 +967,10 @@ class JarvisViewModel(
                         error.message ?: AppMessages.t("Playlist update failed.", "Actualizarea listei a eșuat."),
                     )
                 }
+            }
+            if (pendingSilentRefresh) {
+                pendingSilentRefresh = false
+                maybeAutoRefresh()
             }
         }
     }

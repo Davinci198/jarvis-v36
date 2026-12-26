@@ -36,8 +36,11 @@ import com.jarvis.iptv.data.storage.StoredChannels
 import com.jarvis.iptv.util.AppMessages
 import com.jarvis.iptv.util.JarvisLog
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +48,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -97,6 +101,8 @@ class SourceRepository(
 ) {
     private val _state = MutableStateFlow(SourceState())
     val state: StateFlow<SourceState> = _state.asStateFlow()
+    private val workDispatcher: CoroutineDispatcher =
+        scope.coroutineContext[CoroutineDispatcher] ?: Dispatchers.Default
 
     private var cachedDraft: FormDraft? = null
     private var draftLoaded = false
@@ -112,12 +118,12 @@ class SourceRepository(
     private var hiddenGroupsByListState: Map<String, ProviderGroups> = emptyMap()
     private var hiddenChannelsByListState: Map<String, Set<String>> = emptyMap()
     private var customCategoriesState: List<CustomCategory> = emptyList()
-    private val listChannelsCache = mutableMapOf<String, List<Channel>>()
+    private val listStoredCache = ConcurrentHashMap<String, StoredChannels>()
     private var historyAllState: List<WatchHistoryEntry> = emptyList()
     private var playbackAllState: List<PlaybackPositionEntry> = emptyList()
     private var legacyFavoritesState: Set<String> = emptySet()
     private var legacyHiddenGroupsState: ProviderGroups = ProviderGroups()
-    private val loggedReferenceIssues = mutableSetOf<String>()
+    private val loggedReferenceIssues: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     suspend fun hydrate() {
         JarvisLog.i("REPO hydrate start")
@@ -149,7 +155,7 @@ class SourceRepository(
 
             var listsChanged = false
             val providerGroups = if (data.providerGroups.isEmpty()) {
-                deriveProviderGroups(data.channels)
+                withContext(workDispatcher) { deriveProviderGroups(data.channels) }
             } else {
                 data.providerGroups
             }
@@ -250,6 +256,28 @@ class SourceRepository(
                 storage.saveHiddenGroups(ProviderGroups())
             }
 
+            val activeList = currentListId?.let { id -> savedLists.firstOrNull { it.id == id } }
+            val activeSource = activeList?.source ?: data.source
+            val activeChannels: List<Channel>
+            val activeProviderGroups: ProviderGroups
+            if (activeList != null) {
+                val storedActive = runCatching { storage.loadListChannels(activeList) }.getOrNull()
+                if (storedActive != null && storedActive.channels.isNotEmpty()) {
+                    activeChannels = storedActive.channels
+                    activeProviderGroups = if (storedActive.groups.isEmpty()) {
+                        withContext(workDispatcher) { deriveProviderGroups(storedActive.channels) }
+                    } else {
+                        storedActive.groups
+                    }
+                } else {
+                    activeChannels = data.channels
+                    activeProviderGroups = providerGroups
+                }
+            } else {
+                activeChannels = data.channels
+                activeProviderGroups = providerGroups
+            }
+
             // Store internal.
             activeListIdsState = activeListIds
             currentListIdState = currentListId
@@ -257,7 +285,10 @@ class SourceRepository(
             hiddenGroupsByListState = hiddenGroupsByList
             hiddenChannelsByListState = hiddenChannelsByList
             customCategoriesState = customCategories
-            listChannelsCache.clear()
+            listStoredCache.clear()
+            if (currentListId != null && activeChannels.isNotEmpty()) {
+                listStoredCache[currentListId] = StoredChannels(activeChannels, activeProviderGroups)
+            }
             historyAllState = historyAll
             playbackAllState = playbackAll
             legacyFavoritesState = legacyFavorites
@@ -292,10 +323,10 @@ class SourceRepository(
 
             _state.update {
                 it.copy(
-                    source = data.source,
-                    channels = data.channels,
+                    source = activeSource,
+                    channels = activeChannels,
                     favorites = visibleFavorites,
-                    providerGroups = providerGroups,
+                    providerGroups = activeProviderGroups,
                     savedLists = savedLists,
                     activeListIds = activeListIds,
                     currentListId = currentListId,
@@ -311,7 +342,7 @@ class SourceRepository(
             }
             JarvisLog.i(
                 "REPO hydrate ok source=${data.source?.javaClass?.simpleName ?: "none"} " +
-                    "channels=${data.channels.size} favorites=${visibleFavorites.size} " +
+                    "channels=${activeChannels.size} favorites=${visibleFavorites.size} " +
                     "history=${visibleHistory.size}"
             )
         } catch (error: CancellationException) {
@@ -357,9 +388,12 @@ class SourceRepository(
             MacUtils.detectFromUrl(url)
         }
         val content = m3u.fetch(url, effectiveMac)
-        val channels = M3uParser.parse(content)
-        if (channels.isEmpty()) {
-            throw IllegalStateException(AppMessages.t("The M3U playlist contains no channels.", "Playlist-ul M3U nu conține niciun canal."))
+        val (channels, groups) = withContext(workDispatcher) {
+            val parsed = M3uParser.parse(content)
+            if (parsed.isEmpty()) {
+                throw IllegalStateException(AppMessages.t("The M3U playlist contains no channels.", "Playlist-ul M3U nu conține niciun canal."))
+            }
+            parsed to deriveProviderGroups(parsed)
         }
         JarvisLog.i("REPO M3U parsed channels=${channels.size}")
         val source = SourceConfig.M3uUrl(
@@ -367,21 +401,24 @@ class SourceRepository(
             mac = effectiveMac,
             sourceId = newSourceId("local-m3u"),
         )
-        LoadedSource(source, channels, deriveProviderGroups(channels))
+        LoadedSource(source, channels, groups)
     }
 
     suspend fun loadM3uRaw(content: String, listName: String? = null): Result<Unit> = persistLoad("m3u_file", listName) {
         JarvisLog.i("REPO loadM3uRaw start chars=${content.length}")
-        val channels = M3uParser.parse(content)
-        if (channels.isEmpty()) {
-            throw IllegalStateException(AppMessages.t("The file contains no valid M3U channels (#EXTINF + URL).", "Fișierul nu conține canale M3U valide (#EXTINF + URL)."))
+        val (channels, groups) = withContext(workDispatcher) {
+            val parsed = M3uParser.parse(content)
+            if (parsed.isEmpty()) {
+                throw IllegalStateException(AppMessages.t("The file contains no valid M3U channels (#EXTINF + URL).", "Fișierul nu conține canale M3U valide (#EXTINF + URL)."))
+            }
+            parsed to deriveProviderGroups(parsed)
         }
         JarvisLog.i("REPO M3U file parsed channels=${channels.size}")
         val source = SourceConfig.M3uFile(
             url = "local-file",
             sourceId = newSourceId("local-file"),
         )
-        LoadedSource(source, channels, deriveProviderGroups(channels))
+        LoadedSource(source, channels, groups)
     }
 
     suspend fun loadXtream(
@@ -399,7 +436,11 @@ class SourceRepository(
             password = password,
             sourceId = newSourceId("xtream"),
         )
-        val groups = if (loaded.groups.isEmpty()) deriveProviderGroups(loaded.channels) else loaded.groups
+        val groups = if (loaded.groups.isEmpty()) {
+            withContext(workDispatcher) { deriveProviderGroups(loaded.channels) }
+        } else {
+            loaded.groups
+        }
         LoadedSource(source, loaded.channels, groups)
     }
 
@@ -424,7 +465,11 @@ class SourceRepository(
             mac = loaded.mac.ifBlank { StalkerUtils.normalizeMac(mac) },
             sourceId = newSourceId("stalker"),
         )
-        val groups = if (loaded.groups.isEmpty()) deriveProviderGroups(loaded.channels) else loaded.groups
+        val groups = if (loaded.groups.isEmpty()) {
+            withContext(workDispatcher) { deriveProviderGroups(loaded.channels) }
+        } else {
+            loaded.groups
+        }
         LoadedSource(source, loaded.channels, groups)
     }
 
@@ -667,11 +712,13 @@ class SourceRepository(
         }
     }
 
-    suspend fun refreshActive(): Result<Unit> = sourceMutex.withLock {
-        val currentId = currentListIdState
-        if (currentId != null) {
-            return@withLock refreshSavedListLocked(currentId)
-        }
+    suspend fun refreshActive(): Result<Unit> {
+        val currentId = _state.value.currentListId
+        if (currentId != null) return refreshSavedList(currentId)
+        return refreshLegacySource()
+    }
+
+    private suspend fun refreshLegacySource(): Result<Unit> = sourceMutex.withLock {
         val state = _state.value
         val source = state.source
             ?: return@withLock Result.failure(
@@ -714,7 +761,7 @@ class SourceRepository(
             }
             storage.saveChannels(loaded.source, loaded.channels, loaded.groups)
             storage.saveSource(loaded.source)
-            listChannelsCache.clear()
+            listStoredCache.clear()
             if (listsChanged) storage.saveSavedLists(updatedLists)
             _state.update {
                 it.copy(
@@ -738,21 +785,128 @@ class SourceRepository(
         }
     }
 
+    /**
+     * Silent refresh that fetches outside [sourceMutex] and never toggles loading, so the
+     * user can switch providers instantly while it runs. Updates only [targetListId].
+     */
+    suspend fun refreshActiveInBackground(targetListId: String?): Result<Unit> {
+        if (targetListId == null) return refreshActive()
+        val state = _state.value
+        val list = state.savedLists.firstOrNull { it.id == targetListId }
+            ?: return Result.failure(
+                IllegalStateException(
+                    AppMessages.t("The saved list does not exist.", "Lista salvată nu există."),
+                ),
+            )
+        val source = list.source
+        if (source is SourceConfig.M3uFile) {
+            return Result.failure(
+                IllegalStateException(
+                    AppMessages.t(
+                        "Local file playlists cannot be refreshed automatically.",
+                        "Listele din fișier local nu pot fi actualizate automat.",
+                    ),
+                ),
+            )
+        }
+        JarvisLog.i("REPO refreshActive background start list=$targetListId type=${source.javaClass.simpleName}")
+        return try {
+            val loaded = loadSource(source)
+            var appliedList: SavedList? = null
+            var appliedCurrent = false
+            val applied = sourceMutex.withLock {
+                val currentState = _state.value
+                val existing = currentState.savedLists.firstOrNull { it.id == targetListId }
+                    ?: return@withLock Result.failure(
+                        IllegalStateException(
+                            AppMessages.t("The saved list does not exist.", "Lista salvată nu există."),
+                        ),
+                    )
+                if (existing.source.sourceId != source.sourceId) {
+                    return@withLock Result.failure(
+                        IllegalStateException(
+                            AppMessages.t(
+                                "The saved list changed while refreshing.",
+                                "Lista salvată s-a schimbat în timpul actualizării.",
+                            ),
+                        ),
+                    )
+                }
+                val now = System.currentTimeMillis()
+                val updatedList = existing.copy(
+                    source = loaded.source,
+                    channelCount = loaded.channels.size,
+                    updatedAt = now,
+                )
+                val stored = StoredChannels(loaded.channels, loaded.groups)
+                if (loaded.channels.isNotEmpty()) {
+                    listStoredCache[updatedList.id] = stored
+                } else {
+                    listStoredCache.remove(updatedList.id)
+                }
+                val updatedLists = currentState.savedLists.map {
+                    if (it.id == updatedList.id) updatedList else it
+                }
+                storage.saveSavedLists(updatedLists)
+                val stillCurrent = currentState.currentListId == updatedList.id
+                if (stillCurrent) {
+                    storage.saveSource(loaded.source)
+                    _state.update {
+                        it.copy(
+                            source = loaded.source,
+                            channels = loaded.channels,
+                            providerGroups = loaded.groups,
+                            savedLists = updatedLists,
+                            error = null,
+                        )
+                    }
+                } else {
+                    _state.update { it.copy(savedLists = updatedLists) }
+                }
+                appliedList = updatedList
+                appliedCurrent = stillCurrent
+                Result.success(Unit)
+            }
+            if (applied.isFailure) return applied
+            val updatedList = appliedList ?: return Result.success(Unit)
+            // Heavy file encryption/JSON write happens outside sourceMutex so provider
+            // switching stays instant even with very large playlists.
+            storage.saveListChannels(updatedList, loaded.channels, loaded.groups)
+            if (_state.value.savedLists.none { it.id == updatedList.id }) {
+                storage.deleteListChannels(updatedList.id)
+                listStoredCache.remove(updatedList.id)
+            }
+            JarvisLog.i(
+                "REPO refreshActive background ok list=${updatedList.id} " +
+                    "channels=${loaded.channels.size} current=$appliedCurrent",
+            )
+            Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.w("REPO refreshActive background failed list=$targetListId: ${error.message}")
+            Result.failure(error)
+        }
+    }
+
     private suspend fun loadSource(source: SourceConfig): LoadedSource {
         JarvisLog.i("REPO loadSource start type=${source.javaClass.simpleName}")
         return when (source) {
             is SourceConfig.M3uUrl -> {
                 val content = m3u.fetch(source.url, source.mac)
-                val channels = M3uParser.parse(content)
-                if (channels.isEmpty()) {
-                    throw IllegalStateException(
-                        AppMessages.t(
-                            "The M3U playlist contains no channels.",
-                            "Playlist-ul M3U nu conține niciun canal.",
-                        ),
-                    )
+                val (channels, groups) = withContext(workDispatcher) {
+                    val parsed = M3uParser.parse(content)
+                    if (parsed.isEmpty()) {
+                        throw IllegalStateException(
+                            AppMessages.t(
+                                "The M3U playlist contains no channels.",
+                                "Playlist-ul M3U nu conține niciun canal.",
+                            ),
+                        )
+                    }
+                    parsed to deriveProviderGroups(parsed)
                 }
-                LoadedSource(source, channels, deriveProviderGroups(channels))
+                LoadedSource(source, channels, groups)
             }
 
             is SourceConfig.Xtream -> {
@@ -766,7 +920,7 @@ class SourceRepository(
                     )
                 }
                 val groups = if (result.groups.isEmpty()) {
-                    deriveProviderGroups(result.channels)
+                    withContext(workDispatcher) { deriveProviderGroups(result.channels) }
                 } else {
                     result.groups
                 }
@@ -796,7 +950,7 @@ class SourceRepository(
                     mac = result.mac.ifBlank { source.mac },
                 )
                 val groups = if (result.groups.isEmpty()) {
-                    deriveProviderGroups(result.channels)
+                    withContext(workDispatcher) { deriveProviderGroups(result.channels) }
                 } else {
                     result.groups
                 }
@@ -990,7 +1144,7 @@ class SourceRepository(
             hiddenGroupsByListState = hiddenGroupsByList
             hiddenChannelsByListState = hiddenChannelsByList
             customCategoriesState = customCategories
-            listChannelsCache.clear()
+            listStoredCache.clear()
             historyAllState = historyAll
             playbackAllState = playbackAll
             legacyFavoritesState = emptySet()
@@ -1136,8 +1290,19 @@ class SourceRepository(
         }
     }
 
-    private suspend fun loadListForSwitch(list: SavedList): StoredChannels? =
-        storage.loadListChannels(list)
+    private suspend fun loadListForSwitch(list: SavedList): StoredChannels? {
+        listStoredCache[list.id]?.takeIf { it.channels.isNotEmpty() }?.let { return it }
+        val loaded = storage.loadListChannels(list) ?: return null
+        if (loaded.channels.isNotEmpty()) listStoredCache[list.id] = loaded
+        return loaded
+    }
+
+    private fun persistCurrentChannelsAsync(source: SourceConfig, stored: StoredChannels) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            runCatching { storage.saveChannels(source, stored.channels, stored.groups) }
+                .onFailure { JarvisLog.e("REPO saveChannels async failed", it) }
+        }
+    }
 
     suspend fun activateSavedList(id: String): Result<Unit> = sourceMutex.withLock {
         val state = _state.value
@@ -1148,9 +1313,10 @@ class SourceRepository(
             return@withLock Result.success(Unit)
         }
         JarvisLog.i("REPO activateSavedList id=$id")
-        _state.update { it.copy(loading = true, error = it.error) }
+        val cached = listStoredCache[id]?.takeIf { it.channels.isNotEmpty() }
+        if (cached == null) _state.update { it.copy(loading = true, error = it.error) }
         val rawStored = try {
-            loadListForSwitch(list)
+            cached ?: loadListForSwitch(list)
         } catch (error: CancellationException) {
             _state.update { it.copy(loading = false) }
             throw error
@@ -1172,7 +1338,13 @@ class SourceRepository(
         }
         val stored = rawStored
         try {
-            storage.saveChannels(list.source, stored.channels, stored.groups)
+            val previousId = currentListIdState
+            if (previousId != null && previousId != id && state.channels.isNotEmpty()) {
+                listStoredCache.putIfAbsent(
+                    previousId,
+                    StoredChannels(state.channels, state.providerGroups),
+                )
+            }
             storage.saveSource(list.source)
             activeListIdsState = activeListIdsState + id
             currentListIdState = id
@@ -1198,6 +1370,7 @@ class SourceRepository(
                     error = null,
                 )
             }
+            persistCurrentChannelsAsync(list.source, stored)
             JarvisLog.i("REPO activateSavedList ok id=$id channels=${stored.channels.size}")
             Result.success(Unit)
         } catch (error: CancellationException) {
@@ -1256,9 +1429,10 @@ class SourceRepository(
             JarvisLog.i("REPO deactivateSavedList ok id=$id switchedTo=null")
             return@withLock Result.success(Unit)
         }
-        _state.update { it.copy(loading = true, error = it.error) }
+        val cached = listStoredCache[next.id]?.takeIf { it.channels.isNotEmpty() }
+        if (cached == null) _state.update { it.copy(loading = true, error = it.error) }
         val rawStored = try {
-            loadListForSwitch(next)
+            cached ?: loadListForSwitch(next)
         } catch (error: CancellationException) {
             _state.update { it.copy(loading = false) }
             throw error
@@ -1279,9 +1453,11 @@ class SourceRepository(
             return@withLock Result.failure(IllegalStateException(message))
         }
         val stored = rawStored
+        if (state.currentListId == id && state.channels.isNotEmpty()) {
+            listStoredCache[id] = StoredChannels(state.channels, state.providerGroups)
+        }
         activeListIdsState = activeListIdsState - id
         currentListIdState = next.id
-        storage.saveChannels(next.source, stored.channels, stored.groups)
         storage.saveSource(next.source)
         storage.saveActiveState(activeListIdsState, currentListIdState)
         val fav = favoritesByListState.getOrElse(next.id) { emptySet() }
@@ -1306,6 +1482,7 @@ class SourceRepository(
             )
         }
         JarvisLog.i("REPO deactivateSavedList ok id=$id switchedTo=${next.id}")
+        persistCurrentChannelsAsync(next.source, stored)
         Result.success(Unit)
     }
 
@@ -1320,10 +1497,11 @@ class SourceRepository(
         val state = _state.value
         val list = state.savedLists.firstOrNull { it.id == id }
             ?: return@withLock Result.failure(IllegalStateException(AppMessages.t("The saved list does not exist.", "Lista salvată nu există.")))
-        JarvisLog.i("REPO selectProvider id=$id")
-        _state.update { it.copy(loading = true, error = it.error) }
+        val cached = listStoredCache[id]?.takeIf { it.channels.isNotEmpty() }
+        JarvisLog.i("REPO selectProvider id=$id cached=${cached != null}")
+        if (cached == null) _state.update { it.copy(loading = true, error = it.error) }
         val rawStored = try {
-            loadListForSwitch(list)
+            cached ?: loadListForSwitch(list)
         } catch (error: CancellationException) {
             _state.update { it.copy(loading = false) }
             throw error
@@ -1345,7 +1523,13 @@ class SourceRepository(
         }
         val stored = rawStored
         try {
-            storage.saveChannels(list.source, stored.channels, stored.groups)
+            val previousId = currentListIdState
+            if (previousId != null && state.channels.isNotEmpty()) {
+                listStoredCache.putIfAbsent(
+                    previousId,
+                    StoredChannels(state.channels, state.providerGroups),
+                )
+            }
             storage.saveSource(list.source)
             currentListIdState = id
             storage.saveActiveState(activeListIdsState, currentListIdState)
@@ -1369,7 +1553,8 @@ class SourceRepository(
                     error = null,
                 )
             }
-            JarvisLog.i("REPO selectProvider ok id=$id channels=${stored.channels.size}")
+            persistCurrentChannelsAsync(list.source, stored)
+            JarvisLog.i("REPO selectProvider ok id=$id channels=${stored.channels.size} cached=${cached != null}")
             Result.success(Unit)
         } catch (error: CancellationException) {
             _state.update { it.copy(loading = false) }
@@ -1417,7 +1602,7 @@ class SourceRepository(
             val updated = state.savedLists.filterNot { it.id == id }
             storage.saveSavedLists(updated)
             storage.deleteListChannels(id)
-            listChannelsCache.remove(id)
+            listStoredCache.remove(id)
             // Clean per-provider state.
             favoritesByListState = favoritesByListState - id
             hiddenGroupsByListState = hiddenGroupsByListState - id
@@ -1442,9 +1627,8 @@ class SourceRepository(
             if (wasCurrent) {
                 val next = updated.firstOrNull { it.id in activeListIdsState }
                 if (next != null) {
-                    val stored = storage.loadListChannels(next)
+                    val stored = loadListForSwitch(next)
                     if (stored != null && stored.channels.isNotEmpty()) {
-                        storage.saveChannels(next.source, stored.channels, stored.groups)
                         storage.saveSource(next.source)
                         currentListIdState = next.id
                         val fav = favoritesByListState.getOrElse(next.id) { emptySet() }
@@ -1469,6 +1653,7 @@ class SourceRepository(
                                 error = null,
                             )
                         }
+                        persistCurrentChannelsAsync(next.source, stored)
                     } else {
                         currentListIdState = null
                         storage.clearSourceAndChannels()
@@ -1584,13 +1769,8 @@ class SourceRepository(
         }
     }
 
-    suspend fun refreshSavedList(id: String): Result<Unit> = sourceMutex.withLock {
-        refreshSavedListLocked(id)
-    }
-
-    private suspend fun refreshSavedListLocked(id: String): Result<Unit> {
-        val state = _state.value
-        val list = state.savedLists.firstOrNull { it.id == id }
+    suspend fun refreshSavedList(id: String): Result<Unit> {
+        val list = _state.value.savedLists.firstOrNull { it.id == id }
             ?: return Result.failure(
                 IllegalStateException(
                     AppMessages.t("The saved list does not exist.", "Lista salvată nu există."),
@@ -1606,40 +1786,101 @@ class SourceRepository(
                 ),
             )
         }
+        JarvisLog.i("REPO refreshSavedList start id=$id type=${list.source.javaClass.simpleName}")
         _state.update { it.copy(loading = true, error = null) }
+        val loaded = try {
+            loadSource(list.source)
+        } catch (cancelled: CancellationException) {
+            _state.update { it.copy(loading = false) }
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.e("REPO refreshSavedList failed", error)
+            _state.update { it.copy(loading = false, error = error.message) }
+            return Result.failure(error)
+        }
+        var appliedList: SavedList? = null
+        var appliedCurrent = false
+        val applied = try {
+            sourceMutex.withLock {
+                val state = _state.value
+                val existing = state.savedLists.firstOrNull { it.id == id }
+                if (existing == null) {
+                    _state.update { it.copy(loading = false) }
+                    return@withLock Result.failure(
+                        IllegalStateException(
+                            AppMessages.t("The saved list does not exist.", "Lista salvată nu există."),
+                        ),
+                    )
+                }
+                if (existing.source.sourceId != list.source.sourceId) {
+                    _state.update { it.copy(loading = false) }
+                    return@withLock Result.failure(
+                        IllegalStateException(
+                            AppMessages.t(
+                                "The saved list changed while refreshing.",
+                                "Lista salvată s-a schimbat în timpul actualizării.",
+                            ),
+                        ),
+                    )
+                }
+                val now = System.currentTimeMillis()
+                val updatedList = existing.copy(
+                    source = loaded.source,
+                    channelCount = loaded.channels.size,
+                    updatedAt = now,
+                )
+                val stored = StoredChannels(loaded.channels, loaded.groups)
+                if (loaded.channels.isNotEmpty()) {
+                    listStoredCache[id] = stored
+                } else {
+                    listStoredCache.remove(id)
+                }
+                val updatedLists = state.savedLists.map { if (it.id == id) updatedList else it }
+                storage.saveSavedLists(updatedLists)
+                val stillCurrent = state.currentListId == id
+                if (stillCurrent) {
+                    storage.saveSource(loaded.source)
+                    _state.update {
+                        it.copy(
+                            source = loaded.source,
+                            channels = loaded.channels,
+                            providerGroups = loaded.groups,
+                            savedLists = updatedLists,
+                            loading = false,
+                            error = null,
+                        )
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            savedLists = updatedLists,
+                            loading = false,
+                            error = null,
+                        )
+                    }
+                }
+                appliedList = updatedList
+                appliedCurrent = stillCurrent
+                Result.success(Unit)
+            }
+        } catch (cancelled: CancellationException) {
+            _state.update { it.copy(loading = false) }
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.e("REPO refreshSavedList failed", error)
+            _state.update { it.copy(loading = false, error = error.message) }
+            return Result.failure(error)
+        }
+        if (applied.isFailure) return applied
+        val updatedList = appliedList ?: return Result.success(Unit)
         return try {
-            val loaded = loadSource(list.source)
-            val now = System.currentTimeMillis()
-            val updatedList = list.copy(
-                source = loaded.source,
-                channelCount = loaded.channels.size,
-                updatedAt = now,
-            )
+            // Heavy file write runs outside sourceMutex so provider switching never waits.
             storage.saveListChannels(updatedList, loaded.channels, loaded.groups)
-            listChannelsCache.remove(id)
-            val updatedLists = state.savedLists.map { if (it.id == id) updatedList else it }
-            storage.saveSavedLists(updatedLists)
-            if (id == currentListIdState) {
+            if (_state.value.savedLists.none { it.id == id }) {
+                storage.deleteListChannels(id)
+                listStoredCache.remove(id)
+            } else if (appliedCurrent && _state.value.currentListId == id) {
                 storage.saveChannels(loaded.source, loaded.channels, loaded.groups)
-                storage.saveSource(loaded.source)
-                _state.update {
-                    it.copy(
-                        source = loaded.source,
-                        channels = loaded.channels,
-                        providerGroups = loaded.groups,
-                        savedLists = updatedLists,
-                        loading = false,
-                        error = null,
-                    )
-                }
-            } else {
-                _state.update {
-                    it.copy(
-                        savedLists = updatedLists,
-                        loading = false,
-                        error = null,
-                    )
-                }
             }
             JarvisLog.i("REPO refreshSavedList ok id=$id channels=${loaded.channels.size}")
             Result.success(Unit)
@@ -1969,13 +2210,14 @@ class SourceRepository(
         persistCategories(updated)
     }
 
-    suspend fun resolveCategories(): List<ResolvedCustomCategory> = sourceMutex.withLock {
+    suspend fun resolveCategories(): List<ResolvedCustomCategory> {
         val state = _state.value
         val listsById = state.savedLists.associateBy { it.id }
-        val currentId = currentListIdState
-        val active = activeListIdsState
+        val currentId = state.currentListId
+        val active = state.activeListIds
+        val hiddenByList = hiddenChannelsByListState
         val fallbackCache = mutableMapOf<String, Pair<SavedList, Channel>?>()
-        state.customCategories.mapNotNull { category ->
+        return state.customCategories.mapNotNull { category ->
             val entries = category.entries.mapNotNull { ref ->
                 val list = listsById[ref.listId] ?: return@mapNotNull null
                 val channels = channelsForCategory(
@@ -2010,7 +2252,7 @@ class SourceRepository(
                         }
                     }
                 }
-                val hidden = hiddenChannelsByListState[resolvedList.id].orEmpty()
+                val hidden = hiddenByList[resolvedList.id].orEmpty()
                 if (channel != null && ChannelVisibility.isHidden(channel, hidden)) {
                     return@mapNotNull null
                 }
@@ -2063,11 +2305,11 @@ class SourceRepository(
         list: SavedList,
     ): List<Channel> {
         if (listId == currentId) return currentChannels
-        listChannelsCache[listId]?.let { return it }
+        listStoredCache[listId]?.takeIf { it.channels.isNotEmpty() }?.let { return it.channels }
         val loaded = runCatching { storage.loadListChannels(list) }
         val stored = loaded.getOrNull()
         if (loaded.isSuccess && stored != null) {
-            listChannelsCache[listId] = stored.channels
+            if (stored.channels.isNotEmpty()) listStoredCache[listId] = stored
             return stored.channels
         }
         val reason = if (loaded.isFailure) {
@@ -2083,11 +2325,12 @@ class SourceRepository(
     }
 
     /** Channels of every active provider list, in saved-list order, for global search. */
-    suspend fun resolveActiveProviderChannels(): List<ActiveProviderChannels> = sourceMutex.withLock {
+    suspend fun resolveActiveProviderChannels(): List<ActiveProviderChannels> {
         val state = _state.value
-        val currentId = currentListIdState
-        val active = activeListIdsState
-        state.savedLists
+        val currentId = state.currentListId
+        val active = state.activeListIds
+        val hiddenByList = hiddenChannelsByListState
+        return state.savedLists
             .filter { it.id in active }
             .map { list ->
                 ActiveProviderChannels(
@@ -2099,7 +2342,7 @@ class SourceRepository(
                         currentChannels = state.channels,
                         list = list,
                     ),
-                    hiddenChannelIds = hiddenChannelsByListState[list.id].orEmpty(),
+                    hiddenChannelIds = hiddenByList[list.id].orEmpty(),
                 )
             }
     }
@@ -2191,7 +2434,8 @@ class SourceRepository(
         return try {
             val (source, channels, groups) = block()
             sourceMutex.withLock {
-                val existing = _state.value.savedLists
+                val beforeSwitch = _state.value
+                val existing = beforeSwitch.savedLists
                 val written = saveListEntry(
                     existing = existing,
                     requestedName = listName,
@@ -2202,6 +2446,13 @@ class SourceRepository(
                 val savedLists = written.lists
                 val saved = written.list
                 val savedSource = saved.source
+                val previousId = beforeSwitch.currentListId
+                if (previousId != null && previousId != saved.id && beforeSwitch.channels.isNotEmpty()) {
+                    listStoredCache.putIfAbsent(
+                        previousId,
+                        StoredChannels(beforeSwitch.channels, beforeSwitch.providerGroups),
+                    )
+                }
                 storage.saveChannels(savedSource, channels, groups)
                 storage.saveSource(savedSource)
                 activeListIdsState = activeListIdsState + saved.id
@@ -2286,7 +2537,11 @@ class SourceRepository(
             )
         }
         storage.saveListChannels(list, channels, groups)
-        listChannelsCache.remove(list.id)
+        if (channels.isNotEmpty()) {
+            listStoredCache[list.id] = StoredChannels(channels, groups)
+        } else {
+            listStoredCache.remove(list.id)
+        }
         val updated = if (match != null) {
             existing.map { if (it.id == match.id) list else it }
         } else {

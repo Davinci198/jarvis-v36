@@ -256,13 +256,17 @@ internal fun ImBrowseScreen(
 
     LaunchedEffect(gridIndex, columns, filtered.size) {
         if (filtered.isEmpty()) return@LaunchedEffect
-        val visible = gridState.layoutInfo.visibleItemsInfo
-        val first = visible.firstOrNull()?.index ?: 0
-        val last = visible.lastOrNull()?.index ?: 0
-        if (gridIndex < first || gridIndex > last) {
-            val row = gridIndex / columns
-            gridState.animateScrollToItem(((row - 1).coerceAtLeast(0)) * columns)
-        }
+        val info = gridState.layoutInfo
+        val focusedInfo = info.visibleItemsInfo.firstOrNull { it.index == gridIndex }
+        val fullyVisible = focusedInfo != null &&
+            focusedInfo.offset.y >= info.viewportStartOffset &&
+            focusedInfo.offset.y + focusedInfo.size.height <= info.viewportEndOffset
+        val target = browseGridScrollTarget(
+            gridIndex = gridIndex,
+            columns = columns,
+            focusedFullyVisible = fullyVisible,
+        )
+        if (target != null) gridState.animateScrollToItem(target)
     }
 
     Box(
@@ -603,6 +607,7 @@ internal fun ImBrowseScreen(
                     BrowseContentArea(
                         ui = ui,
                         kind = kind,
+                        compact = kind == null,
                         baseEmpty = base.isEmpty(),
                         allHidden = allHidden,
                         filtered = filtered,
@@ -660,6 +665,7 @@ internal fun ImBrowseScreen(
                 BrowseContentArea(
                     ui = ui,
                     kind = kind,
+                    compact = kind == null,
                     baseEmpty = base.isEmpty(),
                     allHidden = allHidden,
                     filtered = filtered,
@@ -709,10 +715,21 @@ internal fun ImBrowseScreen(
 private fun gridColumnsFor(widthDp: Float): Int =
     (widthDp / 165f).toInt().coerceIn(2, 6)
 
+/** First item of the focused row whenever the focused card is not fully visible. */
+internal fun browseGridScrollTarget(
+    gridIndex: Int,
+    columns: Int,
+    focusedFullyVisible: Boolean,
+): Int? {
+    if (columns <= 0 || gridIndex < 0 || focusedFullyVisible) return null
+    return (gridIndex / columns) * columns
+}
+
 @Composable
 private fun BrowseContentArea(
     ui: JarvisUiState,
     kind: ChannelKind?,
+    compact: Boolean,
     baseEmpty: Boolean,
     allHidden: Boolean,
     filtered: List<Channel>,
@@ -794,6 +811,7 @@ private fun BrowseContentArea(
                 BrowsePosterCard(
                     channel = channel,
                     focused = focused,
+                    compact = compact,
                     onClick = { onGridClick(channel) },
                     onLongClick = { onGridLongClick(channel) },
                 )
@@ -865,6 +883,7 @@ private fun BrowseInfoPanel(item: Channel, count: Int) {
 private fun BrowsePosterCard(
     channel: Channel,
     focused: Boolean,
+    compact: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -884,20 +903,20 @@ private fun BrowsePosterCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3f),
+                .aspectRatio(if (compact) 16f / 9f else 2f / 3f),
         ) {
             ImLogo(
                 logoUrl = channel.logo,
                 name = channel.name,
-                modifier = Modifier.fillMaxSize().padding(8.dp),
+                modifier = Modifier.fillMaxSize().padding(if (compact) 10.dp else 8.dp),
                 contentScale = ContentScale.Fit,
-                letterSize = 38,
+                letterSize = if (compact) 26 else 38,
             )
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(if (compact) 50.dp else 64.dp)
                     .background(
                         Brush.verticalGradient(
                             listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))
@@ -908,13 +927,13 @@ private fun BrowsePosterCard(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = if (compact) 6.dp else 8.dp),
             ) {
                 Text(
                     text = channel.name,
                     color = if (focused) ImColors.Text else ImColors.TextDim,
                     fontFamily = FontFamily.SansSerif,
-                    fontSize = 13.sp,
+                    fontSize = if (compact) 12.sp else 13.sp,
                     fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
