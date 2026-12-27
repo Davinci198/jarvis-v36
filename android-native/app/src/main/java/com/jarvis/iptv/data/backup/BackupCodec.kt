@@ -49,7 +49,7 @@ class BackupException(message: String) : Exception(message)
 
 object BackupCodec {
     const val MIN_PASSPHRASE = 4
-    const val FORMAT_VERSION = 1
+    const val FORMAT_VERSION = 3
     private val MAGIC = "JRVB1".toByteArray(Charsets.US_ASCII)
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
@@ -105,7 +105,7 @@ object BackupCodec {
         }
         return try {
             val payload = json.decodeFromString(BackupPayload.serializer(), plain.toString(Charsets.UTF_8))
-            if (payload.formatVersion != FORMAT_VERSION) {
+            if (payload.formatVersion !in 1..FORMAT_VERSION) {
                 throw BackupException("Unsupported backup content")
             }
             payload

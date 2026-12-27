@@ -146,7 +146,10 @@ class BackupCodecTest {
 
     @Test
     fun futureFormatVersionRejectedOnDecode() {
-        val bytes = BackupCodec.encode(samplePayload().copy(formatVersion = 2), "secret123")
+        val bytes = BackupCodec.encode(
+            samplePayload().copy(formatVersion = BackupCodec.FORMAT_VERSION + 1),
+            "secret123",
+        )
         assertThrows(BackupException::class.java) {
             BackupCodec.decode(bytes, "secret123")
         }
