@@ -96,10 +96,9 @@ object StalkerUtils {
             throw StalkerException("Invalid portal URL")
         }
         var path = parsed.encodedPath.trimEnd('/')
-        val lower = path.lowercase()
-        if (lower.endsWith("/portal.php")) path = path.dropLast("/portal.php".length)
-        if (lower.endsWith("/server/load.php")) path = path.dropLast("/server/load.php".length)
-        if (path.endsWith("/c")) path = path.dropLast(2)
+        if (path.endsWith("/portal.php", ignoreCase = true)) path = path.dropLast("/portal.php".length)
+        if (path.endsWith("/server/load.php", ignoreCase = true)) path = path.dropLast("/server/load.php".length)
+        if (path.endsWith("/c", ignoreCase = true)) path = path.dropLast(2)
         val defaultPort = if (parsed.scheme == "https") 443 else 80
         val authority = if (parsed.port == defaultPort) parsed.host else "${parsed.host}:${parsed.port}"
         val root = "${parsed.scheme}://$authority$path".trimEnd('/')
@@ -256,25 +255,36 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         JarvisLog.i(
             "STALKER loadSeasons start portal=${UrlSafety.maskUrl(portal.root)} series=$sid"
         )
-        val token = getToken(portal, mac)
-        val items = pagedList(
-            portal,
-            mac,
-            token,
-            "series",
-            "get_ordered_list",
-            extra = mapOf(
-                "movie_id" to sid,
-                "season_id" to "0",
-                "episode_id" to "0",
-            ),
-        )
-        val seasons = items.mapIndexedNotNull { index, item -> mapSeason(item, index) }
-        JarvisLog.i(
-            "STALKER loadSeasons done series=$sid seasons=${seasons.size} " +
-                "episodes=${seasons.sumOf { it.episodes.size }}"
-        )
-        return seasons
+        var lastError: StalkerException? = null
+        for (attempt in 0..1) {
+            try {
+                val token = getToken(portal, mac, force = attempt == 1)
+                val items = pagedList(
+                    portal,
+                    mac,
+                    token,
+                    "series",
+                    "get_ordered_list",
+                    extra = mapOf(
+                        "movie_id" to sid,
+                        "season_id" to "0",
+                        "episode_id" to "0",
+                    ),
+                )
+                val seasons = items.mapIndexedNotNull { index, item -> mapSeason(item, index) }
+                JarvisLog.i(
+                    "STALKER loadSeasons done series=$sid seasons=${seasons.size} " +
+                        "episodes=${seasons.sumOf { it.episodes.size }}"
+                )
+                return seasons
+            } catch (error: StalkerException) {
+                lastError = error
+                if (attempt == 0) {
+                    JarvisLog.w("STALKER loadSeasons retry with fresh token series=$sid")
+                }
+            }
+        }
+        throw lastError ?: StalkerException("Could not load seasons")
     }
 
     override suspend fun resolveArchiveLink(
@@ -626,13 +636,18 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         action: String,
     ): Map<String, String> {
         val payload = portalCall(portal, mac, token, mapOf("type" to stype, "action" to action))
-        var items = extractItems(payload).first
-        if (items.isEmpty() && payload is JsonObject) {
-            items = payload.values.mapNotNull { value ->
-                if (value is JsonObject && value.containsKey("title")) value else null
-            }
-        }
         val result = linkedMapOf<String, String>()
+        val items = extractItems(payload).first
+        if (items.isEmpty() && payload is JsonObject) {
+            // Map-shaped responses keyed by category id, e.g. {"1":{"title":"News"}}
+            for ((key, value) in payload) {
+                if (value !is JsonObject || !value.containsKey("title")) continue
+                val innerId = value["id"]?.takeIf { it !is JsonNull }?.text()?.takeIf { it.isNotEmpty() }
+                result[innerId ?: key] =
+                    value["title"].truthyString() ?: value["name"].truthyString() ?: ""
+            }
+            return result
+        }
         for (item in items) {
             val id = item["id"]
             if (id != null && id !is JsonNull) {
@@ -807,8 +822,8 @@ private fun JsonElement?.isTruthy(): Boolean {
     if (this == null || this is JsonNull) return false
     if (this is JsonObject || this is JsonArray) return true
     val primitive = this as? JsonPrimitive ?: return false
-    if (primitive.isString) return primitive.content.isNotEmpty()
-    val content = primitive.content
+    val content = primitive.content.trim()
+    if (content.isEmpty()) return false
     if (content.equals("false", ignoreCase = true)) return false
     val number = content.toDoubleOrNull()
     return if (number != null) number != 0.0 else true

@@ -18,7 +18,7 @@ sealed interface AutoSubtitleAction {
 object SubtitlePolicy {
     private val ROMANIAN_CODES = setOf("ro", "ron", "rum")
     private val ROMANIAN_LABEL_WORDS = setOf(
-        "romana", "romanian", "romanește", "romaneste", "romanesc", "românesc", "românească",
+        "romana", "romanian", "romaneste", "romanesc", "romaneasca",
     )
 
     fun isRomanianLanguage(language: String?): Boolean {

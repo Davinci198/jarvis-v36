@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.jarvis.iptv.data.backup.BackupCodec
 import com.jarvis.iptv.data.epg.EpgController
 import com.jarvis.iptv.data.epg.EpgProgram
+import com.jarvis.iptv.data.epg.EpgStatus
 import com.jarvis.iptv.data.model.ActiveProviderChannels
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
@@ -30,6 +31,7 @@ import com.jarvis.iptv.util.AppMessages
 import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -67,6 +69,7 @@ class JarvisViewModel(
     private var providerChannelsJob: Job? = null
     private var providerChannelsRefreshPending = false
     private var pendingSilentRefresh = false
+    private var submitInFlight = false
     private var rawProviderChannels: List<ActiveProviderChannels> = emptyList()
     private val providerSwitchMutex = Mutex()
     private var downloadedUpdate: Pair<Int, File>? = null
@@ -274,6 +277,10 @@ class JarvisViewModel(
     }
 
     fun submit() {
+        if (submitInFlight) {
+            JarvisLog.w("UI submit ignored: already in flight")
+            return
+        }
         val snapshot = _ui.value.draft
         if (!snapshot.formReady) {
             JarvisLog.w("UI submit ignored: form not ready")
@@ -281,47 +288,52 @@ class JarvisViewModel(
         }
         logLoaded(snapshot, label = "submit")
         draftSaveJob?.cancel()
+        submitInFlight = true
         viewModelScope.launch {
-            persistDraft(snapshot.toFormDraft())
-            val listName = snapshot.listName.trim().ifEmpty { null }
-            val result = when (snapshot.mode) {
-                SourceMode.M3U_URL -> {
-                    val url = snapshot.m3uUrl.trim()
-                    if (url.isEmpty()) {
-                        showToast(AppMessages.t("Enter the M3U playlist URL.", "Introdu URL-ul playlist-ului M3U."))
-                        return@launch
+            try {
+                persistDraft(snapshot.toFormDraft())
+                val listName = snapshot.listName.trim().ifEmpty { null }
+                val result = when (snapshot.mode) {
+                    SourceMode.M3U_URL -> {
+                        val url = snapshot.m3uUrl.trim()
+                        if (url.isEmpty()) {
+                            showToast(AppMessages.t("Enter the M3U playlist URL.", "Introdu URL-ul playlist-ului M3U."))
+                            return@launch
+                        }
+                        repo.loadM3uUrl(url, snapshot.m3uMac.trim().ifEmpty { null }, listName)
                     }
-                    repo.loadM3uUrl(url, snapshot.m3uMac.trim().ifEmpty { null }, listName)
-                }
 
-                SourceMode.XTREAM -> {
-                    val host = snapshot.host.trim()
-                    val username = snapshot.username.trim()
-                    val password = snapshot.password
-                    if (host.isEmpty() || username.isEmpty() || password.isBlank()) {
-                        showToast(AppMessages.t("Fill in the Xtream host, username and password.", "Completează host, utilizator și parola Xtream."))
-                        return@launch
+                    SourceMode.XTREAM -> {
+                        val host = snapshot.host.trim()
+                        val username = snapshot.username.trim()
+                        val password = snapshot.password
+                        if (host.isEmpty() || username.isEmpty() || password.isBlank()) {
+                            showToast(AppMessages.t("Fill in the Xtream host, username and password.", "Completează host, utilizator și parola Xtream."))
+                            return@launch
+                        }
+                        repo.loadXtream(host, username, password, listName)
                     }
-                    repo.loadXtream(host, username, password, listName)
-                }
 
-                SourceMode.STALKER -> {
-                    val portal = snapshot.portal.trim()
-                    val mac = snapshot.mac.trim()
-                    if (portal.isEmpty() || !MAC_REGEX.matches(mac)) {
-                        showToast(AppMessages.t("Fill in the portal and a valid MAC (AA:BB:CC:DD:EE:FF).", "Completează portalul și un MAC valid (AA:BB:CC:DD:EE:FF)."))
-                        return@launch
+                    SourceMode.STALKER -> {
+                        val portal = snapshot.portal.trim()
+                        val mac = snapshot.mac.trim()
+                        if (portal.isEmpty() || !MAC_REGEX.matches(mac)) {
+                            showToast(AppMessages.t("Fill in the portal and a valid MAC (AA:BB:CC:DD:EE:FF).", "Completează portalul și un MAC valid (AA:BB:CC:DD:EE:FF)."))
+                            return@launch
+                        }
+                        repo.loadStalker(portal, mac, listName)
                     }
-                    repo.loadStalker(portal, mac, listName)
                 }
-            }
-            result.onSuccess {
-                syncListNameFromActive()
-                showToast("Playlist loaded")
-                JarvisLog.i("UI submit success mode=${snapshot.mode}")
-            }.onFailure { error ->
-                JarvisLog.e("UI submit failed mode=${snapshot.mode}", error)
-                showToast(error.message ?: AppMessages.t("Failed to load the source.", "Încărcarea sursei a eșuat."))
+                result.onSuccess {
+                    syncListNameFromActive()
+                    showToast("Playlist loaded")
+                    JarvisLog.i("UI submit success mode=${snapshot.mode}")
+                }.onFailure { error ->
+                    JarvisLog.e("UI submit failed mode=${snapshot.mode}", error)
+                    showToast(error.message ?: AppMessages.t("Failed to load the source.", "Încărcarea sursei a eșuat."))
+                }
+            } finally {
+                submitInFlight = false
             }
         }
     }
@@ -978,6 +990,11 @@ class JarvisViewModel(
     fun refreshEpg() {
         val controller = epg ?: return
         if (_ui.value.refreshingEpg) return
+        val source = repo.state.value.source
+        if (source == null) {
+            showToast(AppMessages.t("There is no active playlist.", "Nu există o listă activă."))
+            return
+        }
         JarvisLog.i("UI refreshEpg start")
         _ui.update { it.copy(refreshingEpg = true) }
         viewModelScope.launch {
@@ -986,16 +1003,28 @@ class JarvisViewModel(
             val now = System.currentTimeMillis()
             _ui.update { it.copy(refreshingEpg = false) }
             val sourceId = repo.state.value.source?.sourceId
-            updateSettings { settings ->
-                if (sourceId != null) {
-                    settings.copy(
-                        lastEpgRefreshBySource = settings.lastEpgRefreshBySource + (sourceId to now),
-                    )
-                } else {
-                    settings.copy(lastEpgRefreshAtMs = now)
+            val refreshed = job != null && controller.state.value.status == EpgStatus.READY
+            if (refreshed) {
+                updateSettings { settings ->
+                    if (sourceId != null) {
+                        settings.copy(
+                            lastEpgRefreshBySource = settings.lastEpgRefreshBySource + (sourceId to now),
+                        )
+                    } else {
+                        settings.copy(lastEpgRefreshAtMs = now)
+                    }
                 }
+                showToast(AppMessages.t("EPG refreshed.", "EPG a fost actualizat."))
+            } else if (source is SourceConfig.Stalker) {
+                showToast(
+                    AppMessages.t(
+                        "EPG cache cleared; programs reload when you open a channel.",
+                        "Cache-ul EPG a fost golit; programele se reîncarcă la deschiderea unui canal.",
+                    ),
+                )
+            } else {
+                showToast(AppMessages.t("EPG refresh failed.", "Actualizarea EPG a eșuat."))
             }
-            showToast(AppMessages.t("EPG refreshed.", "EPG a fost actualizat."))
         }
     }
 
@@ -1024,7 +1053,7 @@ class JarvisViewModel(
             val payload = withContext(Dispatchers.Default) {
                 BackupCodec.decode(bytes, passphrase)
             }
-            val result = repo.restoreBackup(payload)
+            val result = withContext(NonCancellable) { repo.restoreBackup(payload) }
             result.onSuccess {
                 val restoredSettings = payload.settings
                 if (restoredSettings != null) {
@@ -1033,6 +1062,7 @@ class JarvisViewModel(
                 } else {
                     migrateSettingsForCurrentProvider()
                 }
+                syncDraftFromCurrent()
                 JarvisLog.i("UI backup restored")
             }
             result

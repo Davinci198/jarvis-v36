@@ -27,10 +27,14 @@ class EpgDiskCache(
             if (envelope.sourceId != sourceId) {
                 null
             } else {
+                val now = System.currentTimeMillis()
+                val fresh = envelope.programs.mapValues { (_, programs) ->
+                    programs.filter { it.endMs > now }
+                }.filterValues { it.isNotEmpty() }
                 EpgState(
                     sourceId = sourceId,
                     status = EpgStatus.READY,
-                    channelPrograms = envelope.programs,
+                    channelPrograms = fresh,
                     updatedAtMs = envelope.savedAtMs,
                 )
             }
@@ -40,7 +44,10 @@ class EpgDiskCache(
     }
 
     fun save(sourceId: String, programs: Map<String, List<EpgProgram>>, savedAtMs: Long) {
-        if (programs.isEmpty()) return
+        if (programs.isEmpty()) {
+            runCatching { if (file.exists()) file.delete() }
+            return
+        }
         try {
             val limited = if (programs.size > maxChannels) {
                 LinkedHashMap<String, List<EpgProgram>>().apply {

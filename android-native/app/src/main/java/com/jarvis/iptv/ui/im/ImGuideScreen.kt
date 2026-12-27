@@ -70,15 +70,7 @@ internal fun ImGuideScreen(
             hidden = ui.source.hiddenChannelIds,
         )
     }
-    val hiddenSet = remember(ui.source.hiddenGroups) {
-        ui.source.hiddenGroups.live.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-    }
-    val channels = remember(live, hiddenSet) {
-        live.filterNot { channel ->
-            val group = channel.group?.trim().orEmpty()
-            group.isNotEmpty() && group in hiddenSet
-        }
-    }
+    val channels = live
     var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
     var slotIndex by rememberSaveable { mutableIntStateOf(0) }
     val rootFocus = remember { FocusRequester() }
@@ -123,7 +115,9 @@ internal fun ImGuideScreen(
             return true
         }
         if (channels.isEmpty()) {
-            if (center && action == KeyEvent.ACTION_UP && event.repeatCount == 0) {
+            if (center && action == KeyEvent.ACTION_UP && event.repeatCount == 0 &&
+                !ui.source.loading && ui.source.error == null
+            ) {
                 onOpenPlaylists()
                 return true
             }

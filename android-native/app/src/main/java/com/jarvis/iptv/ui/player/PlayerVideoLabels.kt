@@ -23,6 +23,7 @@ object PlayerVideoLabels {
         val codecs = format.codecs?.lowercase()?.trim().orEmpty()
         return codecs.startsWith("dvhe") ||
             codecs.startsWith("dvh1") ||
+            codecs.startsWith("dvav") ||
             codecs.startsWith("dav1") ||
             codecs.contains("dolby-vision") ||
             codecs.contains("dolby.vision")

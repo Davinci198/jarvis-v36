@@ -170,9 +170,16 @@ internal fun ImBrowseScreen(
             onGroupSelected(ChannelFilters.ALL)
         }
     }
-    LaunchedEffect(filtered.size, selectedGroup, kind) {
+    LaunchedEffect(selectedGroup, kind) {
         gridIndex = 0
         focusZone = BrowseZone.GRID
+    }
+    LaunchedEffect(filtered.size) {
+        if (filtered.isEmpty()) {
+            gridIndex = 0
+        } else if (gridIndex > filtered.lastIndex) {
+            gridIndex = filtered.lastIndex
+        }
     }
     LaunchedEffect(ui.source.currentListId) {
         gridIndex = 0
@@ -303,7 +310,9 @@ internal fun ImBrowseScreen(
                     val center = key == KeyEvent.KEYCODE_DPAD_CENTER ||
                         key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER
                     if (center) {
-                        if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
+                        if (action == KeyEvent.ACTION_UP && native.repeatCount == 0 &&
+                            !ui.source.loading && ui.source.error == null
+                        ) {
                             if (allHidden) onOpenRoute(ImRoute.HIDDEN) else if (kind != null) onOpenPlaylists()
                         }
                         return@onPreviewKeyEvent true

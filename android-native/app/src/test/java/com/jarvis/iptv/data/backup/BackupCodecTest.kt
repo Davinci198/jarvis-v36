@@ -145,6 +145,14 @@ class BackupCodecTest {
     }
 
     @Test
+    fun futureFormatVersionRejectedOnDecode() {
+        val bytes = BackupCodec.encode(samplePayload().copy(formatVersion = 2), "secret123")
+        assertThrows(BackupException::class.java) {
+            BackupCodec.decode(bytes, "secret123")
+        }
+    }
+
+    @Test
     fun v1PayloadStillDecodes() {
         val source = SourceConfig.Xtream(
             host = "http://example.test:8080",

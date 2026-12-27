@@ -59,14 +59,18 @@ object SubtitleTitle {
         text = EXTENSION.replace(text, " ")
         text = PREFIX_TAGS.replace(text, " ")
         val tokens = text.split(TOKEN_SEPARATORS).filter { it.isNotBlank() }
+        val currentYear = (System.currentTimeMillis() / 31_557_600_000L + 1970L).toInt()
         val kept = ArrayList<String>(tokens.size)
         for (token in tokens) {
             val bare = token.trim('-', '|', ':', ',', '.', '\'', '"')
             if (bare.isEmpty()) continue
             val lower = bare.lowercase()
-            if (year == null && YEAR_TOKEN.matches(bare)) {
-                year = bare.toInt()
-                continue
+            if (year == null && tokens.size > 1 && YEAR_TOKEN.matches(bare)) {
+                val candidate = bare.toInt()
+                if (candidate in MIN_YEAR..currentYear) {
+                    year = candidate
+                    continue
+                }
             }
             if (lower in TAG_TOKENS) continue
             if (MEDIA_TAG.matches(lower)) continue

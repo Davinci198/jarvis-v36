@@ -235,7 +235,7 @@ internal fun ImSearchScreen(
                             }
                         }
                         KeyEvent.KEYCODE_DPAD_UP -> {
-                            if (topIndex > 2) topIndex = 1
+                            if (topIndex >= 2) topIndex = 1
                         }
                     }
                     SearchZone.LIST -> when (key) {
@@ -289,6 +289,7 @@ internal fun ImSearchScreen(
                             rootFocus.requestFocus()
                             zone = SearchZone.TOP
                             topIndex = 1
+                            editing = true
                         }
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,

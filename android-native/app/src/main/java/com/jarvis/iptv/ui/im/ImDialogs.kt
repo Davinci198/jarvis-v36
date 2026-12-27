@@ -111,16 +111,17 @@ internal fun ImSideMenu(
         Triple(ImRoute.HIDDEN, R.drawable.ic_star_outline_im, stringResource(R.string.im_menu_hidden_channels)),
         Triple(ImRoute.SEARCH, R.drawable.ic_search_menu, stringResource(R.string.im_menu_search)),
     )
-    var focusIndex by rememberSaveable {
-        mutableIntStateOf(
-            (entries.indexOfFirst { it.first == currentRoute }).coerceAtLeast(0)
-        )
-    }
     val actionItems = listOf(
         Triple(-1, R.drawable.ic_download, stringResource(R.string.im_menu_update_playlist)),
         Triple(-2, R.drawable.ic_playlist, stringResource(R.string.im_menu_playlists)),
         Triple(-3, R.drawable.ic_settings_menu, stringResource(R.string.im_menu_settings)),
     )
+    val initialFocusIndex = when (currentRoute) {
+        ImRoute.PLAYLISTS -> entries.size + 1
+        ImRoute.SETTINGS -> entries.size + 2
+        else -> entries.indexOfFirst { it.first == currentRoute }.takeIf { it >= 0 } ?: 0
+    }
+    var focusIndex by rememberSaveable { mutableIntStateOf(initialFocusIndex) }
     val total = entries.size + actionItems.size
     val compact = LocalConfiguration.current.screenHeightDp < 640
     val rowHeight = if (compact) 42.dp else 54.dp
@@ -270,6 +271,11 @@ internal fun ImSideMenu(
                                 iconRes = entry.second,
                                 title = entry.third,
                                 focused = focusIndex == index,
+                                selected = when (entry.first) {
+                                    -2 -> currentRoute == ImRoute.PLAYLISTS
+                                    -3 -> currentRoute == ImRoute.SETTINGS
+                                    else -> false
+                                },
                                 onClick = { activate(index) },
                                 height = rowHeight,
                                 modifier = Modifier.padding(vertical = rowSpacing),

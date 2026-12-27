@@ -261,6 +261,7 @@ fun PlayerScreen(
 ) {
     var attempt by remember(channel) { mutableStateOf(0) }
     var streamState by remember(channel) { mutableStateOf<StreamState>(StreamState.Resolving) }
+    var previousTarget by remember { mutableStateOf<PlaybackTarget?>(null) }
     val streamUnavailableFallback = stringResource(R.string.player_stream_unavailable_fallback)
 
 
@@ -304,6 +305,8 @@ fun PlayerScreen(
             streamHeaders = state.headers,
             onBack = onBack,
             onOpenChannelMenu = onOpenChannelMenu,
+            previousTarget = previousTarget,
+            onPreviousTargetChange = { previousTarget = it },
         )
     }
 }
@@ -402,6 +405,8 @@ private fun PlayerContent(
     streamHeaders: Map<String, String>,
     onBack: () -> Unit,
     onOpenChannelMenu: (Channel, String, Boolean) -> Unit,
+    previousTarget: PlaybackTarget?,
+    onPreviousTargetChange: (PlaybackTarget?) -> Unit,
 ) {
     val context = LocalContext.current
     val localView = LocalView.current
@@ -450,6 +455,7 @@ private fun PlayerContent(
     val epgCurrent = epgPrograms.firstOrNull { now >= it.startMs && now < it.endMs }
     val epgNext = epgPrograms.firstOrNull { it.startMs > now }
     val programTitle = when {
+        channel.isArchivePlayback -> channel.name
         channel.kind == ChannelKind.LIVE -> epgCurrent?.title ?: TvGuideState.EPG_EMPTY
         isSeriesEpisode && channel.episodeNumber != null -> stringResource(
             R.string.player_season_episode,
@@ -488,8 +494,12 @@ private fun PlayerContent(
             null
         }
     }
-    val visibleSeriesEpisodes = remember(uiState.activeSeriesEpisodes, hiddenChannelIds) {
-        uiState.activeSeriesEpisodes.filterNot { ChannelVisibility.isHidden(it.channel, hiddenChannelIds) }
+    val seriesParentId = seriesParent?.seriesId
+    val visibleSeriesEpisodes = remember(uiState.activeSeriesEpisodes, hiddenChannelIds, seriesParentId) {
+        uiState.activeSeriesEpisodes.filter { episode ->
+            episode.channel.seriesId == seriesParentId &&
+                !ChannelVisibility.isHidden(episode.channel, hiddenChannelIds)
+        }
     }
     val seriesSeasons = remember(visibleSeriesEpisodes) {
         seasonsForEpisodes(visibleSeriesEpisodes)
@@ -626,8 +636,8 @@ private fun PlayerContent(
     var reconnectMessage by remember { mutableStateOf<String?>(null) }
     var reconnectRequest by remember { mutableIntStateOf(0) }
     var nextCountdown by remember(channel.id) { mutableIntStateOf(0) }
-    var previousTarget by remember { mutableStateOf<PlaybackTarget?>(null) }
     var centerLongConsumed by remember { mutableStateOf(false) }
+    var centerPressActive by remember { mutableStateOf(false) }
     var zapDigits by remember { mutableStateOf("") }
     var archiveOpen by remember { mutableStateOf(false) }
     val subtitleDelayUs = remember(channel.id) { AtomicLong(0L) }
@@ -792,19 +802,23 @@ private fun PlayerContent(
                     }
                 }
                 if (playbackState == Player.STATE_ENDED && isResumable) {
+                    isPlayWhenReady = false
                     viewModel.clearPlaybackPosition(channel.id)
                     JarvisLog.i("PLAYER ended clear position id=${channel.id}")
-                    if (
-                        channel.kind == ChannelKind.SERIES &&
+                    val hasNextEpisode = channel.kind == ChannelKind.SERIES &&
                         channel.episodeNumber != null &&
                         latestSettings.autoplayNext &&
                         latestNextEpisode != null
-                    ) {
+                    if (hasNextEpisode) {
                         nextCountdown = NEXT_EPISODE_COUNTDOWN_S
                         controlsVisible = true
+                        interactionTick += 1
                         JarvisLog.i(
                             "PLAYER next episode countdown id=${channel.id} next=${latestNextEpisode?.channel?.id}"
                         )
+                    } else {
+                        controlsVisible = true
+                        interactionTick += 1
                     }
                 }
                 isPlaying = exoPlayer.isPlaying
@@ -1153,6 +1167,13 @@ private fun PlayerContent(
 
     fun togglePlayPause() {
         JarvisLog.i("PLAYER toggle playPause (playWhenReady=${exoPlayer.playWhenReady})")
+        if (exoPlayer.playbackState == Player.STATE_ENDED) {
+            exoPlayer.seekTo(0L)
+            positionMs = 0L
+            exoPlayer.play()
+            isPlayWhenReady = true
+            return
+        }
         if (exoPlayer.playWhenReady) {
             exoPlayer.pause()
             saveCurrentPosition("pause")
@@ -1162,6 +1183,7 @@ private fun PlayerContent(
     }
 
     fun seekBy(deltaMs: Long) {
+        if (!isResumable) return
         val current = exoPlayer.currentPosition.coerceAtLeast(0L)
         val base = if ((controlsVisible || seekHudVisible) && positionMs > 0L) positionMs else current
         val duration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
@@ -1181,6 +1203,7 @@ private fun PlayerContent(
     }
 
     fun seekToFraction(fraction: Float) {
+        if (!isResumable) return
         val duration = exoPlayer.duration.takeIf { it > 0L } ?: 0L
         if (duration <= 0L) return
         val current = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -1325,7 +1348,7 @@ private fun PlayerContent(
         seriesPanelOpen = false
         controlsVisible = false
         if (!PlayerChannels.sameTarget(target, currentTarget)) {
-            previousTarget = currentTarget
+            onPreviousTargetChange(currentTarget)
             viewModel.playTarget(target)
         }
     }
@@ -1382,10 +1405,10 @@ private fun PlayerContent(
         JarvisLog.i("PLAYER subtitle delay=${SubtitleDelay.format(clamped)}")
     }
 
-    fun attachExternalSubtitle(file: File, auto: Boolean) {
+    fun attachExternalSubtitle(file: File, auto: Boolean): Boolean {
         if (!SubtitlePolicy.canAttachExternal(channel.kind)) {
             JarvisLog.w("PLAYER external subtitle ignored for live id=${channel.id}")
-            return
+            return false
         }
         try {
             val position = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -1408,12 +1431,14 @@ private fun PlayerContent(
             exoPlayer.seekTo(position)
             exoPlayer.prepare()
             JarvisLog.i("PLAYER external subtitle attach id=${channel.id} auto=$auto posMs=$position")
+            return true
         } catch (error: Exception) {
             attachedSubtitleLabel = null
             pendingExternalTextSelect = false
             pendingExternalMarkManual = false
             JarvisLog.e("PLAYER external subtitle attach failed id=${channel.id}", error)
             Toast.makeText(context, subtitleApplyFailedNotice, Toast.LENGTH_SHORT).show()
+            return false
         }
     }
 
@@ -1991,17 +2016,28 @@ private fun PlayerContent(
                 }
                 if (!isInPip && isFullscreen && !controlsVisible && isCenterKey) {
                     if (action == KeyEvent.ACTION_DOWN) {
-                        if (native.repeatCount >= 1 && !centerLongConsumed) {
+                        if (native.repeatCount == 0) {
+                            centerPressActive = true
+                            centerLongConsumed = false
+                        } else if (centerPressActive && !centerLongConsumed) {
+                            centerLongConsumed = true
                             val prev = previousTarget
                             if (prev != null && !PlayerChannels.sameTarget(prev, currentTarget)) {
-                                centerLongConsumed = true
                                 JarvisLog.i("PLAYER previous channel id=${prev.channel.id}")
                                 selectTarget(prev)
+                            } else {
+                                JarvisLog.i("PLAYER hold center channel menu id=${channel.id}")
+                                openPlayerChannelMenu(currentTarget)
                             }
                         }
                         return@onPreviewKeyEvent true
                     }
                     if (action == KeyEvent.ACTION_UP) {
+                        if (!centerPressActive) {
+                            centerLongConsumed = false
+                            return@onPreviewKeyEvent true
+                        }
+                        centerPressActive = false
                         if (centerLongConsumed) {
                             centerLongConsumed = false
                             return@onPreviewKeyEvent true
@@ -2010,9 +2046,11 @@ private fun PlayerContent(
                             interactionTick += 1
                             if (seekHudVisible) {
                                 controlsVisible = true
-                            } else {
+                            } else if (isResumable) {
                                 seekHudVisible = true
                                 seekHudTick += 1
+                            } else {
+                                controlsVisible = true
                             }
                         }
                         return@onPreviewKeyEvent true
@@ -2126,7 +2164,7 @@ private fun PlayerContent(
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
-            if (seekHudVisible && !controlsVisible && !channelListOpen && !historyListOpen && !seriesPanelOpen) {
+            if (isResumable && seekHudVisible && !controlsVisible && !channelListOpen && !historyListOpen && !seriesPanelOpen) {
                 PlayerSeekHud(
                     positionMs = positionMs,
                     durationMs = durationMs,
@@ -2385,11 +2423,13 @@ private fun PlayerContent(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                HoldSeekButton(
-                                    label = "-10s",
-                                    onStep = { seekBy(-PlayerSeek.STEP_MS) },
-                                    compact = true,
-                                )
+                                if (isResumable) {
+                                    HoldSeekButton(
+                                        label = "-10s",
+                                        onStep = { seekBy(-PlayerSeek.STEP_MS) },
+                                        compact = true,
+                                    )
+                                }
                                 PlayerIconButton(
                                     iconRes = R.drawable.ic_skip_prev,
                                     contentDescription = stringResource(R.string.player_channels),
@@ -2409,11 +2449,13 @@ private fun PlayerContent(
                                     enabled = zapTargets.size > 1,
                                     size = 46.dp,
                                 )
-                                HoldSeekButton(
-                                    label = "+10s",
-                                    onStep = { seekBy(PlayerSeek.STEP_MS) },
-                                    compact = true,
-                                )
+                                if (isResumable) {
+                                    HoldSeekButton(
+                                        label = "+10s",
+                                        onStep = { seekBy(PlayerSeek.STEP_MS) },
+                                        compact = true,
+                                    )
+                                }
                             }
                             Row(
                                 modifier = Modifier.weight(1f),
@@ -2453,11 +2495,13 @@ private fun PlayerContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceEvenly,
                         ) {
-                            HoldSeekButton(
-                                label = "-10s",
-                                onStep = { seekBy(-PlayerSeek.STEP_MS) },
-                                compact = true,
-                            )
+                            if (isResumable) {
+                                HoldSeekButton(
+                                    label = "-10s",
+                                    onStep = { seekBy(-PlayerSeek.STEP_MS) },
+                                    compact = true,
+                                )
+                            }
                             PlayerIconButton(
                                 iconRes = R.drawable.ic_skip_prev,
                                 contentDescription = stringResource(R.string.player_channels),
@@ -2477,11 +2521,13 @@ private fun PlayerContent(
                                 enabled = zapTargets.size > 1,
                                 size = 46.dp,
                             )
-                            HoldSeekButton(
-                                label = "+10s",
-                                onStep = { seekBy(PlayerSeek.STEP_MS) },
-                                compact = true,
-                            )
+                            if (isResumable) {
+                                HoldSeekButton(
+                                    label = "+10s",
+                                    onStep = { seekBy(PlayerSeek.STEP_MS) },
+                                    compact = true,
+                                )
+                            }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2754,30 +2800,36 @@ private fun PlayerContent(
                         .padding(bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    PlayerSeekRow(
-                        positionMs = positionMs,
-                        durationMs = durationMs,
-                        onSeekBy = { delta -> seekBy(delta) },
-                        onSeekToFraction = { fraction -> seekToFraction(fraction) },
-                        onTogglePlayPause = { togglePlayPause() },
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HoldSeekButton(
-                            label = "-10s",
-                            onStep = { seekBy(-PlayerSeek.STEP_MS) },
-                            compact = true,
+                    if (isResumable) {
+                        PlayerSeekRow(
+                            positionMs = positionMs,
+                            durationMs = durationMs,
+                            onSeekBy = { delta -> seekBy(delta) },
+                            onSeekToFraction = { fraction -> seekToFraction(fraction) },
+                            onTogglePlayPause = { togglePlayPause() },
                         )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (isResumable) {
+                            HoldSeekButton(
+                                label = "-10s",
+                                onStep = { seekBy(-PlayerSeek.STEP_MS) },
+                                compact = true,
+                            )
+                        }
                         HudButton(
                             label = if (isPlayWhenReady) stringResource(R.string.player_pause) else stringResource(R.string.player_play),
                             onClick = { togglePlayPause() },
                             modifier = Modifier.focusRequester(playFocus),
                             primary = true,
                         )
-                        HoldSeekButton(
-                            label = "+10s",
-                            onStep = { seekBy(PlayerSeek.STEP_MS) },
-                            compact = true,
-                        )
+                        if (isResumable) {
+                            HoldSeekButton(
+                                label = "+10s",
+                                onStep = { seekBy(PlayerSeek.STEP_MS) },
+                                compact = true,
+                            )
+                        }
                         HudButton(
                             label = stringResource(R.string.player_reload),
                             onClick = { reloadStream() },
@@ -2996,9 +3048,10 @@ private fun PlayerContent(
                     withContext(Dispatchers.IO) { subtitleRepository.downloadManual(result, query) }
                 },
                 onApplied = { file ->
-                    subtitleSearchDialogOpen = false
-                    attachExternalSubtitle(file, auto = false)
-                    Toast.makeText(context, subtitleAppliedNotice, Toast.LENGTH_SHORT).show()
+                    if (attachExternalSubtitle(file, auto = false)) {
+                        subtitleSearchDialogOpen = false
+                        Toast.makeText(context, subtitleAppliedNotice, Toast.LENGTH_SHORT).show()
+                    }
                 },
                 onDismiss = {
                     subtitleSearchDialogOpen = false
@@ -3095,12 +3148,16 @@ private fun PlayerSeekRow(
                 val native = event.nativeKeyEvent
                 when (native.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (native.action == KeyEvent.ACTION_DOWN) onSeekBy(-PlayerSeek.STEP_MS)
+                        if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                            onSeekBy(-PlayerSeek.STEP_MS)
+                        }
                         true
                     }
 
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (native.action == KeyEvent.ACTION_DOWN) onSeekBy(PlayerSeek.STEP_MS)
+                        if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                            onSeekBy(PlayerSeek.STEP_MS)
+                        }
                         true
                     }
 
@@ -3126,34 +3183,6 @@ private fun PlayerSeekRow(
                 }
             }
             .focusable()
-            .pointerInput(durationMs) {
-                detectTapGestures { offset ->
-                    if (durationMs > 0L && size.width > 0) {
-                        onSeekToFraction(offset.x / size.width.toFloat())
-                    }
-                }
-            }
-            .pointerInput(durationMs) {
-                var lastFraction: Float? = null
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        if (durationMs > 0L && size.width > 0) {
-                            lastFraction = offset.x / size.width.toFloat()
-                        }
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        if (durationMs > 0L && size.width > 0) {
-                            lastFraction = change.position.x / size.width.toFloat()
-                        }
-                        change.consume()
-                    },
-                    onDragEnd = {
-                        lastFraction?.let(onSeekToFraction)
-                        lastFraction = null
-                    },
-                    onDragCancel = { lastFraction = null },
-                )
-            }
             .border(
                 width = if (focused) 1.5.dp else 0.dp,
                 color = if (focused) ImColors.Accent else Color.Transparent,
@@ -3173,18 +3202,53 @@ private fun PlayerSeekRow(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .height(if (focused) 8.dp else 6.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Color(0x40FFFFFF)),
+                .height(32.dp)
+                .pointerInput(durationMs) {
+                    detectTapGestures { offset ->
+                        if (durationMs > 0L && size.width > 0) {
+                            onSeekToFraction(offset.x / size.width.toFloat())
+                        }
+                    }
+                }
+                .pointerInput(durationMs) {
+                    var lastFraction: Float? = null
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            if (durationMs > 0L && size.width > 0) {
+                                lastFraction = offset.x / size.width.toFloat()
+                            }
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            if (durationMs > 0L && size.width > 0) {
+                                lastFraction = change.position.x / size.width.toFloat()
+                            }
+                            change.consume()
+                        },
+                        onDragEnd = {
+                            lastFraction?.let(onSeekToFraction)
+                            lastFraction = null
+                        },
+                        onDragCancel = { lastFraction = null },
+                    )
+                },
+            contentAlignment = Alignment.CenterStart,
         ) {
-            if (fraction > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fraction)
-                        .height(if (focused) 8.dp else 6.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(if (focused) ImColors.Accent else ImColors.Text),
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (focused) 8.dp else 6.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0x40FFFFFF)),
+            ) {
+                if (fraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .height(if (focused) 8.dp else 6.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (focused) ImColors.Accent else ImColors.Text),
+                    )
+                }
             }
         }
         Text(

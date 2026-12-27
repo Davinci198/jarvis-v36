@@ -1,8 +1,10 @@
 package com.jarvis.iptv.data.subtitles
 
 import com.jarvis.iptv.util.JarvisLog
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URLEncoder
+import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
 
 /**
  * Minimal client for the public legacy OpenSubtitles REST API
@@ -71,8 +74,7 @@ class OpenSubtitlesClient(
                 if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
                 val declared = response.body?.contentLength() ?: -1L
                 if (declared > maxBytes) throw IOException("Subtitle payload is too large")
-                val bytes = response.body?.bytes() ?: throw IOException("Empty subtitle response")
-                if (bytes.size > maxBytes) throw IOException("Subtitle payload is too large")
+                val bytes = readBytesLimited(response.body, maxBytes)
                 JarvisLog.i("SUBTITLES download bytes=${bytes.size} format=${result.format.take(12)}")
                 bytes
             }
@@ -140,8 +142,25 @@ class OpenSubtitlesClient(
         JarvisLog.i("SUBTITLES GET path=${url.substringAfter(baseUrl.trimEnd('/'), "")}")
         return client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            response.body?.string().orEmpty()
+            val body = response.body ?: return@use ""
+            val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+            String(readBytesLimited(body, MAX_SEARCH_BYTES), charset)
         }
+    }
+
+    private fun readBytesLimited(body: ResponseBody?, maxBytes: Int): ByteArray {
+        val stream = body?.byteStream() ?: throw IOException("Empty subtitle response")
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) throw IOException("Subtitle payload is too large")
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
     }
 
     private suspend fun <T> runIo(label: String, block: () -> T): Result<T> = withContext(Dispatchers.IO) {
@@ -158,6 +177,7 @@ class OpenSubtitlesClient(
     companion object {
         const val DEFAULT_BASE_URL = "https://rest.opensubtitles.org"
         const val DEFAULT_USER_AGENT = "JarvisIPTV/63.0.0"
+        private const val MAX_SEARCH_BYTES = 8 * 1024 * 1024
         private val ROMANIAN_IDS = setOf("rum", "ron", "ro")
 
         fun userAgentFor(versionName: String?): String =

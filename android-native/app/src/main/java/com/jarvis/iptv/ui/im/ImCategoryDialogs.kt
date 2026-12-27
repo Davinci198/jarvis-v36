@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -116,6 +117,18 @@ internal fun ImCategoryManageDialog(
         )
     }
     val safeIndex = focusIndex.coerceIn(0, rows.lastIndex.coerceAtLeast(0))
+    val listState = rememberLazyListState()
+    LaunchedEffect(safeIndex, rows.size) {
+        val visible = listState.layoutInfo.visibleItemsInfo
+        if (rows.isNotEmpty() && visible.isNotEmpty()) {
+            val first = visible.first().index
+            val last = visible.last().index
+            when {
+                safeIndex < first -> listState.animateScrollToItem(safeIndex)
+                safeIndex > last -> listState.animateScrollToItem((safeIndex - 2).coerceAtLeast(0))
+            }
+        }
+    }
 
     LaunchedEffect(stage) {
         focusIndex = 0
@@ -265,6 +278,7 @@ internal fun ImCategoryManageDialog(
                 }
                 Spacer(Modifier.height(12.dp))
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 420.dp),

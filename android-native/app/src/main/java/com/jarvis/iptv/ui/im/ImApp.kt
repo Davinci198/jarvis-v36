@@ -70,7 +70,7 @@ fun ImApp(viewModel: JarvisViewModel) {
     var seriesDetail by remember { mutableStateOf<Channel?>(null) }
     var quickSeries by remember { mutableStateOf<Channel?>(null) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
-    var settingsUnlocked by rememberSaveable { mutableStateOf(false) }
+    var settingsUnlockedHash by remember { mutableStateOf<String?>(null) }
     var settingsPinOpen by rememberSaveable { mutableStateOf(false) }
     var selectedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var categoryReturnRouteName by rememberSaveable { mutableStateOf(ImRoute.LIVE.name) }
@@ -80,6 +80,10 @@ fun ImApp(viewModel: JarvisViewModel) {
     var channelMenuTarget by remember { mutableStateOf<ChannelMenuTarget?>(null) }
     var channelMenuStage by remember { mutableStateOf(ImChannelMenuStage.MENU) }
     val appContext = LocalContext.current
+
+    LaunchedEffect(route) {
+        if (route != ImRoute.SETTINGS) settingsUnlockedHash = null
+    }
 
     val showingPlayer = playerOpen && ui.activeChannel != null
     val routeKind = when (route) {
@@ -592,7 +596,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                     val settingsLocked = selected == ImRoute.SETTINGS &&
                         ui.settings.parentalLockEnabled &&
                         !ui.settings.parentalPinHash.isNullOrBlank() &&
-                        !settingsUnlocked
+                        settingsUnlockedHash != ui.settings.parentalPinHash
                     if (settingsLocked) {
                         settingsPinOpen = true
                     } else if (selected != route) {
@@ -767,7 +771,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 hint = stringResource(R.string.im_parental_locked_hint),
                 onPin = { pin ->
                     if (ParentalControl.verifyPin(pin, ui.settings.parentalPinHash)) {
-                        settingsUnlocked = true
+                        settingsUnlockedHash = ui.settings.parentalPinHash
                         settingsPinOpen = false
                         routeName = ImRoute.SETTINGS.name
                         true

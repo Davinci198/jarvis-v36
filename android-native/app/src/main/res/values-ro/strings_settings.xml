@@ -56,6 +56,8 @@
     <string name="settings_sync_stalker">SINCRONIZEAZĂ STALKER</string>
 
     <string name="settings_source_m3u_url">M3U · %1$s</string>
+    <string name="settings_source_m3u">M3U</string>
+    <string name="settings_source_m3u_mac">M3U + MAC</string>
     <string name="settings_source_m3u_file">M3U · FIȘIER LOCAL</string>
     <string name="settings_source_xtream_masked">XTREAM · %1$s</string>
     <string name="settings_source_stalker_masked">STALKER · %1$s · %2$s</string>

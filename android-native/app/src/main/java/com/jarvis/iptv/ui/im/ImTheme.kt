@@ -11,7 +11,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -113,8 +115,11 @@ fun imBody(size: Int = 14, color: Color = ImColors.Text, bold: Boolean = false):
     )
 
 /** Touch-only click that does not create a Compose focus target (keeps manual D-pad focus). */
-fun Modifier.imTap(onClick: () -> Unit): Modifier = pointerInput(Unit) {
-    detectTapGestures(onTap = { onClick() })
+fun Modifier.imTap(onClick: () -> Unit): Modifier = composed {
+    val currentOnClick = rememberUpdatedState(onClick)
+    pointerInput(Unit) {
+        detectTapGestures(onTap = { currentOnClick.value() })
+    }
 }
 
 /**
