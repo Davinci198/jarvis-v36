@@ -21,6 +21,15 @@ class OmdbModelsTest {
     }
 
     @Test
+    fun parseQueryStripsSquareAndCurlyBracketsWithoutRegex() {
+        assertEquals(OmdbQuery("Avatar", 2009), OmdbModels.parseQuery("Avatar [4K] (2009)"))
+        assertEquals(OmdbQuery("The Godfather", 1972), OmdbModels.parseQuery("{RO} The Godfather [BluRay] - 1972"))
+        assertEquals(OmdbQuery("Movie Name", null), OmdbModels.parseQuery("Movie [with [nested]] Name"))
+        assertEquals(OmdbQuery("Only", null), OmdbModels.parseQuery("Only {bracketed}"))
+        assertEquals(OmdbQuery("[Unclosed", null), OmdbModels.parseQuery("[Unclosed"))
+    }
+
+    @Test
     fun parseQueryKeepsNumericTitleAsFallback() {
         val query = OmdbModels.parseQuery("1917")
         assertEquals("1917", query.title)
