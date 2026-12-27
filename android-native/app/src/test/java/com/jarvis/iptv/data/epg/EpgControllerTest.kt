@@ -321,7 +321,7 @@ class EpgControllerTest {
                 nowMs: Long,
             ): List<EpgProgram> {
                 calls += 1
-                return listOf(program("P$calls"))
+                return listOf(program("P$calls", start = 9_000L, end = 12_000L))
             }
         }
         val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })

@@ -1239,11 +1239,6 @@ class SourceRepository(
                 storage.clearSourceAndChannels()
                 storage.saveFavorites(emptySet())
                 storage.saveHiddenGroups(ProviderGroups())
-                storage.saveFavoritesByList(emptyMap())
-                storage.saveHiddenGroupsByList(emptyMap())
-                storage.saveHiddenChannelsByList(emptyMap())
-                storage.saveHistory(emptyList())
-                storage.savePlaybackPositions(emptyList())
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

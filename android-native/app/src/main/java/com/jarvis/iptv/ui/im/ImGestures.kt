@@ -19,7 +19,7 @@ fun Modifier.imTapLong(
         pointerInput(Unit) {
             detectTapGestures(
                 onTap = { currentOnClick.value() },
-                onLongPress = { currentOnLongClick.value()() },
+                onLongPress = { currentOnLongClick.value?.invoke() },
             )
         }
     }
