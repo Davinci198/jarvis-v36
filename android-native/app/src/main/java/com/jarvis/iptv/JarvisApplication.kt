@@ -18,6 +18,10 @@ import com.jarvis.iptv.data.storage.EncryptedSourceStorage
 import com.jarvis.iptv.data.storage.KeystoreCrypto
 import com.jarvis.iptv.data.storage.SharedPrefsKeyValueStore
 import com.jarvis.iptv.data.storage.SourceStorage
+import com.jarvis.iptv.data.tmdb.EncryptedTmdbKeyStore
+import com.jarvis.iptv.data.tmdb.TmdbClient
+import com.jarvis.iptv.data.tmdb.TmdbKeyStore
+import com.jarvis.iptv.data.tmdb.TmdbRepository
 import com.jarvis.iptv.update.AndroidAppUpdater
 import com.jarvis.iptv.update.AppUpdater
 import com.jarvis.iptv.util.AppLocale
@@ -42,6 +46,14 @@ class AppContainer(context: Context) {
     )
     val updater: AppUpdater = AndroidAppUpdater(appContext)
     val settingsStore: SharedPrefsAppSettingsStore = SharedPrefsAppSettingsStore(appContext)
+    val tmdbKeyStore: TmdbKeyStore = EncryptedTmdbKeyStore(
+        crypto = KeystoreCrypto(),
+        prefs = SharedPrefsKeyValueStore(appContext),
+    )
+    val tmdb: TmdbRepository = TmdbRepository(
+        remote = TmdbClient(http),
+        keyStore = tmdbKeyStore,
+    )
 
     init {
         JarvisLog.i("APP container initialized")
