@@ -1,25 +1,25 @@
-package com.jarvis.iptv.data.tmdb
+package com.jarvis.iptv.data.omdb
 
 import com.jarvis.iptv.data.storage.Crypto
 import com.jarvis.iptv.data.storage.KeyValueStore
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
-interface TmdbKeyStore {
+interface OmdbKeyStore {
     fun load(): String?
     fun save(key: String)
     fun clear()
 }
 
 /**
- * Stores the user-provided TMDB credential encrypted with the Android Keystore
+ * Stores the user-provided OMDb API key encrypted with the Android Keystore
  * key (AES/GCM via [Crypto]) so no key ever lives in the APK.
  */
 @OptIn(ExperimentalEncodingApi::class)
-class EncryptedTmdbKeyStore(
+class EncryptedOmdbKeyStore(
     private val crypto: Crypto,
     private val prefs: KeyValueStore,
-) : TmdbKeyStore {
+) : OmdbKeyStore {
     override fun load(): String? {
         val stored = prefs.get(PREF_KEY)?.takeIf { it.isNotBlank() } ?: return null
         return try {
@@ -39,6 +39,6 @@ class EncryptedTmdbKeyStore(
     }
 
     private companion object {
-        const val PREF_KEY = "tmdb_api_key.v1"
+        const val PREF_KEY = "omdb_api_key.v1"
     }
 }

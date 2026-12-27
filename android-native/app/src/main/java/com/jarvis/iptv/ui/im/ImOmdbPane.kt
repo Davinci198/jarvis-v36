@@ -24,19 +24,19 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.R
-import com.jarvis.iptv.data.tmdb.TmdbConnectResult
+import com.jarvis.iptv.data.omdb.OmdbConnectResult
 import com.jarvis.iptv.ui.JarvisUiState
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.util.JarvisLog
 
 @Composable
-internal fun ImTmdbPane(
+internal fun ImOmdbPane(
     ui: JarvisUiState,
     viewModel: JarvisViewModel,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val tmdb = ui.tmdb
+    val omdb = ui.omdb
     var input by remember { mutableStateOf("") }
 
     LazyColumn(
@@ -44,37 +44,37 @@ internal fun ImTmdbPane(
         contentPadding = PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "tmdb_header") {
+        item(key = "omdb_header") {
             PaneHeader(
-                title = stringResource(R.string.im_tmdb_title),
-                subtitle = stringResource(R.string.im_tmdb_hint),
+                title = stringResource(R.string.im_omdb_title),
+                subtitle = stringResource(R.string.im_omdb_hint),
             )
         }
-        item(key = "tmdb_status") {
+        item(key = "omdb_status") {
             PaneCard {
                 Text(
                     text = stringResource(
                         when {
-                            tmdb.busy -> R.string.im_tmdb_checking
-                            tmdb.connected -> R.string.im_tmdb_connected
-                            else -> R.string.im_tmdb_disconnected
+                            omdb.busy -> R.string.im_omdb_checking
+                            omdb.connected -> R.string.im_omdb_connected
+                            else -> R.string.im_omdb_disconnected
                         },
                     ),
-                    color = if (tmdb.connected) ImColors.Accent else ImColors.Text,
+                    color = if (omdb.connected) ImColors.Accent else ImColors.Text,
                     fontFamily = FontFamily.SansSerif,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                tmdb.status?.let { status ->
+                omdb.status?.let { status ->
                     val labelRes = when (status) {
-                        TmdbConnectResult.CONNECTED -> R.string.im_tmdb_ok
-                        TmdbConnectResult.INVALID_KEY -> R.string.im_tmdb_invalid
-                        TmdbConnectResult.REJECTED -> R.string.im_tmdb_rejected
-                        TmdbConnectResult.NETWORK_ERROR -> R.string.im_tmdb_network
+                        OmdbConnectResult.CONNECTED -> R.string.im_omdb_ok
+                        OmdbConnectResult.INVALID_KEY -> R.string.im_omdb_invalid
+                        OmdbConnectResult.REJECTED -> R.string.im_omdb_rejected
+                        OmdbConnectResult.NETWORK_ERROR -> R.string.im_omdb_network
                     }
                     Text(
                         text = stringResource(labelRes),
-                        color = if (status == TmdbConnectResult.CONNECTED) {
+                        color = if (status == OmdbConnectResult.CONNECTED) {
                             ImColors.Accent
                         } else {
                             ImColors.Danger
@@ -85,16 +85,16 @@ internal fun ImTmdbPane(
                 }
             }
         }
-        item(key = "tmdb_key") {
+        item(key = "omdb_key") {
             PaneCard {
-                SettingLabel(stringResource(R.string.im_tmdb_key_label))
+                SettingLabel(stringResource(R.string.im_omdb_key_label))
                 ImTextField(
                     value = input,
                     onValueChange = {
-                        input = it.trim().take(512)
-                        viewModel.consumeTmdbStatus()
+                        input = it.trim().take(64)
+                        viewModel.consumeOmdbStatus()
                     },
-                    placeholder = stringResource(R.string.im_tmdb_key_placeholder),
+                    placeholder = stringResource(R.string.im_omdb_key_placeholder),
                     keyboardType = KeyboardType.Password,
                     visualTransformation = PasswordVisualTransformation(),
                 )
@@ -103,19 +103,19 @@ internal fun ImTmdbPane(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ImNativeButton(
-                        label = stringResource(R.string.im_tmdb_connect),
-                        onClick = { viewModel.connectTmdb(input) },
-                        enabled = input.isNotBlank() && !tmdb.busy,
+                        label = stringResource(R.string.im_omdb_connect),
+                        onClick = { viewModel.connectOmdb(input) },
+                        enabled = input.isNotBlank() && !omdb.busy,
                         primary = true,
                         height = 40.dp,
                         modifier = Modifier.weight(1f),
                     )
-                    if (tmdb.connected) {
+                    if (omdb.connected) {
                         ImNativeButton(
-                            label = stringResource(R.string.im_tmdb_disconnect),
+                            label = stringResource(R.string.im_omdb_disconnect),
                             onClick = {
                                 input = ""
-                                viewModel.disconnectTmdb()
+                                viewModel.disconnectOmdb()
                             },
                             height = 40.dp,
                             modifier = Modifier.weight(1f),
@@ -124,27 +124,27 @@ internal fun ImTmdbPane(
                 }
             }
         }
-        item(key = "tmdb_help") {
+        item(key = "omdb_help") {
             PaneCard {
                 Text(
-                    text = stringResource(R.string.im_tmdb_help),
+                    text = stringResource(R.string.im_omdb_help),
                     color = ImColors.TextDim,
                     fontFamily = FontFamily.SansSerif,
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                 )
                 ImNativeButton(
-                    label = stringResource(R.string.im_tmdb_open_site),
+                    label = stringResource(R.string.im_omdb_open_site),
                     onClick = {
                         runCatching {
                             context.startActivity(
                                 Intent(
                                     Intent.ACTION_VIEW,
-                                    Uri.parse("https://www.themoviedb.org/settings/api"),
+                                    Uri.parse("https://www.omdbapi.com/apikey.aspx"),
                                 ),
                             )
                         }.onFailure {
-                            JarvisLog.w("TMDB open site failed: ${it.javaClass.simpleName}")
+                            JarvisLog.w("OMDB open site failed: ${it.javaClass.simpleName}")
                         }
                     },
                     height = 40.dp,

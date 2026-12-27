@@ -379,7 +379,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                             onOpenMenu = { openMenu() },
                             modifier = Modifier.fillMaxSize(),
                             hiddenChannelIds = ui.source.hiddenChannelIds,
-                            loadMetadata = viewModel::loadTmdbMetadata,
+                            loadMetadata = viewModel::loadOmdbMetadata,
                         )
                     }
                 }
@@ -395,7 +395,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                             onBack = { detailChannel = null },
                             onOpenMenu = { openMenu() },
                             modifier = Modifier.fillMaxSize(),
-                            loadMetadata = viewModel::loadTmdbMetadata,
+                            loadMetadata = viewModel::loadOmdbMetadata,
                         )
                     }
                 }

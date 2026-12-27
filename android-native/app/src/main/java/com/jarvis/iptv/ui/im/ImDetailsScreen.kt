@@ -64,8 +64,8 @@ import com.jarvis.iptv.data.model.SeasonEpisodes
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.resolveSelectedSeason
 import com.jarvis.iptv.data.model.seasonsForEpisodes
-import com.jarvis.iptv.data.tmdb.TmdbMetadata
-import com.jarvis.iptv.data.tmdb.TmdbModels
+import com.jarvis.iptv.data.omdb.OmdbMetadata
+import com.jarvis.iptv.data.omdb.OmdbModels
 import kotlinx.coroutines.CancellationException
 
 private sealed interface EpisodesState {
@@ -87,15 +87,15 @@ internal fun ImChannelDetailScreen(
     onBack: () -> Unit,
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
-    loadMetadata: suspend (Channel) -> TmdbMetadata? = { null },
+    loadMetadata: suspend (Channel) -> OmdbMetadata? = { null },
 ) {
     val rootFocus = remember { FocusRequester() }
     val playable = remember(channel) { isPlayable(channel) }
     val actionCount = if (playable) 3 else 2
     var actionIndex by rememberSaveable { mutableIntStateOf(if (playable) 1 else 1) }
     val isTv = LocalConfiguration.current.screenWidthDp >= 720
-    var metadata by remember(channel.id) { mutableStateOf<TmdbMetadata?>(null) }
-    val metaLine = TmdbModels.metaLine(metadata)
+    var metadata by remember(channel.id) { mutableStateOf<OmdbMetadata?>(null) }
+    val metaLine = OmdbModels.metaLine(metadata)
     val logoUrl = channel.logo?.takeIf { it.isNotBlank() } ?: metadata?.posterUrl
     val description = metadata?.overview?.takeIf { it.isNotBlank() }
 
@@ -426,7 +426,7 @@ internal fun ImSeriesDetailScreen(
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
     hiddenChannelIds: Set<String> = emptySet(),
-    loadMetadata: suspend (Channel) -> TmdbMetadata? = { null },
+    loadMetadata: suspend (Channel) -> OmdbMetadata? = { null },
 ) {
     val rootFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
@@ -434,8 +434,8 @@ internal fun ImSeriesDetailScreen(
     val isTv = LocalConfiguration.current.screenWidthDp >= 720
     val loadError = stringResource(R.string.guide_series_error_load)
     var state by remember(series.id) { mutableStateOf<EpisodesState>(EpisodesState.Loading) }
-    var metadata by remember(series.id) { mutableStateOf<TmdbMetadata?>(null) }
-    val metaLine = TmdbModels.metaLine(metadata)
+    var metadata by remember(series.id) { mutableStateOf<OmdbMetadata?>(null) }
+    val metaLine = OmdbModels.metaLine(metadata)
     val overview = metadata?.overview?.takeIf { it.isNotBlank() }
     val logoUrl = series.logo?.takeIf { it.isNotBlank() } ?: metadata?.posterUrl
     var attempt by remember(series.id) { mutableIntStateOf(0) }

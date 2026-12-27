@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
                         app.container.updater,
                         app.container.epg,
                         app.container.settingsStore,
-                        app.container.tmdb,
+                        app.container.omdb,
                     ) as T
                 }
                 throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
