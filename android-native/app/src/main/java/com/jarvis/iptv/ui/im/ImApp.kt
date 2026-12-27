@@ -398,6 +398,14 @@ fun ImApp(viewModel: JarvisViewModel) {
                     }
                 }
 
+                route == ImRoute.HOME -> ImHomeScreen(
+                    ui = ui,
+                    onOpenMenu = { openMenu() },
+                    onPlay = { channel -> play(channel) },
+                    onResolveEpisode = { entry -> viewModel.resolveHistoryEpisode(entry) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
                 route == ImRoute.LIVE -> ImLiveTvScreen(
                     ui = ui,
                     activeGroup = activeGroup,
