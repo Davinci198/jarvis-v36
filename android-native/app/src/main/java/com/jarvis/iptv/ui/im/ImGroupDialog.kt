@@ -363,6 +363,8 @@ internal fun ImGroupsDialog(
                     fontFamily = FontFamily.SansSerif,
                     fontSize = 12.sp,
                 )
+                Spacer(Modifier.height(2.dp))
+                ImDpadHint(stringResource(R.string.im_groups_controls_hint))
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),

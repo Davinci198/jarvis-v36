@@ -17,6 +17,7 @@ import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.model.WatchHistoryEntry
+import com.jarvis.iptv.data.remote.PhoneListPayload
 import com.jarvis.iptv.data.remote.StalkerUtils
 import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.data.repository.SourceRepository
@@ -341,6 +342,61 @@ class JarvisViewModel(
                     JarvisLog.i("UI submit success mode=${snapshot.mode}")
                 }.onFailure { error ->
                     JarvisLog.e("UI submit failed mode=${snapshot.mode}", error)
+                    showToast(error.message ?: AppMessages.t("Failed to load the source.", "Încărcarea sursei a eșuat."))
+                }
+            } finally {
+                submitInFlight = false
+            }
+        }
+    }
+
+    fun receiveListFromPhone(payload: PhoneListPayload) {
+        if (submitInFlight) {
+            JarvisLog.w("UI receiveListFromPhone ignored: already in flight")
+            showToast(AppMessages.t("A playlist is already loading.", "O listă este deja în curs de încărcare."))
+            return
+        }
+        val normalized = payload.normalized()
+        if (!normalized.isValid) {
+            JarvisLog.w("UI receiveListFromPhone invalid payload")
+            showToast(AppMessages.t("The phone did not send a valid playlist.", "Telefonul nu a trimis o listă validă."))
+            return
+        }
+        val listName = normalized.name
+        val mode = if (normalized.hasLink) SourceMode.M3U_URL else SourceMode.XTREAM
+        val current = _ui.value.draft
+        val nextDraft = current.copy(
+            mode = mode,
+            m3uUrl = if (normalized.hasLink) normalized.link else current.m3uUrl,
+            m3uMac = if (normalized.hasLink) "" else current.m3uMac,
+            host = if (normalized.hasLink) current.host else normalized.xtreamHost,
+            username = if (normalized.hasLink) current.username else normalized.xtreamUser,
+            password = if (normalized.hasLink) current.password else normalized.xtreamPassword,
+            listName = listName,
+        )
+        draftSaveJob?.cancel()
+        submitInFlight = true
+        viewModelScope.launch {
+            try {
+                _ui.update { it.copy(draft = nextDraft) }
+                persistDraft(nextDraft.toFormDraft())
+                logLoaded(nextDraft, label = "phone")
+                val result = if (normalized.hasLink) {
+                    repo.loadM3uUrl(normalized.link, null, listName.ifEmpty { null })
+                } else {
+                    repo.loadXtream(
+                        normalized.xtreamHost,
+                        normalized.xtreamUser,
+                        normalized.xtreamPassword,
+                        listName.ifEmpty { null },
+                    )
+                }
+                result.onSuccess {
+                    syncListNameFromActive()
+                    showToast(AppMessages.t("Playlist received from phone", "Listă primită de pe telefon"))
+                    JarvisLog.i("UI receiveListFromPhone success mode=$mode")
+                }.onFailure { error ->
+                    JarvisLog.e("UI receiveListFromPhone failed mode=$mode", error)
                     showToast(error.message ?: AppMessages.t("Failed to load the source.", "Încărcarea sursei a eșuat."))
                 }
             } finally {

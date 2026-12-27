@@ -328,6 +328,8 @@ internal fun ImCategoryManageDialog(
                         }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                ImDpadHint(stringResource(R.string.im_category_manage_controls_hint))
             }
         }
     }
@@ -427,6 +429,7 @@ internal fun ImCategoryNameDialog(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                ImDpadHint(stringResource(R.string.im_category_name_controls_hint))
             }
         }
     }

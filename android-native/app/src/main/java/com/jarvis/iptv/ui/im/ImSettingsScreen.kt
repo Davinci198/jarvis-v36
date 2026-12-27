@@ -188,6 +188,10 @@ internal fun ImSettingsScreen(
                     .weight(1f),
             )
         }
+        ImDpadHint(
+            text = stringResource(R.string.im_settings_controls_hint),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+        )
     }
 }
 

@@ -754,3 +754,22 @@ fun ImSectionHeader(text: String, modifier: Modifier = Modifier) {
         modifier = modifier,
     )
 }
+
+/** Subtle contextual remote-control hint shown in dialogs and secondary screens. */
+@Composable
+fun ImDpadHint(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text,
+        color = ImColors.TextDim,
+        fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.fillMaxWidth(),
+    )
+}
