@@ -46,8 +46,7 @@ object OmdbModels {
 
     private val YEAR_PAREN = Regex("""\((\d{4})\)""")
     private val YEAR_TRAILING = Regex("""(?:^|[\s._-])((?:19|20)\d{2})$""")
-    private val BRACKETS = Regex("""\[[^\]]*]|\{[^}]*}""")
-    private val EDGE_SEPARATORS = Regex("""^[\s\-_.:•|]+|[\s\-_.:•|]+$""")
+    private val EDGE_SEPARATORS = Regex("""^[\s_.:•|-]+|[\s_.:•|-]+$""")
     private val WHITESPACE = Regex("""\s+""")
     private val TAG_CHARS = charArrayOf('(', ')', '[', ']', '-', '_', '.', ':')
 
@@ -67,7 +66,7 @@ object OmdbModels {
     fun parseQuery(rawName: String): OmdbQuery {
         val original = rawName.trim()
         if (original.isEmpty()) return OmdbQuery("", null)
-        var text = BRACKETS.replace(original, " ").trim()
+        var text = stripBrackets(original).trim()
         var year: Int? = null
         YEAR_PAREN.find(text)?.let { match ->
             year = match.groupValues[1].toIntOrNull()
@@ -257,6 +256,26 @@ object OmdbModels {
             }
         }
         return stripped.split(WHITESPACE).filter { it.isNotEmpty() }.joinToString(" ")
+    }
+
+    /**
+     * Removes [...] and {...} groups without regex character classes, which behave
+     * differently between the JVM test runtime and Android's ICU regex engine.
+     */
+    private fun stripBrackets(value: String): String {
+        val out = StringBuilder(value.length)
+        var squareDepth = 0
+        var braceDepth = 0
+        for (ch in value) {
+            when (ch) {
+                '[' -> squareDepth += 1
+                ']' -> if (squareDepth > 0) squareDepth -= 1
+                '{' -> braceDepth += 1
+                '}' -> if (braceDepth > 0) braceDepth -= 1
+                else -> if (squareDepth == 0 && braceDepth == 0) out.append(ch)
+            }
+        }
+        return out.toString()
     }
 
     private fun yearOf(value: String?): Int? {
