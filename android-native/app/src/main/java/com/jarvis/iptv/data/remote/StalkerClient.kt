@@ -35,6 +35,11 @@ data class StalkerLoadResult(
     val groups: ProviderGroups = ProviderGroups(),
 )
 
+data class StalkerCategoryLookup(
+    val groupByStreamId: Map<String, String>,
+    val groupOrder: List<String> = emptyList(),
+)
+
 data class StalkerSeason(
     val number: Int,
     val cmd: String,
@@ -71,6 +76,15 @@ interface StalkerRemote {
         startMs: Long,
         endMs: Long,
     ): String = throw StalkerException("Archive is not supported by this portal")
+
+    /**
+     * Lightweight lookup for MAC playlists: fetches the portal's live genres and
+     * channel genres without loading VOD/series sections.
+     */
+    suspend fun liveCategories(
+        portalRaw: String,
+        macRaw: String,
+    ): StalkerCategoryLookup? = null
 }
 
 object StalkerUtils {
@@ -99,6 +113,12 @@ object StalkerUtils {
         if (path.endsWith("/portal.php", ignoreCase = true)) path = path.dropLast("/portal.php".length)
         if (path.endsWith("/server/load.php", ignoreCase = true)) path = path.dropLast("/server/load.php".length)
         if (path.endsWith("/c", ignoreCase = true)) path = path.dropLast(2)
+        val playIndex = path.lastIndexOf("/play/", ignoreCase = true)
+        if (playIndex >= 0 && path.endsWith(".php", ignoreCase = true) &&
+            path.lastIndexOf('/') == playIndex + "/play/".length - 1
+        ) {
+            path = path.substring(0, playIndex)
+        }
         val defaultPort = if (parsed.scheme == "https") 443 else 80
         val authority = if (parsed.port == defaultPort) parsed.host else "${parsed.host}:${parsed.port}"
         val root = "${parsed.scheme}://$authority$path".trimEnd('/')
@@ -223,6 +243,47 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
             warnings = warnings,
             groups = groups,
         )
+    }
+
+    override suspend fun liveCategories(
+        portalRaw: String,
+        macRaw: String,
+    ): StalkerCategoryLookup? {
+        val mac = StalkerUtils.normalizeMac(macRaw)
+        val portal = StalkerUtils.normalizePortal(portalRaw)
+        val token = getToken(portal, mac)
+        getProfile(portal, mac, token)
+        val genres = categories(portal, mac, token, "itv", "get_genres")
+        val items = liveItems(portal, mac, token)
+        if (items.isEmpty()) return null
+        val order = LinkedHashSet<String>()
+        for ((id, title) in genres) {
+            if (id == "*" || title.isBlank()) continue
+            order += title
+        }
+        val groups = LinkedHashMap<String, String>()
+        for (item in items) {
+            val genreKey = item["tv_genre_id"].truthyString()
+                ?: item["category_id"].truthyString()
+                ?: item["genre_id"].truthyString()
+                ?: continue
+            val group = genres[genreKey]?.takeIf { it.isNotBlank() } ?: continue
+            val ids = listOf(item["id"], item["stream_id"])
+            for (element in ids) {
+                val id = element.truthyString()?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                groups.putIfAbsent(id, group)
+                val dot = id.lastIndexOf('.')
+                if (dot > 0 && dot < id.length - 1) {
+                    val ext = id.substring(dot + 1)
+                    if (ext.length in 2..5 && ext.all { it.isLetterOrDigit() }) {
+                        groups.putIfAbsent(id.substring(0, dot), group)
+                    }
+                }
+            }
+        }
+        if (groups.isEmpty()) return null
+        JarvisLog.i("STALKER liveCategories mapped=${groups.size} order=${order.size}")
+        return StalkerCategoryLookup(groups, order.toList())
     }
 
     override suspend fun resolveLink(
@@ -800,7 +861,7 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
     companion object {
         private const val TOKEN_TTL_MS = 10 * 60 * 1000L
         private const val MAX_PAGES = 50
-        private const val STALKER_MAX_BYTES = 20 * 1024 * 1024
+        private const val STALKER_MAX_BYTES = 32 * 1024 * 1024
         private val ITEM_KEYS = listOf("data", "results", "channels", "items")
         private val WHITESPACE_RE = Regex("\\s+")
         private val SEASON_NUM_RE = Regex("(\\d+)")

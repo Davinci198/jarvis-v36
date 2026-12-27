@@ -15,6 +15,7 @@ import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.remote.M3uParser
 import com.jarvis.iptv.data.remote.M3uRemote
+import com.jarvis.iptv.data.remote.StalkerCategoryLookup
 import com.jarvis.iptv.data.remote.StalkerLoadResult
 import com.jarvis.iptv.data.remote.StalkerRemote
 import com.jarvis.iptv.data.remote.StalkerSeason
@@ -269,6 +270,18 @@ class SourceRepositoryTest {
 
         var archiveLink: String = ""
         val archiveCalls = mutableListOf<ArchiveCall>()
+        var liveCategoriesResult: StalkerCategoryLookup? = null
+        var liveCategoriesError: Throwable? = null
+        val categoryCalls = mutableListOf<Pair<String, String>>()
+
+        override suspend fun liveCategories(
+            portalRaw: String,
+            macRaw: String,
+        ): StalkerCategoryLookup? {
+            categoryCalls += portalRaw to macRaw
+            liveCategoriesError?.let { throw it }
+            return liveCategoriesResult
+        }
 
         override suspend fun resolveArchiveLink(
             portalRaw: String,
@@ -1006,6 +1019,117 @@ class SourceRepositoryTest {
         assertTrue(state.channels.isEmpty())
         assertEquals("Fișierul nu conține canale M3U valide (#EXTINF + URL).", state.error)
         assertFalse(state.loading)
+    }
+
+    @Test
+    fun loadM3uRawDeduplicatesMacLinksAndFillsProviderCategories() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u()
+        val stalker = FakeStalker().apply {
+            liveCategoriesResult = StalkerCategoryLookup(
+                groupByStreamId = mapOf("101" to "News", "102" to "Docs"),
+                groupOrder = listOf("News", "Docs"),
+            )
+        }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), stalker, scope = this)
+        val content = """
+            #EXTINF:-1,First
+            http://portal.test:8080/play/live.php?mac=00:1A:79:AA:BB:CC&stream=102&extension=ts&play_token=A
+            #EXTINF:-1,First duplicate
+            http://portal.test:8080/play/live.php?mac=00-1A-79-AA-BB-CC&stream=102&extension=m3u8&play_token=B
+            #EXTINF:-1,Second
+            http://portal.test:8080/play/live.php?mac=00:1A:79:AA:BB:CC&stream=101&extension=ts&play_token=C
+        """.trimIndent()
+
+        val result = repo.loadM3uRaw(content)
+
+        assertTrue(result.isSuccess)
+        val state = repo.state.value
+        assertEquals(2, state.channels.size)
+        assertEquals(listOf("First", "Second"), state.channels.map { it.name })
+        assertEquals(listOf("Docs", "News"), state.channels.map { it.group })
+        assertEquals(listOf("News", "Docs"), state.providerGroups.live)
+        assertEquals(1, stalker.categoryCalls.size)
+        assertEquals("http://portal.test:8080" to "00:1A:79:AA:BB:CC", stalker.categoryCalls.single())
+        assertTrue(m3u.calls.isEmpty())
+        assertNull(state.error)
+    }
+
+    @Test
+    fun loadM3uRawStillLoadsWhenProviderCategoryLookupFails() = runTest {
+        val storage = FakeStorage()
+        val stalker = FakeStalker().apply {
+            liveCategoriesError = IllegalStateException("offline")
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        val content = """
+            #EXTINF:-1,Only
+            http://portal.test:8080/play/live.php?mac=00:1A:79:AA:BB:CC&stream=101&extension=ts&play_token=A
+        """.trimIndent()
+
+        val result = repo.loadM3uRaw(content)
+
+        assertTrue(result.isSuccess)
+        val state = repo.state.value
+        assertEquals(1, state.channels.size)
+        assertNull(state.channels.single().group)
+        assertTrue(state.providerGroups.live.isEmpty())
+    }
+
+    @Test
+    fun loadM3uUrlRecognizesMacPlayLinkAndLoadsProviderPortal() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u()
+        val portalChannels = listOf(
+            channel("stalker-live-101", "News HD", kind = ChannelKind.LIVE, cmd = "create_link x", stalker = true),
+        )
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.test:8080",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = portalChannels,
+                warnings = emptyList(),
+                groups = ProviderGroups(live = listOf("News")),
+            )
+        }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), stalker, scope = this)
+        val playLink = "http://portal.test:8080/play/live.php?mac=00-1A-79-AA-BB-CC&stream=375215&extension=ts&play_token=x"
+
+        val result = repo.loadM3uUrl(playLink, null)
+
+        assertTrue(result.isSuccess)
+        val state = repo.state.value
+        val source = state.source as SourceConfig.Stalker
+        assertEquals("http://portal.test:8080", source.portal)
+        assertEquals("00:1A:79:AA:BB:CC", source.mac)
+        assertEquals(portalChannels, state.channels)
+        assertEquals(listOf("News"), state.providerGroups.live)
+        assertEquals(listOf("http://portal.test:8080" to "00:1A:79:AA:BB:CC"), stalker.loadCalls)
+        assertTrue(m3u.calls.isEmpty())
+    }
+
+    @Test
+    fun loadM3uUrlRecognizesPortalUrlWithMacField() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u()
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.test:8080",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = listOf(channel("stalker-live-1", "One", kind = ChannelKind.LIVE, stalker = true)),
+                warnings = emptyList(),
+            )
+        }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), stalker, scope = this)
+
+        val result = repo.loadM3uUrl("http://portal.test:8080/c/", "00-1a-79-aa-bb-cc")
+
+        assertTrue(result.isSuccess)
+        val source = repo.state.value.source as SourceConfig.Stalker
+        assertEquals("http://portal.test:8080", source.portal)
+        assertEquals("00:1A:79:AA:BB:CC", source.mac)
+        assertEquals(listOf("http://portal.test:8080" to "00:1A:79:AA:BB:CC"), stalker.loadCalls)
+        assertTrue(m3u.calls.isEmpty())
     }
 
     @Test

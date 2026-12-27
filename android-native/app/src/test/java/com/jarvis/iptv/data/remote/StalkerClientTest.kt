@@ -101,6 +101,10 @@ class StalkerClientTest {
             "http://portal.test:8080/c/" to "http://portal.test:8080",
             "http://portal.test:8080/c/portal.php" to "http://portal.test:8080",
             "http://portal.test:8080/server/load.php" to "http://portal.test:8080",
+            "http://portal.test:8080/play/live.php?mac=00:1A:79:8E:D8:A8&stream=375215&extension=ts&play_token=x" to
+                "http://portal.test:8080",
+            "http://portal.test/stalker_portal/play/movie.php?mac=00:1A:79:8E:D8:A8&stream=1.mp4" to
+                "http://portal.test/stalker_portal",
             "http://portal.test/stalker_portal/c/" to "http://portal.test/stalker_portal",
         )
         for ((raw, expectedRoot) in cases) {
@@ -230,6 +234,47 @@ class StalkerClientTest {
         assertEquals(deviceId, profile.requestUrl?.queryParameter("device_id"))
         assertEquals(deviceId2, profile.requestUrl?.queryParameter("device_id2"))
         assertTrue(progress.any { it.first == "STALKER_DONE" && it.second == "channels=4" })
+    }
+
+    @Test
+    fun liveCategoriesMapsStreamIdsAndKeepsProviderOrder() = runBlocking {
+        val base = server.url("/").toString().trimEnd('/')
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl ?: return MockResponse().setResponseCode(400)
+                if (url.encodedPath != "/server/load.php") return MockResponse().setResponseCode(404)
+                val stype = url.queryParameter("type")
+                val action = url.queryParameter("action")
+                return when {
+                    stype == "stb" && action == "handshake" ->
+                        json("""{"js":{"token":"TOKEN123"}}""")
+                    stype == "stb" && action == "get_profile" ->
+                        json("""{"js":{"id":"42","status":"Active","blocked":"0"}}""")
+                    stype == "itv" && action == "get_genres" -> json(
+                        """{"js":[{"id":"*","title":"All"},""" +
+                            """{"id":"2","title":"Docs"},{"id":"1","title":"News"}]}""",
+                    )
+                    stype == "itv" && action == "get_all_channels" -> json(
+                        """{"js":{"total_items":3,"max_page_items":10,"data":[""" +
+                            """{"id":"101","name":"News HD","tv_genre_id":"1"},""" +
+                            """{"id":"102","name":"Docs HD","tv_genre_id":"2"},""" +
+                            """{"id":"103","name":"Unknown","tv_genre_id":"999"}]}}""",
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val lookup = StalkerClient(HttpFetcher()).liveCategories(
+            "$base/c/",
+            "00-1a-79-aa-bb-cc",
+        )
+        assertTrue(lookup != null)
+        lookup!!
+        assertEquals("News", lookup.groupByStreamId["101"])
+        assertEquals("Docs", lookup.groupByStreamId["102"])
+        assertNull(lookup.groupByStreamId["103"])
+        assertEquals(listOf("Docs", "News"), lookup.groupOrder)
     }
 
     @Test

@@ -2,6 +2,15 @@ package com.jarvis.iptv.data.remote
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+data class MacPlayLink(
+    val portal: String,
+    val mac: String,
+    val kind: ChannelKind?,
+    val streamKey: String,
+)
 
 object M3uParser {
     private const val EXTINF_PREFIX = "#EXTINF:"
@@ -23,6 +32,7 @@ object M3uParser {
         var current: Draft? = null
         var pendingGroup: String? = null
         val seen = mutableMapOf<String, Int>()
+        val seenChannels = HashSet<String>()
         val groupKinds = HashMap<String, ChannelKind?>()
         val length = content.length
 
@@ -75,15 +85,17 @@ object M3uParser {
                     if (draft != null) {
                         val url = line
                         val group = draft.group ?: pendingGroup
-                        channels += Channel(
-                            id = stableId(draft.tvgId, draft.name, url, seen),
-                            name = draft.name,
-                            url = url,
-                            logo = draft.logo,
-                            group = group,
-                            tvgId = draft.tvgId,
-                            kind = detectKindWithGroup(group.orEmpty(), url, draft.name, groupKinds),
-                        )
+                        if (seenChannels.add(dedupeKey(url))) {
+                            channels += Channel(
+                                id = stableId(draft.tvgId, draft.name, url, seen),
+                                name = draft.name,
+                                url = url,
+                                logo = draft.logo,
+                                group = group,
+                                tvgId = draft.tvgId,
+                                kind = detectKindWithGroup(group.orEmpty(), url, draft.name, groupKinds),
+                            )
+                        }
                         current = null
                         pendingGroup = null
                     }
@@ -97,12 +109,101 @@ object M3uParser {
     fun detectKind(group: String, url: String, name: String = ""): ChannelKind =
         detectKindWithGroup(group, url, name, null)
 
+    /**
+     * Recognizes a MAC portal play link such as
+     * `http://host:8080/play/live.php?mac=AA:BB:...&stream=123&extension=ts&play_token=...`.
+     * The returned portal root can be passed to the Stalker client.
+     */
+    fun parseMacPlayLink(url: String): MacPlayLink? {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return null
+        }
+        val parsed = trimmed.toHttpUrlOrNull() ?: return null
+        val segments = parsed.pathSegments
+        if (segments.size < 2) return null
+        val file = segments.last().lowercase()
+        if (!file.endsWith(".php")) return null
+        val parent = segments[segments.size - 2]
+        if (!parent.equals("play", ignoreCase = true)) return null
+        val mac = try {
+            MacUtils.normalize(queryValue(parsed, "mac") ?: return null)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        val stream = queryValue(parsed, "stream")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val page = file.removeSuffix(".php")
+        val type = queryValue(parsed, "type")?.trim()?.lowercase().orEmpty()
+        val kind = when (page) {
+            "live" -> ChannelKind.LIVE
+            "movie" -> if (type == "series" || type == "episode") ChannelKind.SERIES else ChannelKind.VOD
+            "series" -> ChannelKind.SERIES
+            else -> null
+        }
+        val defaultPort = if (parsed.isHttps) 443 else 80
+        val authority = if (parsed.port == defaultPort) parsed.host else "${parsed.host}:${parsed.port}"
+        return MacPlayLink(
+            portal = "${parsed.scheme}://$authority",
+            mac = mac,
+            kind = kind,
+            streamKey = normalizeStreamKey(stream),
+        )
+    }
+
+    fun isMacPortalUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return false
+        }
+        val parsed = trimmed.toHttpUrlOrNull() ?: return false
+        if (parseMacPlayLink(trimmed) != null) return true
+        val segments = parsed.pathSegments.filter { it.isNotEmpty() }
+        if (segments.isEmpty()) return false
+        val last = segments.last().lowercase()
+        if (last == "c" || last == "portal.php") return true
+        return segments.size >= 2 && last == "load.php" &&
+            segments[segments.size - 2].equals("server", ignoreCase = true)
+    }
+
+    fun dedupeKey(url: String): String {
+        val link = parseMacPlayLink(url)
+        if (link != null) {
+            return "mac|${link.portal}|${link.mac}|${link.kind?.name.orEmpty()}|${link.streamKey}"
+        }
+        val trimmed = url.trim()
+        val parsed = trimmed.toHttpUrlOrNull()
+        return parsed?.newBuilder()?.fragment(null)?.build()?.toString() ?: trimmed
+    }
+
+    private fun queryValue(url: HttpUrl, name: String): String? {
+        for (key in url.queryParameterNames) {
+            if (key.equals(name, ignoreCase = true)) return url.queryParameter(key)
+        }
+        return null
+    }
+
+    private fun normalizeStreamKey(raw: String): String {
+        val dot = raw.lastIndexOf('.')
+        if (dot > 0 && dot < raw.length - 1) {
+            val ext = raw.substring(dot + 1)
+            if (ext.length in 2..5 && ext.all { it.isLetterOrDigit() }) {
+                return raw.substring(0, dot)
+            }
+        }
+        return raw
+    }
+
     private fun detectKindWithGroup(
         group: String,
         url: String,
         name: String,
         groupKinds: MutableMap<String, ChannelKind?>?,
     ): ChannelKind {
+        parseMacPlayLink(url)?.kind?.let { return it }
         val groupKind = if (groupKinds != null) {
             if (groupKinds.containsKey(group)) {
                 groupKinds[group]
