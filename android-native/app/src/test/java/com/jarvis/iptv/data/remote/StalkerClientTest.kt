@@ -237,6 +237,43 @@ class StalkerClientTest {
     }
 
     @Test
+    fun loadLiveOnlyFetchesLiveEndpoints() = runBlocking {
+        val base = server.url("/").toString().trimEnd('/')
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl ?: return MockResponse().setResponseCode(400)
+                if (url.encodedPath != "/server/load.php") return MockResponse().setResponseCode(404)
+                val stype = url.queryParameter("type")
+                val action = url.queryParameter("action")
+                return when {
+                    stype == "stb" && action == "handshake" ->
+                        json("""{"js":{"token":"TOKEN123"}}""")
+                    stype == "stb" && action == "get_profile" ->
+                        json("""{"js":{"id":"42","status":"Active","blocked":"0"}}""")
+                    stype == "itv" && action == "get_genres" ->
+                        json("""{"js":[{"id":"*","title":"All"},{"id":"1","title":"News"}]}""")
+                    stype == "itv" && action == "get_all_channels" -> json(
+                        """{"js":{"total_items":2,"max_page_items":10,"data":[""" +
+                            """{"id":"101","name":"News HD","tv_genre_id":"1"},""" +
+                            """{"id":"102","name":"News SD","tv_genre_id":"1"}]}}""",
+                    )
+                    else -> MockResponse().setResponseCode(404).setBody("unexpected $stype/$action")
+                }
+            }
+        }
+
+        val result = StalkerClient(HttpFetcher()).loadLive("$base/c/", "00-1a-79-aa-bb-cc") { _, _ -> }
+
+        assertEquals("$base", result.portal)
+        assertEquals("00:1A:79:AA:BB:CC", result.mac)
+        assertEquals(listOf("News HD", "News SD"), result.channels.map { it.name })
+        assertEquals(listOf("News"), result.groups.live)
+        assertTrue(result.groups.vod.isEmpty())
+        assertTrue(result.groups.series.isEmpty())
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test
     fun liveCategoriesMapsStreamIdsAndKeepsProviderOrder() = runBlocking {
         val base = server.url("/").toString().trimEnd('/')
         server.dispatcher = object : Dispatcher() {

@@ -1133,6 +1133,89 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun loadM3uUrlMacPlayLinkReusesCurrentStalkerChannels() = runTest {
+        val portal = SourceConfig.Stalker(
+            portal = "http://portal.test:8080/",
+            mac = "00:1A:79:AA:BB:CC",
+            sourceId = "stalker-old",
+        )
+        val channels = listOf(
+            channel(
+                id = "stalker-live-101",
+                name = "News HD",
+                kind = ChannelKind.LIVE,
+                cmd = "create_link x",
+                stalker = true,
+            ).copy(group = "News"),
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = portal,
+                channels = channels,
+                favorites = emptySet(),
+                draft = null,
+                providerGroups = ProviderGroups(live = listOf("News")),
+            ),
+        )
+        val m3u = FakeM3u()
+        val stalker = FakeStalker()
+        val repo = SourceRepository(storage, m3u, FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+        val playLink = "http://portal.test:8080/play/live.php?mac=00-1A-79-AA-BB-CC&stream=101&extension=ts&play_token=x"
+
+        val result = repo.loadM3uUrl(playLink, null)
+
+        assertTrue(result.isSuccess)
+        assertEquals(channels, repo.state.value.channels)
+        assertEquals(listOf("News"), repo.state.value.providerGroups.live)
+        assertTrue(stalker.loadCalls.isEmpty())
+        assertTrue(m3u.calls.isEmpty())
+    }
+
+    @Test
+    fun loadM3uRawUsesStalkerCacheForCategories() = runTest {
+        val portal = SourceConfig.Stalker(
+            portal = "http://portal.test:8080",
+            mac = "00:1A:79:AA:BB:CC",
+            sourceId = "stalker-old",
+        )
+        val portalChannels = listOf(
+            channel(
+                id = "stalker-live-101",
+                name = "News HD",
+                kind = ChannelKind.LIVE,
+                cmd = "create_link x",
+                stalker = true,
+            ).copy(group = "News"),
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = portal,
+                channels = portalChannels,
+                favorites = emptySet(),
+                draft = null,
+                providerGroups = ProviderGroups(live = listOf("News")),
+            ),
+        )
+        val stalker = FakeStalker()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+        val content = """
+            #EXTINF:-1,Only
+            http://portal.test:8080/play/live.php?mac=00:1A:79:AA:BB:CC&stream=101&extension=ts&play_token=A
+        """.trimIndent()
+
+        val result = repo.loadM3uRaw(content)
+
+        assertTrue(result.isSuccess)
+        val state = repo.state.value
+        assertEquals(1, state.channels.size)
+        assertEquals("News", state.channels.single().group)
+        assertEquals(listOf("News"), state.providerGroups.live)
+        assertTrue(stalker.categoryCalls.isEmpty())
+    }
+
+    @Test
     fun loadXtreamPersistsSource() = runTest {
         val storage = FakeStorage()
         val channels = listOf(channel("live-1", "One", "http://xtream.example/live/1.m3u8"))
