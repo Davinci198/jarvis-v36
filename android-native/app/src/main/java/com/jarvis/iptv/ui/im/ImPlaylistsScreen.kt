@@ -179,7 +179,7 @@ internal fun ImPlaylistsScreen(
                 ui = ui,
                 busy = busy,
                 readingFile = readingFile,
-                fileToast = fileToast,
+                fileToast = null,
                 isWide = isWide,
                 onBack = { view = VIEW_MANAGER },
                 onSubmit = viewModel::submit,
@@ -209,6 +209,16 @@ internal fun ImPlaylistsScreen(
                 onPurge = viewModel::clearSource,
                 onAdd = { view = VIEW_ADD },
             )
+        }
+        fileToast?.let { message ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 24.dp)
+                    .widthIn(max = 520.dp),
+            ) {
+                PlaylistMessageCard(text = message)
+            }
         }
     }
     val modifying = ui.source.savedLists.firstOrNull { it.id == modifyListId }
@@ -1905,7 +1915,9 @@ private fun listTargetLabel(source: SourceConfig): String = when (source) {
 
 @Composable
 private fun sourceLabel(source: SourceConfig): String = when (source) {
-    is SourceConfig.M3uUrl -> if (source.mac.isNullOrBlank()) "M3U" else "M3U + MAC"
+    is SourceConfig.M3uUrl -> stringResource(
+        if (source.mac.isNullOrBlank()) R.string.settings_source_m3u else R.string.settings_source_m3u_mac,
+    )
     is SourceConfig.M3uFile -> stringResource(R.string.settings_source_m3u_file)
     is SourceConfig.Xtream -> stringResource(
         R.string.settings_source_xtream_full,

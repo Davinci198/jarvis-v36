@@ -28,6 +28,14 @@ class SubtitleTitleTest {
         val empty = SubtitleTitle.clean("   ")
         assertEquals("", empty.title)
         assertNull(empty.year)
+
+        val numericTitle = SubtitleTitle.clean("1917")
+        assertEquals("1917", numericTitle.title)
+        assertNull(numericTitle.year)
+
+        val futureNumberTitle = SubtitleTitle.clean("Blade Runner 2049")
+        assertEquals("Blade Runner 2049", futureNumberTitle.title)
+        assertNull(futureNumberTitle.year)
     }
 
     @Test

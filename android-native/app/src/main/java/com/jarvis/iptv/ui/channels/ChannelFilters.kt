@@ -33,7 +33,7 @@ object ChannelFilters {
         providerOrder: List<String> = emptyList(),
     ): List<String> {
         val names = orderedGroupNames(channels, providerOrder).toMutableList()
-        if (channels.any { normalizeGroup(it).isEmpty() }) {
+        if (UNCATEGORIZED !in names && channels.any { normalizeGroup(it).isEmpty() }) {
             names += UNCATEGORIZED
         }
         return names

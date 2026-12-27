@@ -120,7 +120,15 @@ class EpgController(
             bulkStarted = false
             _state.update { state ->
                 if (state.sourceId == current.sourceId) {
-                    state.copy(status = EpgStatus.IDLE, loadingChannelIds = emptySet())
+                    state.copy(
+                        status = EpgStatus.IDLE,
+                        loadingChannelIds = emptySet(),
+                        channelPrograms = if (current.source is SourceConfig.Stalker) {
+                            emptyMap()
+                        } else {
+                            state.channelPrograms
+                        },
+                    )
                 } else {
                     state
                 }
@@ -145,7 +153,8 @@ class EpgController(
                 val now = clock()
                 val shouldSkip = synchronized(lock) {
                     val inFlight = stalkerJobs.containsKey(target.id)
-                    val hasPrograms = _state.value.channelPrograms[target.id]?.isNotEmpty() == true
+                    val hasPrograms = _state.value.channelPrograms[target.id]
+                        ?.any { it.endMs > now } == true
                     val recentDuplicate = lastStalkerRequestChannelId == target.id &&
                         (now - lastStalkerRequestAtMs) in 0L..999L
                     // Skip in-flight/fresh duplicates; allow retry when previous attempt failed.
@@ -348,6 +357,7 @@ class EpgController(
     }
 
     private fun applyStalker(sourceId: String, channelId: String, programs: List<EpgProgram>, gen: Int) {
+        var snapshotToSave: Map<String, List<EpgProgram>>? = null
         synchronized(lock) {
             if (active?.sourceId != sourceId || generation != gen) return
             if (channelId !in stalkerOrder && channelId !in stalkerAttempted) return
@@ -370,9 +380,10 @@ class EpgController(
             }
             val snapshot = _state.value
             if (snapshot.sourceId == sourceId && programs.isNotEmpty()) {
-                cache?.save(sourceId, snapshot.channelPrograms, clock())
+                snapshotToSave = snapshot.channelPrograms
             }
         }
+        snapshotToSave?.let { cache?.save(sourceId, it, clock()) }
     }
 
     private fun markStatus(sourceId: String, status: EpgStatus) {

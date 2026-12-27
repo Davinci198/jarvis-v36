@@ -93,6 +93,7 @@ internal fun ImHistoryScreen(
     LaunchedEffect(entries.size) {
         if (entries.isEmpty()) {
             listIndex = 0
+            topIndex = 0
             zone = HistoryZone.TOP
         } else if (listIndex > entries.lastIndex) {
             listIndex = entries.lastIndex
@@ -116,13 +117,18 @@ internal fun ImHistoryScreen(
     val unavailableTemplate = stringResource(R.string.im_history_unavailable)
     val missingTemplate = stringResource(R.string.im_history_missing)
 
-    fun activateEntry(entry: WatchHistoryEntry) {
+    fun resolvableEntry(entry: WatchHistoryEntry): Boolean {
         val channel = channelsById[entry.channelId]
-        val resolvable = channel == null &&
+        return channel == null &&
             entry.kind == ChannelKind.SERIES &&
             entry.seriesId != null &&
             entry.seasonNumber != null &&
             entry.episodeNumber != null
+    }
+
+    fun activateEntry(entry: WatchHistoryEntry) {
+        val channel = channelsById[entry.channelId]
+        val resolvable = resolvableEntry(entry)
         when {
             channel != null -> {
                 notice = null
@@ -277,9 +283,7 @@ internal fun ImHistoryScreen(
                     itemsIndexed(entries, key = { _, e -> e.channelId }) { index, entry ->
                         val focused = zone == HistoryZone.LIST && index == listIndex
                         val channel = channelsById[entry.channelId]
-                        val resolvable = channel == null &&
-                            entry.kind == ChannelKind.SERIES &&
-                            entry.seriesId != null
+                        val resolvable = resolvableEntry(entry)
                         val available = channel != null || resolvable
                         val resolving = resolvingId == entry.channelId
                         Row(

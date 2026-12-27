@@ -109,6 +109,7 @@ class SourceRepository(
     private val favoritesMutex = Mutex()
     private val sourceMutex = Mutex()
     private val hiddenGroupsMutex = Mutex()
+    private val hiddenChannelsMutex = Mutex()
     private val historyMutex = Mutex()
     private val playbackPositionsMutex = Mutex()
 
@@ -872,6 +873,10 @@ class SourceRepository(
             // Heavy file encryption/JSON write happens outside sourceMutex so provider
             // switching stays instant even with very large playlists.
             storage.saveListChannels(updatedList, loaded.channels, loaded.groups)
+            if (appliedCurrent) {
+                runCatching { storage.saveChannels(updatedList.source, loaded.channels, loaded.groups) }
+                    .onFailure { JarvisLog.e("REPO refresh background saveChannels failed", it) }
+            }
             if (_state.value.savedLists.none { it.id == updatedList.id }) {
                 storage.deleteListChannels(updatedList.id)
                 listStoredCache.remove(updatedList.id)
@@ -1232,6 +1237,8 @@ class SourceRepository(
             try {
                 storage.saveActiveState(emptySet(), null)
                 storage.clearSourceAndChannels()
+                storage.saveFavorites(emptySet())
+                storage.saveHiddenGroups(ProviderGroups())
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -1298,7 +1305,7 @@ class SourceRepository(
     }
 
     private fun persistCurrentChannelsAsync(source: SourceConfig, stored: StoredChannels) {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        scope.launch {
             runCatching { storage.saveChannels(source, stored.channels, stored.groups) }
                 .onFailure { JarvisLog.e("REPO saveChannels async failed", it) }
         }
@@ -1950,8 +1957,10 @@ class SourceRepository(
         hiddenChannelsByListState = map
         _state.update { it.copy(hiddenChannelIds = set) }
         scope.launch {
-            runCatching { storage.saveHiddenChannelsByList(map) }
-                .onFailure { JarvisLog.e("REPO saveHiddenChannelsByList failed", it) }
+            hiddenChannelsMutex.withLock {
+                runCatching { storage.saveHiddenChannelsByList(hiddenChannelsByListState) }
+                    .onFailure { JarvisLog.e("REPO saveHiddenChannelsByList failed", it) }
+            }
         }
     }
 
@@ -1972,8 +1981,10 @@ class SourceRepository(
         _state.update { it.copy(hiddenChannelIds = emptySet()) }
         JarvisLog.i("REPO hidden channels cleared list=$current count=${existing.size}")
         scope.launch {
-            runCatching { storage.saveHiddenChannelsByList(map) }
-                .onFailure { JarvisLog.e("REPO saveHiddenChannelsByList failed", it) }
+            hiddenChannelsMutex.withLock {
+                runCatching { storage.saveHiddenChannelsByList(hiddenChannelsByListState) }
+                    .onFailure { JarvisLog.e("REPO saveHiddenChannelsByList failed", it) }
+            }
         }
     }
 
@@ -2098,11 +2109,11 @@ class SourceRepository(
     }
 
     private fun persistHiddenGroups() {
+        val targetList = currentListIdState
         scope.launch {
             hiddenGroupsMutex.withLock {
-                val current = currentListIdState
-                val latest = _state.value.hiddenGroups
-                if (current == null) {
+                if (targetList == null) {
+                    val latest = _state.value.hiddenGroups
                     runCatching { storage.saveHiddenGroups(latest) }
                         .onFailure { JarvisLog.e("REPO saveHiddenGroups failed", it) }
                 } else {

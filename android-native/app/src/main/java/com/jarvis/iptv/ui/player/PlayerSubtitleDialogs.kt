@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -57,6 +58,7 @@ import com.jarvis.iptv.ui.im.ImNativeButton
 import com.jarvis.iptv.ui.im.ImTextField
 import com.jarvis.iptv.ui.im.imTap
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 internal enum class SubtitleMenuAction { OFF, EMBEDDED, EXTERNAL, SEARCH, DELAY, ADVANCE, RESET }
@@ -135,6 +137,7 @@ internal fun PlayerSubtitleMenuDialog(
         delayResetLabel = stringResource(R.string.im_subtitle_delay_reset),
     )
     val safeIndex = focusIndex.coerceIn(0, rows.lastIndex.coerceAtLeast(0))
+    val listState = rememberLazyListState()
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -142,6 +145,17 @@ internal fun PlayerSubtitleMenuDialog(
     }
     LaunchedEffect(rows.size) {
         if (focusIndex > rows.lastIndex) focusIndex = rows.lastIndex.coerceAtLeast(0)
+    }
+    LaunchedEffect(safeIndex, rows.size) {
+        val visible = listState.layoutInfo.visibleItemsInfo
+        if (rows.isNotEmpty() && visible.isNotEmpty()) {
+            val first = visible.first().index
+            val last = visible.last().index
+            when {
+                safeIndex < first -> listState.animateScrollToItem(safeIndex)
+                safeIndex > last -> listState.animateScrollToItem((safeIndex - 2).coerceAtLeast(0))
+            }
+        }
     }
 
     fun activate(index: Int) {
@@ -245,6 +259,7 @@ internal fun PlayerSubtitleMenuDialog(
                 }
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 420.dp),
@@ -359,8 +374,15 @@ internal fun PlayerSubtitleSearchDialog(
         errorMessage = null
         results = emptyList()
         scope.launch {
-            val outcome = onSearch(query)
-            loading = false
+            val outcome = try {
+                onSearch(query)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Result.failure(error)
+            } finally {
+                loading = false
+            }
             outcome.fold(
                 onSuccess = { list -> results = list },
                 onFailure = { error -> errorMessage = error.message?.takeIf { it.isNotBlank() } ?: searchFailedLabel },
@@ -374,8 +396,15 @@ internal fun PlayerSubtitleSearchDialog(
         errorMessage = null
         val query = buildQuery()
         scope.launch {
-            val outcome = onDownload(result, query)
-            downloading = false
+            val outcome = try {
+                onDownload(result, query)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Result.failure(error)
+            } finally {
+                downloading = false
+            }
             outcome.fold(
                 onSuccess = { file -> onApplied(file) },
                 onFailure = { error -> errorMessage = error.message?.takeIf { it.isNotBlank() } ?: applyFailedLabel },

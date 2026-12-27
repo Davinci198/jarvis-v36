@@ -49,6 +49,7 @@ class BackupException(message: String) : Exception(message)
 
 object BackupCodec {
     const val MIN_PASSPHRASE = 4
+    const val FORMAT_VERSION = 3
     private val MAGIC = "JRVB1".toByteArray(Charsets.US_ASCII)
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
@@ -75,7 +76,9 @@ object BackupCodec {
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, iv))
         cipher.updateAAD(MAGIC)
         val encrypted = cipher.doFinal(plain)
-        return MAGIC + salt + iv + encrypted
+        val result = MAGIC + salt + iv + encrypted
+        if (result.size > MAX_BACKUP_BYTES) throw BackupException("Backup file is too large")
+        return result
     }
 
     fun decode(bytes: ByteArray, passphrase: String): BackupPayload {
@@ -101,7 +104,13 @@ object BackupCodec {
             throw BackupException("Wrong passphrase or corrupted backup")
         }
         return try {
-            json.decodeFromString(BackupPayload.serializer(), plain.toString(Charsets.UTF_8))
+            val payload = json.decodeFromString(BackupPayload.serializer(), plain.toString(Charsets.UTF_8))
+            if (payload.formatVersion !in 1..FORMAT_VERSION) {
+                throw BackupException("Unsupported backup content")
+            }
+            payload
+        } catch (error: BackupException) {
+            throw error
         } catch (_: Exception) {
             throw BackupException("Unsupported backup content")
         }

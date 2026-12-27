@@ -33,7 +33,7 @@ object M3uParser {
             var end = lineEnd
             if (end > position && content[end - 1] == '\r') end--
             var line = content.substring(position, end).trim()
-            if (line.startsWith("\uFEFF")) line = line.substring(1)
+            while (line.startsWith("\uFEFF")) line = line.removePrefix("\uFEFF").trim()
             position = lineEnd + 1
 
             if (line.isNotEmpty()) {
@@ -45,7 +45,7 @@ object M3uParser {
                     var groupTitle: String? = null
                     var tvgId: String? = null
                     forEachAttr(attrsText) { key, value ->
-                        when (key) {
+                        when (key.lowercase()) {
                             "tvg-name" -> tvgName = value
                             "tvg-logo" -> tvgLogo = value
                             "logo" -> plainLogo = value
@@ -192,13 +192,25 @@ object M3uParser {
             if (index >= length || text[index] != '=') continue
             index++
             while (index < length && text[index].isWhitespace()) index++
-            if (index >= length || text[index] != '"') continue
-            val valueStart = index + 1
-            var valueEnd = valueStart
-            while (valueEnd < length && text[valueEnd] != '"') valueEnd++
-            if (valueEnd >= length) return
+            if (index >= length) return
+            val quote = text[index]
+            val valueStart: Int
+            val valueEnd: Int
+            if (quote == '"' || quote == '\'') {
+                valueStart = index + 1
+                var end = valueStart
+                while (end < length && text[end] != quote) end++
+                if (end >= length) return
+                valueEnd = end
+                index = end + 1
+            } else {
+                valueStart = index
+                var end = valueStart
+                while (end < length && !text[end].isWhitespace()) end++
+                valueEnd = end
+                index = end
+            }
             block(text.substring(keyStart, keyEnd), text.substring(valueStart, valueEnd))
-            index = valueEnd + 1
         }
     }
 

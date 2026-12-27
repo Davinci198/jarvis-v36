@@ -96,14 +96,15 @@ internal fun ImSeriesSeasonsPanel(
         error = null
         val result = loadEpisodes(series)
         result.fold(
-            onSuccess = { loaded ->
-                episodes = loaded.filterNot { ChannelVisibility.isHidden(it.channel, hiddenChannelIds) }
-            },
+            onSuccess = { loaded -> episodes = loaded },
             onFailure = { episodes = emptyList(); error = it.message ?: loadError },
         )
     }
 
-    val seasons = remember(episodes) { seasonsForEpisodes(episodes.orEmpty()) }
+    val visibleEpisodes = remember(episodes, hiddenChannelIds) {
+        episodes?.filterNot { ChannelVisibility.isHidden(it.channel, hiddenChannelIds) }
+    }
+    val seasons = remember(visibleEpisodes) { seasonsForEpisodes(visibleEpisodes.orEmpty()) }
     val safeSeasonIndex = seasonIndex.coerceIn(0, (seasons.size - 1).coerceAtLeast(0))
     val activeSeason = seasons.getOrNull(safeSeasonIndex)
     val activeEpisodes = activeSeason?.episodes.orEmpty()

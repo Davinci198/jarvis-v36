@@ -20,6 +20,7 @@ class SubtitlePolicyTest {
     @Test
     fun romanianLabelsAreRecognised() {
         assertTrue(SubtitlePolicy.isRomanianLabel("Română (stream)"))
+        assertTrue(SubtitlePolicy.isRomanianLabel("Românească"))
         assertTrue(SubtitlePolicy.isRomanianLabel("Romanian"))
         assertTrue(SubtitlePolicy.isRomanianLabel("ro"))
         assertFalse(SubtitlePolicy.isRomanianLabel("English"))

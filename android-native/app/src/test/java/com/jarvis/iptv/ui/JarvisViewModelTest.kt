@@ -959,7 +959,7 @@ class JarvisViewModelTest {
         vm.selectProvider(listB.id)
         advanceUntilIdle()
         // B timestamp fresh -> no fetch
-        assertTrue(m3u.calls.size == callsBefore2 || m3u.calls.size == callsBefore2)
+        assertEquals(callsBefore2, m3u.calls.size)
     }
 
     private fun TestScope.categoryViewModelFixture(

@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -206,6 +207,24 @@ internal fun ImLiveTvScreen(
             ?: ui.source.source?.let { ImFormat.sourceLabel(it) }
             ?: stringResource(R.string.im_menu_no_playlist)
     }
+    val isTvLayout = LocalConfiguration.current.screenWidthDp >= 720
+    val topOrder = buildList {
+        add(TOP_MENU)
+        add(TOP_GROUP)
+        if (isTvLayout) {
+            add(TOP_LIVE)
+            add(TOP_MOVIES)
+            add(TOP_SERIES)
+        }
+        add(TOP_SEARCH)
+        add(TOP_FAV)
+        if (isTvLayout && focusedChannel != null && displayProgram != null && displayProgram.startMs > now) {
+            add(TOP_REMINDER)
+        }
+    }
+    LaunchedEffect(topOrder) {
+        if (topIndex !in topOrder) topIndex = TOP_MENU
+    }
     val groupLabelText = when (selectedGroup) {
         ChannelFilters.ALL -> stringResource(R.string.im_group_all)
         ChannelFilters.UNCATEGORIZED -> stringResource(R.string.guide_uncategorized)
@@ -231,7 +250,9 @@ internal fun ImLiveTvScreen(
             val isCenter = key == KeyEvent.KEYCODE_DPAD_CENTER ||
                 key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER
             if (isCenter) {
-                if (action == KeyEvent.ACTION_UP && event.repeatCount == 0) {
+                if (action == KeyEvent.ACTION_UP && event.repeatCount == 0 &&
+                    !ui.source.loading && ui.source.error == null
+                ) {
                     if (allLiveHidden) onOpenRoute(ImRoute.HIDDEN) else onOpenPlaylists()
                 }
                 return true
@@ -294,8 +315,14 @@ internal fun ImLiveTvScreen(
         if (action != KeyEvent.ACTION_DOWN) return true
         when (focusZone) {
             GuideZone.TOP -> when (key) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> topIndex = (topIndex - 1 + TOP_ACTION_COUNT) % TOP_ACTION_COUNT
-                KeyEvent.KEYCODE_DPAD_RIGHT -> topIndex = (topIndex + 1) % TOP_ACTION_COUNT
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    val position = topOrder.indexOf(topIndex).coerceAtLeast(0)
+                    topIndex = topOrder[(position - 1 + topOrder.size) % topOrder.size]
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val position = topOrder.indexOf(topIndex).coerceAtLeast(0)
+                    topIndex = topOrder[(position + 1) % topOrder.size]
+                }
                 KeyEvent.KEYCODE_DPAD_DOWN -> if (showProviders) {
                     focusZone = GuideZone.PROVIDERS
                     providerIndex = providers.indexOfFirst { it.id == ui.source.currentListId }.coerceAtLeast(0)

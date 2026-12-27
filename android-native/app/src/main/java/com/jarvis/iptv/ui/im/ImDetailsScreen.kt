@@ -910,7 +910,7 @@ private fun SeriesActionsRow(
             label = favLabel,
             iconRes = if (favorite) R.drawable.ic_star_menu else R.drawable.ic_star_outline_im,
             onClick = onFavorite,
-            focused = actionsActive && zone == SeriesZone.ACTIONS && actionIndex == 2,
+            focused = zone == SeriesZone.ACTIONS && actionIndex == 2,
             modifier = Modifier.fillMaxWidth(),
         )
     }

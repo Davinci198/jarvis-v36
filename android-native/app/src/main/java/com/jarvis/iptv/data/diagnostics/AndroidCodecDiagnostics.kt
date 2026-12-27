@@ -1,7 +1,11 @@
 package com.jarvis.iptv.data.diagnostics
 
+import android.app.Activity
 import android.content.Context
+import android.hardware.display.DisplayManager
 import android.media.MediaCodecList
+import android.os.Build
+import android.view.Display
 
 /** Thin Android query over MediaCodecList and the current display HDR capabilities. */
 object AndroidCodecDiagnostics {
@@ -23,7 +27,14 @@ object AndroidCodecDiagnostics {
     }
 
     private fun supportedHdrTypes(context: Context): Set<Int> {
-        val display = context.display ?: return emptySet()
+        val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            context.display
+        } else {
+            @Suppress("DEPRECATION")
+            (context as? Activity)?.windowManager?.defaultDisplay
+                ?: (context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager)
+                    ?.getDisplay(Display.DEFAULT_DISPLAY)
+        } ?: return emptySet()
         return display.hdrCapabilities?.supportedHdrTypes?.toSet() ?: emptySet()
     }
 }

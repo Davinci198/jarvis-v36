@@ -1196,12 +1196,14 @@ class SourceRepositoryTest {
         val sourceB = repo.state.value.source
 
         assertTrue(repo.activateSavedList(listA.id).isSuccess)
+        advanceUntilIdle()
         assertEquals(listA.source, repo.state.value.source)
         assertEquals(2, repo.state.value.channels.size)
         assertEquals(listA.source, storage.data.source)
         assertEquals(2, storage.data.channels.size)
 
         assertTrue(repo.deleteSavedList(listA.id).isSuccess)
+        advanceUntilIdle()
         assertEquals(sourceB, repo.state.value.source)
         assertEquals(1, repo.state.value.channels.size)
         assertEquals(listOf("B"), repo.state.value.savedLists.map { it.name })

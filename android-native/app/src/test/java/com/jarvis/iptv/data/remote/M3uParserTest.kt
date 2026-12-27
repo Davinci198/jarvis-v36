@@ -14,6 +14,13 @@ class M3uParserTest {
         assertEquals(ChannelKind.LIVE, c.single().kind)
     }
 
+    @Test fun attributesAreCaseInsensitiveAndAcceptSingleQuotesAndBom() {
+        val c = M3uParser.parse("\uFEFF  #EXTINF:-1 TVG-ID='x' Group-Title='News',Fallback\nhttp://e/1")
+        assertEquals("Fallback", c.single().name)
+        assertEquals("News", c.single().group)
+        assertEquals("x", c.single().tvgId)
+    }
+
     @Test fun nameWithCommaAndQuotesIsKept() {
         val c = M3uParser.parse("#EXTINF:-1 tvg-logo=\"http://l/a,b.png\",Channel, HD\nhttp://e/2")
         assertEquals("Channel, HD", c.single().name)

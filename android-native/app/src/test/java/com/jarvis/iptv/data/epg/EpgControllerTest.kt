@@ -125,7 +125,9 @@ class EpgControllerTest {
     @Test
     fun stalkerLoadsPerChannelOnDemandAndCaches() = runTest {
         val remote = FakeRemote().apply {
-            stalkerByChannel = mapOf("stalker-live-42" to listOf(program("Știri")))
+            stalkerByChannel = mapOf(
+                "stalker-live-42" to listOf(program("Știri", start = 9_000L, end = 12_000L)),
+            )
         }
         val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
         val first = channel("stalker-live-42", stalker = true)
@@ -319,7 +321,7 @@ class EpgControllerTest {
                 nowMs: Long,
             ): List<EpgProgram> {
                 calls += 1
-                return listOf(program("P$calls"))
+                return listOf(program("P$calls", start = 9_000L, end = 12_000L))
             }
         }
         val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })

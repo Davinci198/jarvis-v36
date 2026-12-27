@@ -117,6 +117,59 @@ class PlayerChannelsTest {
     }
 
     @Test
+    fun forPlayerFavoritesTabShowsOnlyFavoritesWhenActiveNotFavorite() {
+        val pro = channel("1", "ProTV")
+        val antena = channel("2", "Antena 1")
+        val vod = channel("3", "Film", kind = ChannelKind.VOD)
+        val all = listOf(pro, antena, vod)
+        val favorites = setOf(antena.id, vod.id)
+
+        assertEquals(
+            listOf(pro, antena),
+            PlayerChannels.forPlayer(
+                allChannels = all,
+                favorites = favorites,
+                activeChannel = pro,
+                activeTabKind = null,
+                isFavoritesTab = true,
+                activeGroup = "ALL",
+            ),
+        )
+    }
+
+    @Test
+    fun forPlayerSeriesEpisodeIgnoresEpisodesFromAnotherSeries() {
+        fun episode(seriesId: String, id: String, number: Int) = SeriesEpisode(
+            seasonNumber = 1,
+            episodeNumber = number,
+            channel = Channel(
+                id = id,
+                name = "Show $seriesId · S01E0$number",
+                kind = ChannelKind.SERIES,
+                seriesId = seriesId,
+                seasonNumber = 1,
+                episodeNumber = number,
+            ),
+        )
+        val first = episode("301", "series-301-s1-e1", 1)
+        val second = episode("301", "series-301-s1-e2", 2)
+        val foreign = episode("302", "series-302-s1-e2", 2)
+
+        assertEquals(
+            listOf(first.channel.id, second.channel.id),
+            PlayerChannels.forPlayer(
+                allChannels = emptyList(),
+                favorites = emptySet(),
+                activeChannel = first.channel,
+                activeTabKind = ChannelKind.SERIES,
+                isFavoritesTab = false,
+                activeGroup = "ALL",
+                seriesEpisodes = listOf(first, second, foreign),
+            ).map { it.id },
+        )
+    }
+
+    @Test
     fun forPlayerSeriesEpisodeReturnsOnlyActiveEpisode() {
         val show = channel("series-301", "Show", kind = ChannelKind.SERIES)
         val other = channel("series-302", "Other", kind = ChannelKind.SERIES)

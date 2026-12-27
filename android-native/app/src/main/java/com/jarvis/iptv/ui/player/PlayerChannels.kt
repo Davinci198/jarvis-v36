@@ -33,7 +33,9 @@ internal object PlayerChannels {
     ): List<Channel> {
         if (activeChannel.kind == ChannelKind.SERIES && activeChannel.episodeNumber != null) {
             val season = activeChannel.seasonNumber
+            val activeSeriesId = activeChannel.seriesId
             val seasonEpisodes = seriesEpisodes
+                .filter { it.channel.seriesId == activeSeriesId }
                 .filter { !ChannelVisibility.isHidden(it.channel, hiddenChannelIds) }
                 .filter { season == null || it.seasonNumber == season }
                 .sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
@@ -47,7 +49,7 @@ internal object PlayerChannels {
         val visibleAll = ChannelVisibility.filterVisible(allChannels, hiddenChannelIds)
         val kindBase = ChannelFilters.forTab(visibleAll, activeChannel.kind, favorites)
         val scoped = when {
-            isFavoritesTab && activeChannel.id in favorites ->
+            isFavoritesTab ->
                 kindBase.filter { it.id in favorites }
 
             activeTabKind == activeChannel.kind ->
