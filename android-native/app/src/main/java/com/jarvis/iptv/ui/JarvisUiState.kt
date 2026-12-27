@@ -8,7 +8,7 @@ import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.repository.SourceState
 import com.jarvis.iptv.data.settings.AppSettings
-import com.jarvis.iptv.data.tmdb.TmdbConnectResult
+import com.jarvis.iptv.data.omdb.OmdbConnectResult
 import com.jarvis.iptv.update.UpdateInfo
 
 data class DraftState(
@@ -37,17 +37,17 @@ data class UpdateState(
     val error: String? = null,
 )
 
-data class TmdbUiState(
+data class OmdbUiState(
     val connected: Boolean = false,
     val busy: Boolean = false,
-    val status: TmdbConnectResult? = null,
+    val status: OmdbConnectResult? = null,
 )
 
 data class JarvisUiState(
     val source: SourceState = SourceState(),
     val draft: DraftState = DraftState(),
     val epg: EpgState = EpgState(),
-    val tmdb: TmdbUiState = TmdbUiState(),
+    val omdb: OmdbUiState = OmdbUiState(),
     val activeChannel: Channel? = null,
     val activeListId: String? = null,
     val resolvedCategories: List<ResolvedCustomCategory> = emptyList(),

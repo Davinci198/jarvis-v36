@@ -64,7 +64,7 @@ private const val SECTION_UPDATE = 4
 private const val SECTION_GROUPS = 5
 private const val SECTION_DIAGNOSTICS = 6
 private const val SECTION_ABOUT = 7
-private const val SECTION_TMDB = 8
+private const val SECTION_OMDB = 8
 
 @Composable
 internal fun ImSettingsScreen(
@@ -79,7 +79,7 @@ internal fun ImSettingsScreen(
     val sections = listOf(
         Triple(SECTION_LANGUAGE, R.drawable.ic_globe, stringResource(R.string.im_settings_general)),
         Triple(SECTION_PLAYER, R.drawable.ic_play_im, stringResource(R.string.im_settings_player)),
-        Triple(SECTION_TMDB, R.drawable.ic_movie, stringResource(R.string.im_settings_tmdb)),
+        Triple(SECTION_OMDB, R.drawable.ic_movie, stringResource(R.string.im_settings_omdb)),
         Triple(SECTION_PARENTAL, R.drawable.ic_settings_menu, stringResource(R.string.im_settings_parental)),
         Triple(SECTION_PLAYLISTS, R.drawable.ic_playlist, stringResource(R.string.im_settings_playlists)),
         Triple(SECTION_UPDATE, R.drawable.ic_download, stringResource(R.string.im_settings_update)),
@@ -201,7 +201,7 @@ private fun SectionContent(
     when (section) {
         SECTION_LANGUAGE -> LanguagePane(modifier)
         SECTION_PLAYER -> ImPlaybackSettingsPane(ui = ui, viewModel = viewModel, modifier = modifier)
-        SECTION_TMDB -> ImTmdbPane(ui = ui, viewModel = viewModel, modifier = modifier)
+        SECTION_OMDB -> ImOmdbPane(ui = ui, viewModel = viewModel, modifier = modifier)
         SECTION_PARENTAL -> ImParentalPane(ui = ui, viewModel = viewModel, modifier = modifier)
         SECTION_PLAYLISTS -> ImPlaylistsBackupPane(ui = ui, viewModel = viewModel, modifier = modifier)
         SECTION_UPDATE -> UpdatePane(

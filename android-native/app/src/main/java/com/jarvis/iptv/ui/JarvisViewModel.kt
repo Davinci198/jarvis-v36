@@ -23,9 +23,9 @@ import com.jarvis.iptv.data.repository.SourceState
 import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.data.settings.AppSettingsStore
 import com.jarvis.iptv.data.settings.EpgReminder
+import com.jarvis.iptv.data.omdb.OmdbMetadata
+import com.jarvis.iptv.data.omdb.OmdbRepository
 import com.jarvis.iptv.data.settings.ParentalControl
-import com.jarvis.iptv.data.tmdb.TmdbMetadata
-import com.jarvis.iptv.data.tmdb.TmdbRepository
 import com.jarvis.iptv.update.AppUpdater
 import com.jarvis.iptv.update.InstallPermissionRequiredException
 import com.jarvis.iptv.update.UpdateInfo
@@ -51,7 +51,7 @@ class JarvisViewModel(
     private val updater: AppUpdater? = null,
     private val epg: EpgController? = null,
     private val settingsStore: AppSettingsStore? = null,
-    private val tmdb: TmdbRepository? = null,
+    private val omdb: OmdbRepository? = null,
 ) : ViewModel() {
     private enum class DraftField {
         MODE, M3U_URL, M3U_MAC, HOST, USERNAME, PASSWORD, PORTAL, MAC, LIST_NAME,
@@ -86,7 +86,7 @@ class JarvisViewModel(
         _ui.update {
             it.copy(
                 settings = initialSettings,
-                tmdb = TmdbUiState(connected = tmdb?.isConnected() == true),
+                omdb = OmdbUiState(connected = omdb?.isConnected() == true),
             )
         }
         viewModelScope.launch {
@@ -1118,21 +1118,21 @@ class JarvisViewModel(
         }
     }
 
-    fun consumeTmdbStatus() {
-        if (_ui.value.tmdb.status == null) return
-        _ui.update { it.copy(tmdb = it.tmdb.copy(status = null)) }
+    fun consumeOmdbStatus() {
+        if (_ui.value.omdb.status == null) return
+        _ui.update { it.copy(omdb = it.omdb.copy(status = null)) }
     }
 
-    fun connectTmdb(rawKey: String) {
-        val repo = tmdb ?: return
-        if (_ui.value.tmdb.busy) return
-        _ui.update { it.copy(tmdb = TmdbUiState(connected = it.tmdb.connected, busy = true)) }
+    fun connectOmdb(rawKey: String) {
+        val repo = omdb ?: return
+        if (_ui.value.omdb.busy) return
+        _ui.update { it.copy(omdb = OmdbUiState(connected = it.omdb.connected, busy = true)) }
         viewModelScope.launch {
             val result = repo.connect(rawKey)
-            JarvisLog.i("UI TMDB connect result=$result")
+            JarvisLog.i("UI OMDB connect result=$result")
             _ui.update {
                 it.copy(
-                    tmdb = TmdbUiState(
+                    omdb = OmdbUiState(
                         connected = repo.isConnected(),
                         busy = false,
                         status = result,
@@ -1142,14 +1142,14 @@ class JarvisViewModel(
         }
     }
 
-    fun disconnectTmdb() {
-        val repo = tmdb ?: return
+    fun disconnectOmdb() {
+        val repo = omdb ?: return
         repo.disconnect()
-        JarvisLog.i("UI TMDB disconnected")
-        _ui.update { it.copy(tmdb = TmdbUiState(connected = false)) }
+        JarvisLog.i("UI OMDB disconnected")
+        _ui.update { it.copy(omdb = OmdbUiState(connected = false)) }
     }
 
-    suspend fun loadTmdbMetadata(channel: Channel): TmdbMetadata? = tmdb?.metadataFor(channel)
+    suspend fun loadOmdbMetadata(channel: Channel): OmdbMetadata? = omdb?.metadataFor(channel)
 
     suspend fun resolveHistoryEpisode(entry: WatchHistoryEntry): Channel? {
         JarvisLog.i("UI resolveHistoryEpisode id=${entry.channelId}")
