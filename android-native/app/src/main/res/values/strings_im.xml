@@ -334,4 +334,23 @@
     <string name="im_player_add_to_group">Add to group</string>
     <string name="im_player_picker_hold_groups">hold OK: categories</string>
     <string name="player_picker_empty_group">No channels in this group.</string>
+    <string name="im_playlist_manager_controls_hint">↑↓ navigate · OK select · BACK exit</string>
+    <string name="im_playlist_add_controls_hint">↑↓ navigate · OK edit/select · BACK back</string>
+    <string name="im_reorder_controls_hint">↑↓ navigate · OK move · BACK back</string>
+    <string name="im_playlist_modify_controls_hint">↑↓ navigate · OK select · BACK close</string>
+    <string name="im_settings_controls_hint">↑↓ navigate · ←→ panel · OK select · BACK exit</string>
+    <string name="im_menu_controls_hint">↑↓ navigate · OK select · BACK close</string>
+    <string name="im_category_manage_controls_hint">↑↓ select · OK confirm · BACK back</string>
+    <string name="im_category_name_controls_hint">↑↓ navigate · OK select · BACK close</string>
+    <string name="im_groups_controls_hint">↑↓ select · ←→ switch · OK confirm · BACK close</string>
+    <string name="im_phone_receive_button">Receive list from phone</string>
+    <string name="im_phone_receive_title">Receive list from phone</string>
+    <string name="im_phone_receive_desc">Scan the QR code with your phone, paste the playlist link (M3U, MAC/portal link) or Xtream details, then tap Send to TV.</string>
+    <string name="im_phone_receive_loading">Preparing QR code…</string>
+    <string name="im_phone_receive_no_network">No Wi-Fi/LAN address found. Connect the TV to the same network as the phone and open this screen again.</string>
+    <string name="im_phone_receive_url_hint">Or open this address on your phone:</string>
+    <string name="im_phone_receive_waiting">Waiting for the phone…</string>
+    <string name="im_phone_receive_qr_desc">QR code for sending the playlist from the phone</string>
+    <string name="im_phone_receive_controls_hint">BACK close</string>
+    <string name="im_phone_receive_close">Close</string>
 </resources>

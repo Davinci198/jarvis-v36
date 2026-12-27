@@ -115,6 +115,7 @@ internal fun ImPlaylistsScreen(
     var modifyListId by rememberSaveable { mutableStateOf<String?>(null) }
     var fileToast by remember { mutableStateOf<String?>(null) }
     var readingFile by remember { mutableStateOf(false) }
+    var phoneReceiveOpen by rememberSaveable { mutableStateOf(false) }
     val fileReadFailedToast = stringResource(R.string.settings_toast_file_read_failed)
     val noFilePickerToast = stringResource(R.string.settings_toast_no_file_picker)
     val isWide = LocalConfiguration.current.screenWidthDp >= 720
@@ -193,6 +194,7 @@ internal fun ImPlaylistsScreen(
                 onPortalChange = viewModel::onPortalChange,
                 onMacChange = viewModel::onMacChange,
                 onPickFile = launchPicker,
+                onReceiveFromPhone = { phoneReceiveOpen = true },
             )
         } else {
             PlaylistManagerView(
@@ -220,6 +222,12 @@ internal fun ImPlaylistsScreen(
                 PlaylistMessageCard(text = message)
             }
         }
+    }
+    if (phoneReceiveOpen) {
+        ImPhoneReceiveDialog(
+            onDismiss = { phoneReceiveOpen = false },
+            onReceived = viewModel::receiveListFromPhone,
+        )
     }
     val modifying = ui.source.savedLists.firstOrNull { it.id == modifyListId }
     if (modifying != null) {
@@ -291,6 +299,11 @@ private fun PlaylistManagerView(
                 isWide = true,
                 onOpenMenu = onOpenMenu,
             )
+            ImDpadHint(
+                text = stringResource(R.string.im_playlist_manager_controls_hint),
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 2.dp),
+            )
+            Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -359,6 +372,10 @@ private fun PlaylistManagerView(
                 busy = source.loading,
                 isWide = false,
                 onOpenMenu = onOpenMenu,
+            )
+            ImDpadHint(
+                text = stringResource(R.string.im_playlist_manager_controls_hint),
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 2.dp),
             )
             Row(
                 modifier = Modifier
@@ -551,6 +568,8 @@ private fun ManagerListPane(
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
             )
+            Spacer(Modifier.height(2.dp))
+            ImDpadHint(stringResource(R.string.im_reorder_controls_hint))
             Spacer(Modifier.height(8.dp))
         } else {
             Spacer(Modifier.height(14.dp))
@@ -726,6 +745,7 @@ private fun ImModifyListDialog(
                             fontSize = 13.sp,
                         )
                     }
+                    ImDpadHint(stringResource(R.string.im_playlist_modify_controls_hint))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1202,6 +1222,7 @@ private fun AddPlaylistView(
     onPortalChange: (String) -> Unit,
     onMacChange: (String) -> Unit,
     onPickFile: () -> Unit,
+    onReceiveFromPhone: () -> Unit,
 ) {
     val draft = ui.draft
     val title = stringResource(R.string.im_add_playlist_title)
@@ -1210,6 +1231,11 @@ private fun AddPlaylistView(
 
     Column(modifier = Modifier.fillMaxSize()) {
         PlaylistAddHeader(title = title, isWide = isWide, onBack = onBack)
+        ImDpadHint(
+            text = stringResource(R.string.im_playlist_add_controls_hint),
+            modifier = Modifier.padding(horizontal = 22.dp, vertical = 2.dp),
+        )
+        Spacer(Modifier.height(4.dp))
         if (isWide) {
             Row(
                 modifier = Modifier
@@ -1244,6 +1270,7 @@ private fun AddPlaylistView(
                     onPortalChange = onPortalChange,
                     onMacChange = onMacChange,
                     onPickFile = onPickFile,
+                    onReceiveFromPhone = onReceiveFromPhone,
                     modifier = Modifier
                         .weight(0.60f)
                         .fillMaxHeight(),
@@ -1269,6 +1296,7 @@ private fun AddPlaylistView(
                 onPortalChange = onPortalChange,
                 onMacChange = onMacChange,
                 onPickFile = onPickFile,
+                onReceiveFromPhone = onReceiveFromPhone,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
@@ -1407,6 +1435,7 @@ private fun AddFormPane(
     onPortalChange: (String) -> Unit,
     onMacChange: (String) -> Unit,
     onPickFile: () -> Unit,
+    onReceiveFromPhone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val draft = ui.draft
@@ -1601,6 +1630,14 @@ private fun AddFormPane(
             Spacer(Modifier.height(8.dp))
             PlaylistMessageCard(text = message)
         }
+        Spacer(Modifier.height(8.dp))
+        PlaylistPillButton(
+            label = stringResource(R.string.im_phone_receive_button),
+            onClick = onReceiveFromPhone,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+            height = 46.dp,
+        )
         Spacer(Modifier.height(8.dp))
         PlaylistPillButton(
             label = submitLabel,

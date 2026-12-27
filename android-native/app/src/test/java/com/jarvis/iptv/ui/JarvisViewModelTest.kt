@@ -20,6 +20,7 @@ import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.remote.M3uRemote
+import com.jarvis.iptv.data.remote.PhoneListPayload
 import com.jarvis.iptv.data.remote.StalkerLoadResult
 import com.jarvis.iptv.data.remote.StalkerRemote
 import com.jarvis.iptv.data.remote.StalkerSeason
@@ -481,6 +482,78 @@ class JarvisViewModelTest {
         assertNull(ui.source.error)
         assertFalse(ui.source.loading)
         assertEquals("http://example.com/list.m3u", storage.savedDrafts.last().m3uUrl)
+    }
+
+    @Test
+    fun receiveListFromPhoneLoadsLinkAndShowsToast() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one" }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.receiveListFromPhone(
+            PhoneListPayload(name = "Telefon", link = " http://example.com/phone.m3u "),
+        )
+        advanceUntilIdle()
+
+        val ui = vm.ui.value
+        assertEquals("Listă primită de pe telefon", ui.draft.toast)
+        assertEquals(SourceMode.M3U_URL, ui.draft.mode)
+        assertEquals("http://example.com/phone.m3u", ui.draft.m3uUrl)
+        assertEquals("Telefon", ui.draft.listName)
+        val source = ui.source.source as SourceConfig.M3uUrl
+        assertEquals("http://example.com/phone.m3u", source.url)
+        assertEquals("http://example.com/phone.m3u" to null, m3u.calls.last())
+        assertEquals("Telefon", storage.savedDrafts.last().listName)
+    }
+
+    @Test
+    fun receiveListFromPhoneLoadsXtreamCredentials() = runTest {
+        val storage = FakeStorage()
+        val xtream = FakeXtream()
+        val repo = SourceRepository(storage, FakeM3u(), xtream, FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.receiveListFromPhone(
+            PhoneListPayload(
+                name = "Phone Xtream",
+                xtreamHost = "http://xtream.example:8080",
+                xtreamUser = "user1",
+                xtreamPassword = "pass1",
+            ),
+        )
+        advanceUntilIdle()
+
+        val ui = vm.ui.value
+        assertEquals("Listă primită de pe telefon", ui.draft.toast)
+        assertEquals(SourceMode.XTREAM, ui.draft.mode)
+        assertEquals("http://xtream.example:8080", ui.draft.host)
+        assertEquals("user1", ui.draft.username)
+        assertEquals("pass1", ui.draft.password)
+        assertEquals(
+            Triple("http://xtream.example:8080", "user1", "pass1"),
+            xtream.calls.last(),
+        )
+        val source = ui.source.source as SourceConfig.Xtream
+        assertEquals("http://xtream.example:8080", source.host)
+    }
+
+    @Test
+    fun receiveListFromPhoneRejectsInvalidPayload() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u()
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.receiveListFromPhone(PhoneListPayload(link = "ftp://example.com/list.m3u"))
+        advanceUntilIdle()
+
+        assertEquals("Telefonul nu a trimis o listă validă.", vm.ui.value.draft.toast)
+        assertNull(vm.ui.value.source.source)
+        assertTrue(m3u.calls.isEmpty())
     }
 
     @Test

@@ -284,6 +284,10 @@ internal fun ImSideMenu(
                         }
                     }
                     if (!compact) {
+                        ImDpadHint(
+                            text = stringResource(R.string.im_menu_controls_hint),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
                         Text(
                             text = "v57",
                             color = ImColors.TextMuted,

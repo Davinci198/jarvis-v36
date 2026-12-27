@@ -334,4 +334,23 @@
     <string name="im_player_add_to_group">Adaugă în grup</string>
     <string name="im_player_picker_hold_groups">ține OK: categorii</string>
     <string name="player_picker_empty_group">Niciun canal în acest grup.</string>
+    <string name="im_playlist_manager_controls_hint">↑↓ navighează · OK selectează · BACK ieși</string>
+    <string name="im_playlist_add_controls_hint">↑↓ navighează · OK editează/selectează · BACK înapoi</string>
+    <string name="im_reorder_controls_hint">↑↓ navighează · OK mută · BACK înapoi</string>
+    <string name="im_playlist_modify_controls_hint">↑↓ navighează · OK selectează · BACK închide</string>
+    <string name="im_settings_controls_hint">↑↓ navighează · ←→ panou · OK selectează · BACK ieși</string>
+    <string name="im_menu_controls_hint">↑↓ navighează · OK selectează · BACK închide</string>
+    <string name="im_category_manage_controls_hint">↑↓ selectează · OK confirmă · BACK înapoi</string>
+    <string name="im_category_name_controls_hint">↑↓ navighează · OK selectează · BACK închide</string>
+    <string name="im_groups_controls_hint">↑↓ selectează · ←→ schimbă · OK confirmă · BACK închide</string>
+    <string name="im_phone_receive_button">Primește listă de pe telefon</string>
+    <string name="im_phone_receive_title">Primește listă de pe telefon</string>
+    <string name="im_phone_receive_desc">Scanează codul QR cu telefonul, lipește linkul listei (M3U, link MAC/portal) sau datele Xtream, apoi apasă Trimite pe TV.</string>
+    <string name="im_phone_receive_loading">Se pregătește codul QR…</string>
+    <string name="im_phone_receive_no_network">Nu s-a găsit nicio adresă Wi-Fi/LAN. Conectează TV-ul la aceeași rețea ca telefonul și redeschide ecranul.</string>
+    <string name="im_phone_receive_url_hint">Sau deschide pe telefon adresa:</string>
+    <string name="im_phone_receive_waiting">Se așteaptă telefonul…</string>
+    <string name="im_phone_receive_qr_desc">Cod QR pentru trimiterea listei de pe telefon</string>
+    <string name="im_phone_receive_controls_hint">BACK închide</string>
+    <string name="im_phone_receive_close">Închide</string>
 </resources>
