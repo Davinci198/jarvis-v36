@@ -171,6 +171,7 @@
     <string name="im_menu_guide">Ghid TV</string>
     <string name="im_guide_title">Ghid TV</string>
     <string name="im_guide_hint">↑↓ canal · ←→ oră · OK redare</string>
+    <string name="im_guide_catchup_hint">ȚINE OK = arhivă</string>
     <string name="im_live_reminder">MEMENTO</string>
     <string name="im_live_reminder_set">MEMENTO ✓</string>
     <string name="im_settings_player">Player</string>

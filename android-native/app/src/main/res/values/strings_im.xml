@@ -171,6 +171,7 @@
     <string name="im_menu_guide">TV Guide</string>
     <string name="im_guide_title">TV Guide</string>
     <string name="im_guide_hint">↑↓ channel · ←→ time · OK play</string>
+    <string name="im_guide_catchup_hint">HOLD OK = catch-up</string>
     <string name="im_live_reminder">MEMENTO</string>
     <string name="im_live_reminder_set">MEMENTO ✓</string>
     <string name="im_settings_player">Player</string>

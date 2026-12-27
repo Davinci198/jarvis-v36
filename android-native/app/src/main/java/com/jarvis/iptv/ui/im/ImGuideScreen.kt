@@ -74,10 +74,21 @@ internal fun ImGuideScreen(
     var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
     var slotIndex by rememberSaveable { mutableIntStateOf(0) }
     val rootFocus = remember { FocusRequester() }
+    val centerHold = remember { ImCenterHold() }
     val listState = rememberLazyListState()
     val now by rememberImNow(30_000L)
     val windowStart = (now / GUIDE_SLOT_MS) * GUIDE_SLOT_MS
     val focusedChannel = channels.getOrNull(focusedIndex.coerceIn(0, (channels.size - 1).coerceAtLeast(0)))
+    val slotStart = windowStart + slotIndex * GUIDE_SLOT_MS
+    val focusedPrograms = ui.epg.programsFor(focusedChannel)
+    val selectedProgram = GuidePrograms.programForSlot(focusedPrograms, slotStart, GUIDE_SLOT_MS)
+    val catchupProgram = focusedChannel?.let {
+        GuidePrograms.catchupProgram(it, focusedPrograms, slotStart, GUIDE_SLOT_MS, now)
+    }
+
+    LaunchedEffect(focusedChannel?.id, slotIndex) {
+        centerHold.reset()
+    }
 
     LaunchedEffect(Unit) { onRequestEpg(null) }
     LaunchedEffect(focusedChannel?.id) {
@@ -105,6 +116,11 @@ internal fun ImGuideScreen(
         runCatching { rootFocus.requestFocus() }
     }
 
+    fun playCatchup(channel: Channel, program: EpgProgram) {
+        centerHold.reset()
+        onPlay(GuidePrograms.archiveChannel(channel, program))
+    }
+
     fun handleKey(event: KeyEvent): Boolean {
         val action = event.action
         val key = event.keyCode
@@ -124,8 +140,27 @@ internal fun ImGuideScreen(
             return false
         }
         if (center) {
+            val channel = focusedChannel
+            val archiveProgram = catchupProgram
+            if (channel != null && archiveProgram != null) {
+                if (action == KeyEvent.ACTION_DOWN) {
+                    if (centerHold.onDown(event.eventTime, event.repeatCount) == ImHoldEvent.LONG_PRESS) {
+                        playCatchup(channel, archiveProgram)
+                    }
+                    return true
+                }
+                if (action == KeyEvent.ACTION_UP) {
+                    when (centerHold.onUp(event.eventTime)) {
+                        ImHoldEvent.TAP -> onPlay(channel)
+                        ImHoldEvent.NONE -> if (event.repeatCount == 0) onPlay(channel)
+                        else -> Unit
+                    }
+                    return true
+                }
+                return true
+            }
             if (action == KeyEvent.ACTION_UP && event.repeatCount == 0) {
-                focusedChannel?.let { onPlay(it) }
+                channel?.let { onPlay(it) }
             }
             return true
         }
@@ -210,6 +245,59 @@ internal fun ImGuideScreen(
                 )
             }
             Spacer(Modifier.height(8.dp))
+            selectedProgram?.let { program ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ImColors.Menu)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "${ImFormat.clockTime24(program.startMs)} – ${ImFormat.clockTime24(program.endMs)}",
+                            color = ImColors.Accent,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = program.title,
+                            color = ImColors.Text,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (catchupProgram != null) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.im_guide_catchup_hint),
+                                color = ImColors.TextDim,
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                    val description = program.description?.trim().orEmpty()
+                    if (description.isNotEmpty()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = description,
+                            color = ImColors.TextDim,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 11.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
