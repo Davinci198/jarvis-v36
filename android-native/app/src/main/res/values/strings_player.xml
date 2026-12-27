@@ -6,6 +6,9 @@
     <string name="player_stream_unavailable">STREAM UNAVAILABLE</string>
     <string name="player_stream_unavailable_fallback">Stream unavailable.</string>
     <string name="player_resumed_from">RESUMED FROM %1$s</string>
+    <string name="player_resume_prompt">Continue from %1$s?</string>
+    <string name="player_resume_continue">CONTINUE</string>
+    <string name="player_resume_start_over">START OVER</string>
     <string name="player_playback_error_http">The server responded with HTTP %1$d (%2$s).</string>
     <string name="player_playback_error">Stream playback failed (%1$s).</string>
     <string name="player_no_external_player">No external player found installed.</string>

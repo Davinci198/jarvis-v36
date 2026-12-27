@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="im_app_name">JARVIS IPTV</string>
+    <string name="im_menu_home">Acasă</string>
+    <string name="im_home_title">Acasă</string>
+    <string name="im_home_subtitle">Continuă vizionarea și acces rapid</string>
+    <string name="im_home_continue">Continuă vizionarea</string>
+    <string name="im_home_recent">Vizionate recent</string>
+    <string name="im_home_favorites">Favorite</string>
+    <string name="im_home_live">Canale live</string>
+    <string name="im_home_at">la %1$s</string>
+    <string name="im_home_empty_title">Încă nimic aici</string>
+    <string name="im_home_empty_subtitle">Redă un canal sau un film și va apărea aici pentru acces rapid.</string>
     <string name="im_menu_live">Live TV</string>
     <string name="im_menu_movies">Filme</string>
     <string name="im_menu_series">Serial TV</string>

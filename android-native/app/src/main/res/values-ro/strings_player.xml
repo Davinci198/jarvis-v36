@@ -6,6 +6,9 @@
     <string name="player_stream_unavailable">STREAM INDISPONIBIL</string>
     <string name="player_stream_unavailable_fallback">Stream indisponibil.</string>
     <string name="player_resumed_from">RELUIAT DE LA %1$s</string>
+    <string name="player_resume_prompt">Continui de la %1$s?</string>
+    <string name="player_resume_continue">CONTINUĂ</string>
+    <string name="player_resume_start_over">DE LA ÎNCEPUT</string>
     <string name="player_playback_error_http">Serverul a răspuns HTTP %1$d (%2$s).</string>
     <string name="player_playback_error">Redarea streamului a eșuat (%1$s).</string>
     <string name="player_no_external_player">Nu am găsit un player extern instalat.</string>

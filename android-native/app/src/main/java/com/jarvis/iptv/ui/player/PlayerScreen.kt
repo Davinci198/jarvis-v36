@@ -469,6 +469,8 @@ private fun PlayerContent(
     }
     var resumeChecked by remember(channel.id) { mutableStateOf(false) }
     var resumeNotice by remember(channel.id) { mutableStateOf<String?>(null) }
+    var resumePromptMs by remember(channel.id) { mutableLongStateOf(0L) }
+    var resumePromptChoice by remember(channel.id) { mutableIntStateOf(0) }
     var playbackError by remember { mutableStateOf<String?>(null) }
     var engineStatus by remember { mutableStateOf("INIT") }
     var externalNotice by remember { mutableStateOf<String?>(null) }
@@ -735,10 +737,6 @@ private fun PlayerContent(
             .setLoadControl(loadControl)
             .build().apply {
             setMediaItem(buildPlayerMediaItem(streamUrl, null, null))
-            if (isResumable && savedPositionMs > 0L) {
-                seekTo(savedPositionMs)
-                JarvisLog.i("PLAYER resume seek id=${channel.id} savedMs=$savedPositionMs")
-            }
             setPlayWhenReady(true)
             trackSelectionParameters = trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -756,7 +754,7 @@ private fun PlayerContent(
 
             override fun onPlayWhenReadyChanged(playWhenReadyValue: Boolean, reason: Int) {
                 isPlayWhenReady = playWhenReadyValue
-                if (!playWhenReadyValue && !isInPip) {
+                if (!playWhenReadyValue && !isInPip && resumePromptMs <= 0L) {
                     controlsVisible = true
                     interactionTick += 1
                 }
@@ -783,19 +781,21 @@ private fun PlayerContent(
                         resumeChecked = true
                         if (savedPositionMs > 0L) {
                             val target = PlayerSeek.resumePosition(savedPositionMs, duration)
-                            if (target != savedPositionMs) {
-                                exoPlayer.seekTo(target)
-                                positionMs = target
+                            if (target > 0L) {
+                                resumePromptMs = target
+                                resumePromptChoice = 0
+                                controlsVisible = false
+                                exoPlayer.pause()
                                 JarvisLog.i(
-                                    "PLAYER resume reset id=${channel.id} savedMs=$savedPositionMs " +
+                                    "PLAYER resume prompt id=${channel.id} savedMs=$savedPositionMs " +
                                         "targetMs=$target durationMs=$duration"
                                 )
                             } else {
-                                positionMs = target
-                                resumeNotice = context.getString(R.string.player_resumed_from, PlayerSeek.formatTime(target))
+                                if (exoPlayer.currentPosition != 0L) exoPlayer.seekTo(0L)
+                                positionMs = 0L
                                 JarvisLog.i(
-                                    "PLAYER resume id=${channel.id} savedMs=$savedPositionMs " +
-                                        "targetMs=$target durationMs=$duration"
+                                    "PLAYER resume reset id=${channel.id} savedMs=$savedPositionMs " +
+                                        "targetMs=0 durationMs=$duration"
                                 )
                             }
                         }
@@ -1018,8 +1018,8 @@ private fun PlayerContent(
         }
     }
 
-    LaunchedEffect(isFullscreen, controlsVisible, playbackError, interactionTick, isPlayWhenReady, nextCountdown) {
-        if (isFullscreen && controlsVisible && playbackError == null && isPlayWhenReady && nextCountdown <= 0) {
+    LaunchedEffect(isFullscreen, controlsVisible, playbackError, interactionTick, isPlayWhenReady, nextCountdown, resumePromptMs) {
+        if (isFullscreen && controlsVisible && playbackError == null && isPlayWhenReady && nextCountdown <= 0 && resumePromptMs <= 0L) {
             delay(6000)
             controlsVisible = false
         }
@@ -1219,12 +1219,39 @@ private fun PlayerContent(
         saveCurrentPosition("bar")
     }
 
+    fun chooseResumeContinue() {
+        val target = resumePromptMs
+        if (target <= 0L) return
+        resumePromptMs = 0L
+        controlsVisible = false
+        exoPlayer.seekTo(target)
+        positionMs = target
+        resumeNotice = context.getString(R.string.player_resumed_from, PlayerSeek.formatTime(target))
+        exoPlayer.play()
+        JarvisLog.i("PLAYER resume choice=continue id=${channel.id} targetMs=$target")
+    }
+
+    fun chooseResumeStartOver() {
+        if (resumePromptMs <= 0L) return
+        resumePromptMs = 0L
+        controlsVisible = false
+        exoPlayer.seekTo(0L)
+        positionMs = 0L
+        viewModel.clearPlaybackPosition(channel.id)
+        exoPlayer.play()
+        JarvisLog.i("PLAYER resume choice=start_over id=${channel.id}")
+    }
+
     LaunchedEffect(exoPlayer, isPlaying, isResumable) {
         if (!isResumable) return@LaunchedEffect
         while (true) {
             delay(5000)
             if (exoPlayer.isPlaying) saveCurrentPosition("tick")
         }
+    }
+
+    BackHandler(enabled = resumePromptMs > 0L) {
+        chooseResumeStartOver()
     }
 
     LaunchedEffect(resumeNotice) {
@@ -1687,6 +1714,27 @@ private fun PlayerContent(
                     return@onPreviewKeyEvent false
                 }
 
+                if (!isInPip && isFullscreen && resumePromptMs > 0L) {
+                    if (action == KeyEvent.ACTION_DOWN) {
+                        if (native.repeatCount == 0 && (isLeft || isRight)) {
+                            resumePromptChoice = if (resumePromptChoice == 0) 1 else 0
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                    if (action == KeyEvent.ACTION_UP) {
+                        if (native.repeatCount == 0) {
+                            when {
+                                isBackKey -> chooseResumeStartOver()
+                                isCenterKey && resumePromptMs > 0L -> {
+                                    if (resumePromptChoice == 0) chooseResumeContinue() else chooseResumeStartOver()
+                                }
+                            }
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent true
+                }
+
                 if (!isInPip && isFullscreen && channelListOpen) {
                     if (action == KeyEvent.ACTION_DOWN) {
                         if (!isCenterKey) pickerCenterHold.reset()
@@ -2134,6 +2182,7 @@ private fun PlayerContent(
                     .matchParentSize()
                     .pointerInput(Unit) {
                         detectTapGestures(onTap = {
+                            if (resumePromptMs > 0L) return@detectTapGestures
                             if (channelListOpen || historyListOpen) {
                                 channelListOpen = false
                                 historyListOpen = false
@@ -2150,6 +2199,51 @@ private fun PlayerContent(
                 reconnectMessage = reconnectMessage,
                 modifier = Modifier.fillMaxSize(),
             )
+            if (resumePromptMs > 0L && !isInPip) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth(0.86f)
+                        .clip(RoundedCornerShape(ImDimens.CardRadius))
+                        .background(ImColors.Dialog)
+                        .border(1.dp, ImColors.Outline, RoundedCornerShape(ImDimens.CardRadius))
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.player_resume_prompt,
+                            PlayerSeek.formatTime(resumePromptMs),
+                        ),
+                        color = ImColors.Text,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ResumePromptButton(
+                            label = stringResource(R.string.player_resume_continue),
+                            focused = resumePromptChoice == 0,
+                            primary = true,
+                            onClick = { chooseResumeContinue() },
+                            modifier = Modifier.weight(1f),
+                        )
+                        ResumePromptButton(
+                            label = stringResource(R.string.player_resume_start_over),
+                            focused = resumePromptChoice == 1,
+                            primary = false,
+                            onClick = { chooseResumeStartOver() },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
             resumeNotice?.takeIf { !seekHudVisible }?.let { notice ->
                 Text(
                     text = notice,
@@ -4073,6 +4167,39 @@ private fun HoldSeekButton(
                     PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                 },
             ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = ImColors.Text,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ResumePromptButton(
+    label: String,
+    focused: Boolean,
+    primary: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(if (focused || primary) ImColors.Accent else Color(0xCC1C2026))
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) ImColors.Text else Color(0x33FFFFFF),
+                shape = shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
