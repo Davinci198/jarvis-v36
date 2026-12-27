@@ -54,6 +54,7 @@ data class AppSettings(
     val backHidesControlsFirst: Boolean = true,
     val subtitlesEnabled: Boolean = true,
     val subtitleLanguage: String = "ro",
+    val subtitleScalePercent: Int = 0,
     val preferDolbyAudio: Boolean = true,
     val autoRefreshHours: Int = 0,
     val lastPlaylistRefreshAtMs: Long = 0L,

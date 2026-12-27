@@ -193,6 +193,35 @@ internal fun ImPlaybackSettingsPane(
                 }
             }
         }
+        item(key = "player_subtitle_size") {
+            PaneCard {
+                SettingLabel(stringResource(R.string.im_player_subtitle_size))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val choices = listOf(
+                        0 to R.string.im_player_subtitle_size_auto,
+                        85 to R.string.im_player_subtitle_size_small,
+                        100 to R.string.im_player_subtitle_size_normal,
+                        115 to R.string.im_player_subtitle_size_large,
+                        130 to R.string.im_player_subtitle_size_xlarge,
+                    )
+                    choices.forEach { (percent, labelRes) ->
+                        val selected = settings.subtitleScalePercent == percent
+                        ImNativeButton(
+                            label = stringResource(labelRes),
+                            onClick = { viewModel.updateSettings { it.copy(subtitleScalePercent = percent) } },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
         item(key = "player_toggles") {
             PaneCard {
                 Row(

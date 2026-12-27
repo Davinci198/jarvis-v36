@@ -181,6 +181,12 @@
     <string name="im_player_buffer">Buffer</string>
     <string name="im_player_buffer_15">15 s</string>
     <string name="im_player_aspect_default">Proporție implicită</string>
+    <string name="im_player_subtitle_size">Mărime subtitrări</string>
+    <string name="im_player_subtitle_size_auto">Auto</string>
+    <string name="im_player_subtitle_size_small">Mică</string>
+    <string name="im_player_subtitle_size_normal">Normală</string>
+    <string name="im_player_subtitle_size_large">Mare</string>
+    <string name="im_player_subtitle_size_xlarge">XL</string>
     <string name="im_player_autoplay_next">Redă automat episodul următor</string>
     <string name="im_player_autoreconnect">Reconectare automată live</string>
     <string name="im_player_back_hides">BACK ascunde întâi comenzile playerului</string>

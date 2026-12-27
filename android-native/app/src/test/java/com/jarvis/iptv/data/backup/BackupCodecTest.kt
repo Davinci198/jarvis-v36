@@ -88,6 +88,7 @@ class BackupCodecTest {
                 autoplayNext = false,
                 autoReconnect = false,
                 backHidesControlsFirst = false,
+                subtitleScalePercent = 115,
                 autoRefreshHours = 12,
                 parentalLockEnabled = true,
                 parentalPinHash = "abc",

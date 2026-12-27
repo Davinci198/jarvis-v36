@@ -189,9 +189,15 @@ class AppSettingsTest {
         assertTrue(defaults.subtitlesEnabled)
         assertEquals("ro", defaults.subtitleLanguage)
         assertTrue(defaults.preferDolbyAudio)
-        val updated = defaults.copy(subtitlesEnabled = false, preferDolbyAudio = false)
+        assertEquals(0, defaults.subtitleScalePercent)
+        val updated = defaults.copy(
+            subtitlesEnabled = false,
+            preferDolbyAudio = false,
+            subtitleScalePercent = 115,
+        )
         assertFalse(updated.subtitlesEnabled)
         assertFalse(updated.preferDolbyAudio)
         assertEquals("ro", updated.subtitleLanguage)
+        assertEquals(115, updated.subtitleScalePercent)
     }
 }
