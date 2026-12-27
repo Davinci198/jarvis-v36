@@ -61,7 +61,7 @@ import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.launch
 
 @Composable
-private fun PaneCard(
+internal fun PaneCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -83,7 +83,7 @@ private fun PaneCard(
 }
 
 @Composable
-private fun PaneHeader(title: String, subtitle: String? = null) {
+internal fun PaneHeader(title: String, subtitle: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = title,
@@ -105,7 +105,7 @@ private fun PaneHeader(title: String, subtitle: String? = null) {
 }
 
 @Composable
-private fun SettingLabel(text: String) {
+internal fun SettingLabel(text: String) {
     Text(
         text = text,
         color = ImColors.Text,

@@ -64,6 +64,9 @@ import com.jarvis.iptv.data.model.SeasonEpisodes
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.resolveSelectedSeason
 import com.jarvis.iptv.data.model.seasonsForEpisodes
+import com.jarvis.iptv.data.tmdb.TmdbMetadata
+import com.jarvis.iptv.data.tmdb.TmdbModels
+import kotlinx.coroutines.CancellationException
 
 private sealed interface EpisodesState {
     data object Loading : EpisodesState
@@ -84,12 +87,31 @@ internal fun ImChannelDetailScreen(
     onBack: () -> Unit,
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
+    loadMetadata: suspend (Channel) -> TmdbMetadata? = { null },
 ) {
     val rootFocus = remember { FocusRequester() }
     val playable = remember(channel) { isPlayable(channel) }
     val actionCount = if (playable) 3 else 2
     var actionIndex by rememberSaveable { mutableIntStateOf(if (playable) 1 else 1) }
     val isTv = LocalConfiguration.current.screenWidthDp >= 720
+    var metadata by remember(channel.id) { mutableStateOf<TmdbMetadata?>(null) }
+    val metaLine = TmdbModels.metaLine(metadata)
+    val logoUrl = channel.logo?.takeIf { it.isNotBlank() } ?: metadata?.posterUrl
+    val description = metadata?.overview?.takeIf { it.isNotBlank() }
+
+    LaunchedEffect(channel.id) {
+        metadata = if (channel.kind == ChannelKind.VOD) {
+            try {
+                loadMetadata(channel)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+    }
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -178,7 +200,7 @@ internal fun ImChannelDetailScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         ImLogo(
-                            logoUrl = channel.logo,
+                            logoUrl = logoUrl,
                             name = channel.name,
                             modifier = Modifier.fillMaxSize().padding(18.dp),
                             letterSize = 48,
@@ -203,13 +225,27 @@ internal fun ImChannelDetailScreen(
                             )
                             ImChip(text = stringResource(ImFormat.kindLabelRes(channel.kind)))
                         }
+                        metaLine?.let { line ->
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = line,
+                                color = ImColors.TextDim,
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            text = stringResource(R.string.im_details_no_description),
+                            text = description ?: stringResource(R.string.im_details_no_description),
                             color = ImColors.TextDim,
                             fontFamily = FontFamily.SansSerif,
                             fontSize = 14.sp,
                             lineHeight = 20.sp,
+                            maxLines = 7,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Spacer(Modifier.weight(1f))
                         DetailButtonsRow(
@@ -239,7 +275,7 @@ internal fun ImChannelDetailScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         ImLogo(
-                            logoUrl = channel.logo,
+                            logoUrl = logoUrl,
                             name = channel.name,
                             modifier = Modifier.fillMaxSize().padding(14.dp),
                             letterSize = 40,
@@ -263,12 +299,27 @@ internal fun ImChannelDetailScreen(
                         )
                         ImChip(text = stringResource(ImFormat.kindLabelRes(channel.kind)))
                     }
+                    metaLine?.let { line ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = line,
+                            color = ImColors.TextDim,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = stringResource(R.string.im_details_no_description),
+                        text = description ?: stringResource(R.string.im_details_no_description),
                         color = ImColors.TextDim,
                         fontFamily = FontFamily.SansSerif,
                         fontSize = 14.sp,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                     Spacer(Modifier.weight(1f))
@@ -375,6 +426,7 @@ internal fun ImSeriesDetailScreen(
     onOpenMenu: () -> Unit,
     modifier: Modifier = Modifier,
     hiddenChannelIds: Set<String> = emptySet(),
+    loadMetadata: suspend (Channel) -> TmdbMetadata? = { null },
 ) {
     val rootFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
@@ -382,12 +434,26 @@ internal fun ImSeriesDetailScreen(
     val isTv = LocalConfiguration.current.screenWidthDp >= 720
     val loadError = stringResource(R.string.guide_series_error_load)
     var state by remember(series.id) { mutableStateOf<EpisodesState>(EpisodesState.Loading) }
+    var metadata by remember(series.id) { mutableStateOf<TmdbMetadata?>(null) }
+    val metaLine = TmdbModels.metaLine(metadata)
+    val overview = metadata?.overview?.takeIf { it.isNotBlank() }
+    val logoUrl = series.logo?.takeIf { it.isNotBlank() } ?: metadata?.posterUrl
     var attempt by remember(series.id) { mutableIntStateOf(0) }
     var selectedSeasonRaw by rememberSaveable(series.id) { mutableIntStateOf(0) }
     var episodeIndex by rememberSaveable(series.id) { mutableIntStateOf(0) }
     var seasonIndex by rememberSaveable(series.id) { mutableIntStateOf(0) }
     var zone by rememberSaveable(series.id) { mutableStateOf(SeriesZone.ACTIONS) }
     var actionIndex by rememberSaveable(series.id) { mutableIntStateOf(1) }
+
+    LaunchedEffect(series.id) {
+        metadata = try {
+            loadMetadata(series)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     LaunchedEffect(series.id, attempt, hiddenChannelIds) {
         state = EpisodesState.Loading
@@ -598,7 +664,7 @@ internal fun ImSeriesDetailScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 ImLogo(
-                                    logoUrl = series.logo,
+                                    logoUrl = logoUrl,
                                     name = series.name,
                                     modifier = Modifier.fillMaxSize().padding(8.dp),
                                     letterSize = 26,
@@ -620,7 +686,31 @@ internal fun ImSeriesDetailScreen(
                                     text = series.group?.takeIf { it.isNotBlank() }
                                         ?: stringResource(R.string.guide_uncategorized)
                                 )
+                                metaLine?.let { line ->
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = line,
+                                        color = ImColors.TextDim,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
+                        }
+                        if (overview != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = overview,
+                                color = ImColors.TextDim,
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                         Spacer(Modifier.height(8.dp))
                         SeriesActionsRow(
@@ -767,7 +857,7 @@ internal fun ImSeriesDetailScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             ImLogo(
-                                logoUrl = series.logo,
+                                logoUrl = logoUrl,
                                 name = series.name,
                                 modifier = Modifier.fillMaxSize().padding(8.dp),
                                 letterSize = 28,
@@ -789,6 +879,30 @@ internal fun ImSeriesDetailScreen(
                                 text = series.group?.takeIf { it.isNotBlank() }
                                     ?: stringResource(R.string.guide_uncategorized)
                             )
+                            metaLine?.let { line ->
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = line,
+                                    color = ImColors.TextDim,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            overview?.let { text ->
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = text,
+                                    color = ImColors.TextDim,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(10.dp))
