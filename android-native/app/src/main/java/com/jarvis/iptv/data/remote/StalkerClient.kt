@@ -5,6 +5,7 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.orderedGroupNames
 import com.jarvis.iptv.util.JarvisLog
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -522,9 +523,17 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
             throw StalkerException("Invalid channel command")
         }
         var lastError: StalkerException? = null
-        for (attempt in 0..1) {
+        for (attempt in 0..2) {
+            if (attempt > 0) {
+                val backoffMs = if (attempt == 1) 500L else 1500L
+                JarvisLog.w(
+                    "STALKER resolveLink retry attempt=$attempt in ${backoffMs}ms " +
+                        "lastError=${lastError?.message}"
+                )
+                delay(backoffMs)
+            }
             val payload = try {
-                val token = getToken(portal, mac, force = attempt == 1)
+                val token = getToken(portal, mac, force = attempt > 0)
                 portalCall(
                     portal,
                     mac,
