@@ -50,7 +50,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -207,7 +206,7 @@ internal fun ImLiveTvScreen(
             ?: ui.source.source?.let { ImFormat.sourceLabel(it) }
             ?: stringResource(R.string.im_menu_no_playlist)
     }
-    val isTvLayout = LocalConfiguration.current.screenWidthDp >= 720
+    val isTvLayout = rememberIsTvLayout()
     val topOrder = buildList {
         add(TOP_MENU)
         add(TOP_GROUP)
@@ -384,7 +383,7 @@ internal fun ImLiveTvScreen(
             .onPreviewKeyEvent { handleKey(it.nativeKeyEvent) }
             .pointerInput(Unit) { detectTapGestures { rootFocus.requestFocus() } },
     ) {
-        val isTv = maxWidth >= 720.dp
+        val isTv = rememberIsTvLayout(maxWidth)
         if (liveChannels.isEmpty()) {
             val loading = ui.source.loading
             val error = ui.source.error

@@ -38,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -49,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.settings.DisplayMode
 import com.jarvis.iptv.ui.JarvisUiState
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.UpdateState
@@ -74,7 +74,7 @@ internal fun ImSettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     var section by rememberSaveable { mutableIntStateOf(SECTION_LANGUAGE) }
-    val isTv = LocalConfiguration.current.screenWidthDp >= 720
+    val isTv = rememberIsTvLayout()
 
     val sections = listOf(
         Triple(SECTION_LANGUAGE, R.drawable.ic_globe, stringResource(R.string.im_settings_general)),
@@ -203,7 +203,7 @@ private fun SectionContent(
     modifier: Modifier = Modifier,
 ) {
     when (section) {
-        SECTION_LANGUAGE -> LanguagePane(modifier)
+        SECTION_LANGUAGE -> LanguagePane(ui = ui, viewModel = viewModel, modifier = modifier)
         SECTION_PLAYER -> ImPlaybackSettingsPane(ui = ui, viewModel = viewModel, modifier = modifier)
         SECTION_OMDB -> ImOmdbPane(ui = ui, viewModel = viewModel, modifier = modifier)
         SECTION_PARENTAL -> ImParentalPane(ui = ui, viewModel = viewModel, modifier = modifier)
@@ -290,11 +290,18 @@ private fun SettingsTabRow(
 }
 
 @Composable
-private fun LanguagePane(modifier: Modifier = Modifier) {
+private fun LanguagePane(
+    ui: JarvisUiState,
+    viewModel: JarvisViewModel,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val current = AppLocale.currentLanguage(context)
+    val displayMode = ui.settings.displayMode
     Column(
-        modifier = modifier.padding(18.dp),
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
@@ -339,6 +346,38 @@ private fun LanguagePane(modifier: Modifier = Modifier) {
                 primary = current == AppLocale.RO,
                 height = 46.dp,
                 modifier = Modifier.weight(1f),
+            )
+        }
+        PaneCard {
+            SettingLabel(stringResource(R.string.im_settings_display_mode))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val choices = listOf(
+                    DisplayMode.AUTO to R.string.im_settings_display_auto,
+                    DisplayMode.PHONE to R.string.im_settings_display_phone,
+                    DisplayMode.TV to R.string.im_settings_display_tv,
+                )
+                choices.forEach { (mode, labelRes) ->
+                    val selected = displayMode == mode
+                    ImNativeButton(
+                        label = stringResource(labelRes),
+                        onClick = { viewModel.updateSettings { it.copy(displayMode = mode) } },
+                        selected = selected,
+                        primary = selected,
+                        height = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.im_settings_display_desc),
+                color = ImColors.TextDim,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
             )
         }
     }

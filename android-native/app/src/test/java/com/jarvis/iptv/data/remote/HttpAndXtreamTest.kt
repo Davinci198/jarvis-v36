@@ -3,6 +3,8 @@ package com.jarvis.iptv.data.remote
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.data.settings.UserAgentConfig
+import com.jarvis.iptv.data.settings.UserAgentPreset
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -82,6 +84,27 @@ class HttpAndXtreamTest {
         assertEquals(server.url("/").toString().trimEnd('/') + "/c/", second.getHeader("Referer"))
         assertEquals(STALKER_UA, second.getHeader("User-Agent"))
         assertEquals("Model: MAG250; Link: WiFi", second.getHeader("X-User-Agent"))
+    }
+
+    @Test
+    fun appliesSelectedUserAgentWithoutOverridingMagHeaders() = runBlocking {
+        server.enqueue(MockResponse().setBody("#EXTINF:-1,A\nhttp://e/1"))
+        server.enqueue(MockResponse().setBody("#EXTINF:-1,B\nhttp://e/2"))
+        val fetcher = HttpFetcher(
+            userAgentProvider = {
+                UserAgentConfig.requestUserAgent(UserAgentPreset.CHROME_ANDROID)
+            },
+        )
+        val client = M3uClient(fetcher)
+        val url = server.url("/get.php").toString()
+
+        client.fetch(url, null)
+        client.fetch(url, "00-1a-79-aa-bb-cc")
+
+        val first = server.takeRequest()
+        val second = server.takeRequest()
+        assertEquals(UserAgentConfig.CHROME_ANDROID_UA, first.getHeader("User-Agent"))
+        assertEquals(STALKER_UA, second.getHeader("User-Agent"))
     }
 
     @Test

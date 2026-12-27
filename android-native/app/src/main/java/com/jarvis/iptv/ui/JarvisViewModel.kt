@@ -28,6 +28,8 @@ import com.jarvis.iptv.data.settings.EpgReminder
 import com.jarvis.iptv.data.omdb.OmdbMetadata
 import com.jarvis.iptv.data.omdb.OmdbRepository
 import com.jarvis.iptv.data.settings.ParentalControl
+import com.jarvis.iptv.data.settings.UserAgentConfig
+import com.jarvis.iptv.data.subtitles.SubtitleCache
 import com.jarvis.iptv.update.AppUpdater
 import com.jarvis.iptv.update.InstallPermissionRequiredException
 import com.jarvis.iptv.update.UpdateInfo
@@ -54,6 +56,7 @@ class JarvisViewModel(
     private val epg: EpgController? = null,
     private val settingsStore: AppSettingsStore? = null,
     private val omdb: OmdbRepository? = null,
+    private val subtitleCache: SubtitleCache? = null,
 ) : ViewModel() {
     private enum class DraftField {
         MODE, M3U_URL, M3U_MAC, HOST, USERNAME, PASSWORD, PORTAL, MAC, LIST_NAME,
@@ -85,10 +88,12 @@ class JarvisViewModel(
     init {
         JarvisLog.i("UI ViewModel init")
         val initialSettings = settingsStore?.load() ?: AppSettings()
+        UserAgentConfig.update(initialSettings.userAgent)
         _ui.update {
             it.copy(
                 settings = initialSettings,
                 omdb = OmdbUiState(connected = omdb?.isConnected() == true),
+                savedSubtitlesCount = subtitleCache?.list()?.size ?: 0,
             )
         }
         viewModelScope.launch {
@@ -793,8 +798,12 @@ class JarvisViewModel(
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val updated = transform(_ui.value.settings)
-        if (updated == _ui.value.settings) return
+        val previous = _ui.value.settings
+        val updated = transform(previous)
+        if (updated == previous) return
+        if (updated.userAgent != previous.userAgent) {
+            UserAgentConfig.update(updated.userAgent)
+        }
         _ui.update { state ->
             state.copy(
                 settings = updated,
@@ -805,12 +814,32 @@ class JarvisViewModel(
         settingsStore?.save(updated)
         JarvisLog.i(
             "UI settings updated buffer=${updated.bufferMs} aspect=${updated.aspectMode} " +
+                "userAgent=${updated.userAgent} display=${updated.displayMode} " +
                 "autoplay=${updated.autoplayNext} reconnect=${updated.autoReconnect} " +
                 "parental=${updated.parentalLockEnabled} reminders=${updated.reminders.size} " +
                 "groups=live:${updated.liveGroup.ifBlank { "-" }} " +
                 "movies:${updated.moviesGroup.ifBlank { "-" }} " +
                 "series:${updated.seriesGroup.ifBlank { "-" }}"
         )
+    }
+
+    fun refreshSavedSubtitlesCount() {
+        val count = subtitleCache?.list()?.size ?: 0
+        _ui.update { state ->
+            if (state.savedSubtitlesCount == count) state else state.copy(savedSubtitlesCount = count)
+        }
+    }
+
+    fun clearSavedSubtitles() {
+        val cache = subtitleCache
+        val removed = cache?.list()?.size ?: 0
+        cache?.clear()
+        refreshSavedSubtitlesCount()
+        if (removed > 0) {
+            showToast(AppMessages.t("Saved subtitles deleted.", "Subtitrările salvate au fost șterse."))
+        } else {
+            showToast(AppMessages.t("No saved subtitles.", "Nu sunt subtitrări salvate."))
+        }
     }
 
     private fun filterParental(sourceState: SourceState, settings: AppSettings): SourceState {

@@ -48,6 +48,7 @@ interface EpgRemote {
 
 class EpgClient(
     private val client: OkHttpClient = defaultClient(),
+    private val userAgentProvider: () -> String? = { null },
 ) : EpgRemote {
     private val authMutex = Mutex()
     private var cachedAuthKey: String? = null
@@ -275,6 +276,11 @@ class EpgClient(
                 builder.header("Accept", "*/*")
             } else {
                 for ((name, value) in currentHeaders) builder.header(name, value)
+            }
+            if (currentHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                userAgentProvider()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { builder.header("User-Agent", it) }
             }
             val response = client.newCall(builder.build()).execute()
             if (!response.isRedirect) return response

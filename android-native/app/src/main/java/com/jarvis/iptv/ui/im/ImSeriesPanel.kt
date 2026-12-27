@@ -35,7 +35,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -71,7 +70,7 @@ internal fun ImSeriesSeasonsPanel(
     modifier: Modifier = Modifier,
 ) {
     val rootFocus = remember { FocusRequester() }
-    val wide = LocalConfiguration.current.screenWidthDp >= 720
+    val wide = rememberIsTvLayout()
     val seasonsState = rememberLazyListState()
     val episodesState = rememberLazyListState()
     val seasonsLabel = stringResource(R.string.im_series_seasons)

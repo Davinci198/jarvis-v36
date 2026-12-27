@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -318,6 +319,7 @@ fun ImApp(viewModel: JarvisViewModel) {
         }
     }
 
+    CompositionLocalProvider(LocalDisplayMode provides ui.settings.displayMode) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -792,5 +794,6 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onDismiss = { settingsPinOpen = false },
             )
         }
+    }
     }
 }

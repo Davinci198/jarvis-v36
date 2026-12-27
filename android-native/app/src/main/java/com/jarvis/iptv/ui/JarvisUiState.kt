@@ -59,4 +59,5 @@ data class JarvisUiState(
     val refreshingPlaylist: Boolean = false,
     val refreshingEpg: Boolean = false,
     val backupBusy: Boolean = false,
+    val savedSubtitlesCount: Int = 0,
 )

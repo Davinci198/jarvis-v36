@@ -211,7 +211,7 @@ internal fun ImBrowseScreen(
     }
 
     val widthDp = LocalConfiguration.current.screenWidthDp.toFloat()
-    val isTv = widthDp >= 720f
+    val isTv = rememberIsTvLayout()
     val showSeriesPane = isTv && kind == ChannelKind.SERIES && loadEpisodes != null
     val columns = remember(widthDp, showSeriesPane) {
         gridColumnsFor(widthDp * if (showSeriesPane) 0.54f else 1f)

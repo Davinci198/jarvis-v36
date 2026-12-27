@@ -74,7 +74,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -113,6 +112,7 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.PlaybackTarget
 import com.jarvis.iptv.data.model.seasonsForEpisodes
+import com.jarvis.iptv.data.settings.UserAgentConfig
 import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.channels.ChannelFilters
@@ -131,6 +131,7 @@ import com.jarvis.iptv.ui.im.ImProgressBar
 import com.jarvis.iptv.ui.im.ImSeriesSidePane
 import com.jarvis.iptv.ui.im.imTapLong
 import com.jarvis.iptv.ui.im.rememberImNow
+import com.jarvis.iptv.ui.im.rememberIsTvLayout
 import com.jarvis.iptv.data.subtitles.AutoSubtitleAction
 import com.jarvis.iptv.data.subtitles.OpenSubtitlesClient
 import com.jarvis.iptv.data.subtitles.SubtitleCache
@@ -155,7 +156,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
-private const val STREAM_USER_AGENT = "VLC/3.0.21 LibVLC/3.0.21"
 private const val MAX_RECONNECT_ATTEMPTS = 3
 private const val STALL_RECONNECT_MS = 20_000L
 private const val NEXT_EPISODE_COUNTDOWN_S = 10
@@ -445,7 +445,7 @@ private fun PlayerContent(
     val isSeriesEpisode = channel.kind == ChannelKind.SERIES && channel.episodeNumber != null
     val isResumable = channel.kind != ChannelKind.LIVE
     val now by rememberImNow(30_000L)
-    val isWidePlayer = LocalConfiguration.current.screenWidthDp >= 720
+    val isWidePlayer = rememberIsTvLayout()
     val epgPrograms = remember(channel.id, uiState.epg) {
         if (channel.kind == ChannelKind.LIVE) {
             uiState.epg.programsFor(channel).sortedBy { it.startMs }
@@ -706,7 +706,7 @@ private fun PlayerContent(
             }
             .build()
     }
-    val exoPlayer = remember(streamUrl, streamHeaders, httpClient, settings.bufferMs) {
+    val exoPlayer = remember(streamUrl, streamHeaders, httpClient, settings.bufferMs, settings.userAgent) {
         JarvisLog.i(
             "PLAYER setup id=${channel.id} url=${PlayerUrls.maskStreamUrl(streamUrl)} " +
                 "headers=${streamHeaders.keys.sorted()} bufferMs=${settings.bufferMs}"
@@ -714,7 +714,7 @@ private fun PlayerContent(
         val requestHeaders = buildMap {
             putAll(streamHeaders)
             if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-                put("User-Agent", STREAM_USER_AGENT)
+                put("User-Agent", UserAgentConfig.streamUserAgent(settings.userAgent))
             }
             if (keys.none { it.equals("Accept-Encoding", ignoreCase = true) }) {
                 put("Accept-Encoding", "identity")
@@ -3428,7 +3428,7 @@ private fun ChannelPickerPanel(
     val emptyGroupLabel = stringResource(R.string.player_picker_empty_group)
     val programsHintFormat = stringResource(R.string.player_picker_programs_hint)
     val epgLoadingLabel = stringResource(R.string.player_epg_loading)
-    val widePanel = LocalConfiguration.current.screenWidthDp >= 720
+    val widePanel = rememberIsTvLayout()
     val showGroupsColumn = groupsOpen && groups.isNotEmpty()
     val groupListState = rememberLazyListState()
     LaunchedEffect(showGroupsColumn, focusedGroupIndex, groups.size) {
