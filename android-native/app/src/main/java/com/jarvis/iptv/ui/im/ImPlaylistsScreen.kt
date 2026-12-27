@@ -56,7 +56,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -118,7 +117,7 @@ internal fun ImPlaylistsScreen(
     var phoneReceiveOpen by rememberSaveable { mutableStateOf(false) }
     val fileReadFailedToast = stringResource(R.string.settings_toast_file_read_failed)
     val noFilePickerToast = stringResource(R.string.settings_toast_no_file_picker)
-    val isWide = LocalConfiguration.current.screenWidthDp >= 720
+    val isWide = rememberIsTvLayout()
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),

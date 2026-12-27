@@ -37,7 +37,10 @@ internal fun magHeadersFor(url: String, mac: String): Map<String, String> {
 
 class FetchException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-class HttpFetcher(private val client: OkHttpClient = defaultClient()) {
+class HttpFetcher(
+    private val client: OkHttpClient = defaultClient(),
+    private val userAgentProvider: () -> String? = { null },
+) {
     suspend fun getText(
         url: String,
         headers: Map<String, String> = emptyMap(),
@@ -94,6 +97,11 @@ class HttpFetcher(private val client: OkHttpClient = defaultClient()) {
                 builder.header("Accept", "*/*")
             } else {
                 for ((name, value) in currentHeaders) builder.header(name, value)
+            }
+            if (currentHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                userAgentProvider()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { builder.header("User-Agent", it) }
             }
             val call = callClient.newCall(builder.build())
             val response = call.execute()

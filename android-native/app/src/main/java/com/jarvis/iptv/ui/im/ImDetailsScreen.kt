@@ -49,7 +49,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -93,7 +92,7 @@ internal fun ImChannelDetailScreen(
     val playable = remember(channel) { isPlayable(channel) }
     val actionCount = if (playable) 3 else 2
     var actionIndex by rememberSaveable { mutableIntStateOf(if (playable) 1 else 1) }
-    val isTv = LocalConfiguration.current.screenWidthDp >= 720
+    val isTv = rememberIsTvLayout()
     var metadata by remember(channel.id) { mutableStateOf<OmdbMetadata?>(null) }
     val metaLine = OmdbModels.metaLine(metadata)
     val logoUrl = channel.logo?.takeIf { it.isNotBlank() } ?: metadata?.posterUrl
@@ -431,7 +430,7 @@ internal fun ImSeriesDetailScreen(
     val rootFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val seasonsState = rememberLazyListState()
-    val isTv = LocalConfiguration.current.screenWidthDp >= 720
+    val isTv = rememberIsTvLayout()
     val loadError = stringResource(R.string.guide_series_error_load)
     var state by remember(series.id) { mutableStateOf<EpisodesState>(EpisodesState.Loading) }
     var metadata by remember(series.id) { mutableStateOf<OmdbMetadata?>(null) }

@@ -46,6 +46,8 @@ data class GroupSelection(
 data class AppSettings(
     val bufferMs: Int = DEFAULT_BUFFER_MS,
     val aspectMode: String = VideoAspect.FIT.key,
+    val userAgent: UserAgentPreset = UserAgentPreset.DEFAULT,
+    val displayMode: DisplayMode = DisplayMode.AUTO,
     val liveGroup: String = "",
     val moviesGroup: String = "",
     val seriesGroup: String = "",

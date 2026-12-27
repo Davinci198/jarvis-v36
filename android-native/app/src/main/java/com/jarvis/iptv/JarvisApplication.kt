@@ -18,10 +18,12 @@ import com.jarvis.iptv.data.omdb.OmdbKeyStore
 import com.jarvis.iptv.data.omdb.OmdbRepository
 import com.jarvis.iptv.data.repository.SourceRepository
 import com.jarvis.iptv.data.settings.SharedPrefsAppSettingsStore
+import com.jarvis.iptv.data.settings.UserAgentConfig
 import com.jarvis.iptv.data.storage.EncryptedSourceStorage
 import com.jarvis.iptv.data.storage.KeystoreCrypto
 import com.jarvis.iptv.data.storage.SharedPrefsKeyValueStore
 import com.jarvis.iptv.data.storage.SourceStorage
+import com.jarvis.iptv.data.subtitles.SubtitleCache
 import com.jarvis.iptv.update.AndroidAppUpdater
 import com.jarvis.iptv.update.AppUpdater
 import com.jarvis.iptv.util.AppLocale
@@ -29,7 +31,7 @@ import com.jarvis.iptv.util.JarvisLog
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
-    private val http = HttpFetcher()
+    private val http = HttpFetcher(userAgentProvider = { UserAgentConfig.requestUserAgent() })
 
     val storage: SourceStorage = EncryptedSourceStorage(
         crypto = KeystoreCrypto(),
@@ -41,11 +43,12 @@ class AppContainer(context: Context) {
     val stalker: StalkerRemote = StalkerClient(http)
     val repo: SourceRepository = SourceRepository(storage, m3u, xtream, stalker)
     val epg: EpgController = EpgController(
-        remote = EpgClient(),
+        remote = EpgClient(userAgentProvider = { UserAgentConfig.requestUserAgent() }),
         cache = EpgDiskCache(java.io.File(appContext.filesDir, "epg-cache.json")),
     )
     val updater: AppUpdater = AndroidAppUpdater(appContext)
     val settingsStore: SharedPrefsAppSettingsStore = SharedPrefsAppSettingsStore(appContext)
+    val subtitleCache: SubtitleCache = SubtitleCache(java.io.File(appContext.filesDir, "subtitles"))
     val omdbKeyStore: OmdbKeyStore = EncryptedOmdbKeyStore(
         crypto = KeystoreCrypto(),
         prefs = SharedPrefsKeyValueStore(appContext),

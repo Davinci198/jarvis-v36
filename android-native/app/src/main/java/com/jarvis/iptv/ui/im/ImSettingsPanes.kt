@@ -52,6 +52,7 @@ import com.jarvis.iptv.data.diagnostics.CodecRow
 import com.jarvis.iptv.data.epg.EpgStatus
 import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.data.settings.ParentalControl
+import com.jarvis.iptv.data.settings.UserAgentPreset
 import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisUiState
 import com.jarvis.iptv.ui.JarvisViewModel
@@ -140,6 +141,8 @@ internal fun ImPlaybackSettingsPane(
 ) {
     val settings = ui.settings
     val reminders = settings.remindersFor(ui.source.currentListId)
+    var confirmClearSubtitles by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { viewModel.refreshSavedSubtitlesCount() }
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(18.dp),
@@ -191,6 +194,40 @@ internal fun ImPlaybackSettingsPane(
                         )
                     }
                 }
+            }
+        }
+        item(key = "player_user_agent") {
+            PaneCard {
+                SettingLabel(stringResource(R.string.im_settings_user_agent))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val choices = listOf(
+                        UserAgentPreset.DEFAULT to R.string.im_settings_user_agent_default,
+                        UserAgentPreset.VLC to R.string.im_settings_user_agent_vlc,
+                        UserAgentPreset.CHROME_ANDROID to R.string.im_settings_user_agent_chrome,
+                        UserAgentPreset.IPTV_SMARTERS to R.string.im_settings_user_agent_smarters,
+                    )
+                    choices.forEach { (preset, labelRes) ->
+                        val selected = settings.userAgent == preset
+                        ImNativeButton(
+                            label = stringResource(labelRes),
+                            onClick = { viewModel.updateSettings { it.copy(userAgent = preset) } },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.im_settings_user_agent_desc),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                )
             }
         }
         item(key = "player_subtitle_size") {
@@ -264,6 +301,40 @@ internal fun ImPlaybackSettingsPane(
                                 it.copy(backHidesControlsFirst = !it.backHidesControlsFirst)
                             }
                         },
+                    )
+                }
+            }
+        }
+        item(key = "player_saved_subtitles") {
+            PaneCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        SettingLabel(
+                            stringResource(
+                                R.string.im_player_saved_subtitles,
+                                ui.savedSubtitlesCount,
+                            )
+                        )
+                        Text(
+                            text = stringResource(R.string.im_player_saved_subtitles_desc),
+                            color = ImColors.TextDim,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    ImNativeButton(
+                        label = stringResource(R.string.im_delete),
+                        onClick = { confirmClearSubtitles = true },
+                        enabled = ui.savedSubtitlesCount > 0,
+                        height = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp),
                     )
                 }
             }
@@ -365,6 +436,64 @@ internal fun ImPlaybackSettingsPane(
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+    if (confirmClearSubtitles) {
+        Dialog(
+            onDismissRequest = { confirmClearSubtitles = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ImColors.Scrim)
+                    .imTap { confirmClearSubtitles = false },
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth(0.88f)
+                        .clip(RoundedCornerShape(ImDimens.CardRadius))
+                        .background(ImColors.Menu)
+                        .border(1.dp, ImColors.Outline, RoundedCornerShape(ImDimens.CardRadius))
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.im_player_saved_subtitles_confirm,
+                            ui.savedSubtitlesCount,
+                        ),
+                        color = ImColors.Text,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 15.sp,
+                        lineHeight = 21.sp,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ImNativeButton(
+                            label = stringResource(R.string.im_delete),
+                            onClick = {
+                                confirmClearSubtitles = false
+                                viewModel.clearSavedSubtitles()
+                            },
+                            primary = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        ImNativeButton(
+                            label = stringResource(R.string.im_playlists_cancel),
+                            onClick = { confirmClearSubtitles = false },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }

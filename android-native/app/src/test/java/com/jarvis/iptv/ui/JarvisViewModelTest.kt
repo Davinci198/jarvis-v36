@@ -9,9 +9,13 @@ import com.jarvis.iptv.data.model.ChannelRef
 import com.jarvis.iptv.data.model.CustomCategory
 import com.jarvis.iptv.data.model.PlaybackTarget
 import com.jarvis.iptv.data.settings.AppSettings
+import com.jarvis.iptv.data.settings.DisplayMode
 import com.jarvis.iptv.data.settings.EpgReminder
 import com.jarvis.iptv.data.settings.GroupSelection
 import com.jarvis.iptv.data.settings.InMemoryAppSettingsStore
+import com.jarvis.iptv.data.settings.UserAgentConfig
+import com.jarvis.iptv.data.settings.UserAgentPreset
+import com.jarvis.iptv.data.subtitles.SubtitleCache
 import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
@@ -51,6 +55,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
+import java.nio.file.Files
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainDispatcherRule(
@@ -1307,5 +1312,65 @@ class JarvisViewModelTest {
         assertEquals("News", settings.groupSelections[currentId]?.live)
         // reminder migrated
         assertTrue(settings.reminders.any { it.listId == currentId })
+    }
+
+    @Test
+    fun clearSavedSubtitlesRemovesCacheFilesAndUpdatesCount() = runTest {
+        val dir = Files.createTempDirectory("jarvis-vm-subtitles").toFile()
+        try {
+            val cache = SubtitleCache(dir)
+            cache.write("one", "1\n")
+            cache.write("two", "1\n")
+            val repo = SourceRepository(
+                FakeStorage(),
+                FakeM3u(),
+                FakeXtream(),
+                FakeStalker(),
+                scope = this,
+            )
+            val vm = JarvisViewModel(repo, subtitleCache = cache)
+            advanceUntilIdle()
+
+            assertEquals(2, vm.ui.value.savedSubtitlesCount)
+            vm.refreshSavedSubtitlesCount()
+            assertEquals(2, vm.ui.value.savedSubtitlesCount)
+
+            vm.clearSavedSubtitles()
+            assertEquals(0, vm.ui.value.savedSubtitlesCount)
+            assertTrue(cache.list().isEmpty())
+            assertEquals("Subtitrările salvate au fost șterse.", vm.ui.value.draft.toast)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun updateSettingsAppliesUserAgentAndDisplayMode() = runTest {
+        val previous = UserAgentConfig.current
+        try {
+            val repo = SourceRepository(
+                FakeStorage(),
+                FakeM3u(),
+                FakeXtream(),
+                FakeStalker(),
+                scope = this,
+            )
+            val store = InMemoryAppSettingsStore()
+            val vm = JarvisViewModel(repo, settingsStore = store)
+            advanceUntilIdle()
+
+            vm.updateSettings {
+                it.copy(
+                    userAgent = UserAgentPreset.IPTV_SMARTERS,
+                    displayMode = DisplayMode.TV,
+                )
+            }
+
+            assertEquals(UserAgentPreset.IPTV_SMARTERS, UserAgentConfig.current)
+            assertEquals(UserAgentPreset.IPTV_SMARTERS, store.load().userAgent)
+            assertEquals(DisplayMode.TV, store.load().displayMode)
+        } finally {
+            UserAgentConfig.update(previous)
+        }
     }
 }
