@@ -2,8 +2,7 @@ package com.jarvis.iptv.data.remote
 
 import com.jarvis.iptv.data.model.ChannelKind
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class M3uParserTest {
@@ -53,13 +52,104 @@ class M3uParserTest {
         assertEquals("Romania", c.single().group)
     }
 
-    @Test fun idsAreStableAndDuplicatesGetSuffix() {
-        val p = "#EXTINF:-1,Dup\nhttp://e/1\n#EXTINF:-1,Dup\nhttp://e/1"
+    @Test
+    fun duplicateChannelsAreRemovedAndIdsStayStable() {
+        val p = """
+            #EXTINF:-1 group-title="News",One
+            http://e/1
+            #EXTINF:-1 group-title="News",One
+            http://e/1
+            #EXTINF:-1 group-title="Docs",Two
+            http://e/2
+        """.trimIndent()
         val a = M3uParser.parse(p)
         val b = M3uParser.parse(p)
+        assertEquals(listOf("One", "Two"), a.map { it.name })
         assertEquals(a.map { it.id }, b.map { it.id })
-        assertNotEquals(a[0].id, a[1].id)
-        assertTrue(a[1].id.endsWith("-1"))
+        assertEquals(1, a.count { it.name == "One" })
+    }
+
+    @Test
+    fun macPlayLinksAreParsedAndDeduplicatedByStream() {
+        val first = "http://portal.test:8080/play/live.php?mac=00-1a-79-8e-d8-a8&stream=375215&extension=ts&play_token=TOKEN_A"
+        val duplicate = "http://portal.test:8080/play/live.php?mac=00:1A:79:8E:D8:A8&stream=375215&extension=m3u8&play_token=TOKEN_B"
+        val another = "http://portal.test:8080/play/live.php?mac=00:1A:79:8E:D8:A8&stream=375216&extension=ts&play_token=TOKEN_C"
+        val movie = "http://portal.test:8080/play/movie.php?mac=00:1A:79:8E:D8:A8&stream=375830.mp4&play_token=TOKEN_D&type=movie"
+        val p = """
+            #EXTINF:-1 group-title="[RO] Filme HD 24/7",Christmas Magic HD
+            $first
+            #EXTINF:-1 group-title="[RO] Altele",Christmas Magic HD
+            $duplicate
+            #EXTINF:-1 group-title="[RO] Altele",Another
+            $another
+            #EXTINF:-1,Ballerina (2016)
+            $movie
+        """.trimIndent()
+
+        assertEquals(
+            MacPlayLink(
+                portal = "http://portal.test:8080",
+                mac = "00:1A:79:8E:D8:A8",
+                kind = ChannelKind.LIVE,
+                streamKey = "375215",
+            ),
+            M3uParser.parseMacPlayLink(first),
+        )
+        assertEquals("375830", M3uParser.parseMacPlayLink(movie)?.streamKey)
+
+        val channels = M3uParser.parse(p)
+        assertEquals(3, channels.size)
+        val live = channels[0]
+        assertEquals("Christmas Magic HD", live.name)
+        assertEquals(first, live.url)
+        assertEquals("[RO] Filme HD 24/7", live.group)
+        assertEquals(ChannelKind.LIVE, live.kind)
+        assertEquals("Another", channels[1].name)
+        assertEquals(ChannelKind.LIVE, channels[1].kind)
+        assertEquals("Ballerina (2016)", channels[2].name)
+        assertEquals(ChannelKind.VOD, channels[2].kind)
+    }
+
+    @Test
+    fun macPlayLinkKindsFollowPortalPathAndQuery() {
+        assertEquals(
+            ChannelKind.LIVE,
+            M3uParser.detectKind(
+                "[RO] Filme HD 24/7",
+                "http://portal.test/play/live.php?mac=00:1A:79:8E:D8:A8&stream=1",
+            ),
+        )
+        assertEquals(
+            ChannelKind.VOD,
+            M3uParser.detectKind(
+                "News",
+                "http://portal.test/play/movie.php?mac=00:1A:79:8E:D8:A8&stream=2.mp4&type=movie",
+            ),
+        )
+        assertEquals(
+            ChannelKind.SERIES,
+            M3uParser.detectKind(
+                "News",
+                "http://portal.test/play/movie.php?mac=00:1A:79:8E:D8:A8&stream=3.mp4&type=series",
+            ),
+        )
+        assertEquals(
+            ChannelKind.SERIES,
+            M3uParser.detectKind(
+                "News",
+                "http://portal.test/play/series.php?mac=00:1A:79:8E:D8:A8&stream=4",
+            ),
+        )
+        assertNull(
+            M3uParser.parseMacPlayLink(
+                "http://portal.test/play/live.php?mac=bad&stream=1",
+            ),
+        )
+        assertNull(
+            M3uParser.parseMacPlayLink(
+                "http://portal.test/get.php?mac=00:1A:79:8E:D8:A8&stream=1",
+            ),
+        )
     }
 
     @Test fun bomAndCrlfAreNormalized() {

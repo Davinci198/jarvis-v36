@@ -17,6 +17,7 @@ import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.model.WatchHistoryEntry
+import com.jarvis.iptv.data.remote.StalkerUtils
 import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.data.repository.SourceRepository
 import com.jarvis.iptv.data.repository.SourceState
@@ -324,7 +325,9 @@ class JarvisViewModel(
 
                     SourceMode.STALKER -> {
                         val portal = snapshot.portal.trim()
-                        val mac = snapshot.mac.trim()
+                        val mac = snapshot.mac.trim().ifEmpty {
+                            StalkerUtils.detectMacFromUrl(portal).orEmpty()
+                        }
                         if (portal.isEmpty() || !MAC_REGEX.matches(mac)) {
                             showToast(AppMessages.t("Fill in the portal and a valid MAC (AA:BB:CC:DD:EE:FF).", "Completează portalul și un MAC valid (AA:BB:CC:DD:EE:FF)."))
                             return@launch

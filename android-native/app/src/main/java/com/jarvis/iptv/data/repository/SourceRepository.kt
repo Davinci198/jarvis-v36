@@ -20,11 +20,14 @@ import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.WatchHistory
 import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.model.deriveProviderGroups
+import com.jarvis.iptv.data.model.orderedGroupNames
 import com.jarvis.iptv.data.model.seriesEpisodeName
 import com.jarvis.iptv.data.model.withKind
 import com.jarvis.iptv.data.remote.M3uParser
 import com.jarvis.iptv.data.remote.M3uRemote
+import com.jarvis.iptv.data.remote.MacPlayLink
 import com.jarvis.iptv.data.remote.MacUtils
+import com.jarvis.iptv.data.remote.StalkerCategoryLookup
 import com.jarvis.iptv.data.remote.StalkerRemote
 import com.jarvis.iptv.data.remote.StalkerUtils
 import com.jarvis.iptv.data.remote.UrlSafety
@@ -380,6 +383,14 @@ class SourceRepository(
     }
 
     suspend fun loadM3uUrl(url: String, mac: String?, listName: String? = null): Result<Unit> = persistLoad("m3u_url", listName) {
+        val playLink = M3uParser.parseMacPlayLink(url)
+        if (playLink != null) {
+            JarvisLog.i(
+                "REPO loadM3uUrl recognized MAC play link portal=${UrlSafety.maskUrl(playLink.portal)} " +
+                    "mac=${UrlSafety.maskMac(playLink.mac)}"
+            )
+            return@persistLoad loadStalkerSource(playLink.portal, playLink.mac)
+        }
         JarvisLog.i(
             "REPO loadM3uUrl start url=${UrlSafety.maskUrl(url)} macProvided=${!mac.isNullOrBlank()}"
         )
@@ -388,14 +399,19 @@ class SourceRepository(
         } else {
             MacUtils.detectFromUrl(url)
         }
-        val content = m3u.fetch(url, effectiveMac)
-        val (channels, groups) = withContext(workDispatcher) {
-            val parsed = M3uParser.parse(content)
-            if (parsed.isEmpty()) {
-                throw IllegalStateException(AppMessages.t("The M3U playlist contains no channels.", "Playlist-ul M3U nu conține niciun canal."))
-            }
-            parsed to deriveProviderGroups(parsed)
+        if (effectiveMac != null && M3uParser.isMacPortalUrl(url)) {
+            val portal = StalkerUtils.normalizePortal(url).root
+            JarvisLog.i(
+                "REPO loadM3uUrl recognized MAC portal portal=${UrlSafety.maskUrl(portal)} " +
+                    "mac=${UrlSafety.maskMac(effectiveMac)}"
+            )
+            return@persistLoad loadStalkerSource(portal, effectiveMac)
         }
+        val content = m3u.fetch(url, effectiveMac)
+        val (channels, groups) = parseM3uChannels(
+            content,
+            AppMessages.t("The M3U playlist contains no channels.", "Playlist-ul M3U nu conține niciun canal."),
+        )
         JarvisLog.i("REPO M3U parsed channels=${channels.size}")
         val source = SourceConfig.M3uUrl(
             url = url,
@@ -407,13 +423,10 @@ class SourceRepository(
 
     suspend fun loadM3uRaw(content: String, listName: String? = null): Result<Unit> = persistLoad("m3u_file", listName) {
         JarvisLog.i("REPO loadM3uRaw start chars=${content.length}")
-        val (channels, groups) = withContext(workDispatcher) {
-            val parsed = M3uParser.parse(content)
-            if (parsed.isEmpty()) {
-                throw IllegalStateException(AppMessages.t("The file contains no valid M3U channels (#EXTINF + URL).", "Fișierul nu conține canale M3U valide (#EXTINF + URL)."))
-            }
-            parsed to deriveProviderGroups(parsed)
-        }
+        val (channels, groups) = parseM3uChannels(
+            content,
+            AppMessages.t("The file contains no valid M3U channels (#EXTINF + URL).", "Fișierul nu conține canale M3U valide (#EXTINF + URL)."),
+        )
         JarvisLog.i("REPO M3U file parsed channels=${channels.size}")
         val source = SourceConfig.M3uFile(
             url = "local-file",
@@ -446,6 +459,10 @@ class SourceRepository(
     }
 
     suspend fun loadStalker(portal: String, mac: String, listName: String? = null): Result<Unit> = persistLoad("stalker", listName) {
+        loadStalkerSource(portal, mac)
+    }
+
+    private suspend fun loadStalkerSource(portal: String, mac: String): LoadedSource {
         JarvisLog.i(
             "REPO loadStalker start portal=${UrlSafety.maskUrl(portal)} mac=${UrlSafety.maskMac(mac)}"
         )
@@ -471,7 +488,81 @@ class SourceRepository(
         } else {
             loaded.groups
         }
-        LoadedSource(source, loaded.channels, groups)
+        return LoadedSource(source, loaded.channels, groups)
+    }
+
+    private suspend fun parseM3uChannels(
+        content: String,
+        emptyMessage: String,
+    ): Pair<List<Channel>, ProviderGroups> {
+        val parsed = withContext(workDispatcher) { M3uParser.parse(content) }
+        if (parsed.isEmpty()) throw IllegalStateException(emptyMessage)
+        return enrichM3uChannels(parsed)
+    }
+
+    private suspend fun enrichM3uChannels(
+        parsed: List<Channel>,
+    ): Pair<List<Channel>, ProviderGroups> {
+        val links = HashMap<String, MacPlayLink>()
+        for (channel in parsed) {
+            M3uParser.parseMacPlayLink(channel.url)?.let { links[channel.id] = it }
+        }
+        val missingLive = parsed.filter { channel ->
+            channel.kind == ChannelKind.LIVE &&
+                channel.group.isNullOrBlank() &&
+                links[channel.id]?.kind == ChannelKind.LIVE
+        }
+        val lookups = HashMap<Pair<String, String>, StalkerCategoryLookup>()
+        val portals = missingLive
+            .mapNotNull { channel -> links[channel.id]?.let { it.portal to it.mac } }
+            .distinct()
+        for ((portal, mac) in portals) {
+            val lookup = try {
+                stalker.liveCategories(portal, mac)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                JarvisLog.w(
+                    "REPO M3U category lookup failed portal=${UrlSafety.maskUrl(portal)} " +
+                        "mac=${UrlSafety.maskMac(mac)}: ${error.message}"
+                )
+                null
+            }
+            if (lookup != null && lookup.groupByStreamId.isNotEmpty()) {
+                lookups[portal to mac] = lookup
+            }
+        }
+        val enriched = if (lookups.isEmpty()) {
+            parsed
+        } else {
+            parsed.map { channel ->
+                if (!channel.group.isNullOrBlank()) {
+                    channel
+                } else {
+                    val link = links[channel.id]
+                    val group = link?.let { lookups[it.portal to it.mac]?.groupByStreamId?.get(it.streamKey) }
+                    if (group.isNullOrBlank()) channel else channel.copy(group = group)
+                }
+            }
+        }
+        JarvisLog.i(
+            "REPO M3U enriched channels=${enriched.size} listed=${parsed.size} " +
+                "macPortals=${portals.size} categorized=${enriched.count { !it.group.isNullOrBlank() }}"
+        )
+        val derived = withContext(workDispatcher) { deriveProviderGroups(enriched) }
+        val providerOrder = LinkedHashSet<String>()
+        for (lookup in lookups.values) providerOrder += lookup.groupOrder
+        val groups = if (providerOrder.isEmpty()) {
+            derived
+        } else {
+            derived.copy(
+                live = orderedGroupNames(
+                    enriched.filter { it.kind == ChannelKind.LIVE },
+                    providerOrder.toList(),
+                ),
+            )
+        }
+        return enriched to groups
     }
 
     fun streamHeaders(channel: Channel): Map<String, String> {
@@ -899,18 +990,13 @@ class SourceRepository(
         return when (source) {
             is SourceConfig.M3uUrl -> {
                 val content = m3u.fetch(source.url, source.mac)
-                val (channels, groups) = withContext(workDispatcher) {
-                    val parsed = M3uParser.parse(content)
-                    if (parsed.isEmpty()) {
-                        throw IllegalStateException(
-                            AppMessages.t(
-                                "The M3U playlist contains no channels.",
-                                "Playlist-ul M3U nu conține niciun canal.",
-                            ),
-                        )
-                    }
-                    parsed to deriveProviderGroups(parsed)
-                }
+                val (channels, groups) = parseM3uChannels(
+                    content,
+                    AppMessages.t(
+                        "The M3U playlist contains no channels.",
+                        "Playlist-ul M3U nu conține niciun canal.",
+                    ),
+                )
                 LoadedSource(source, channels, groups)
             }
 
