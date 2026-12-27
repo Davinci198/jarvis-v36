@@ -123,6 +123,7 @@ class SourceRepository(
     private var hiddenChannelsByListState: Map<String, Set<String>> = emptyMap()
     private var customCategoriesState: List<CustomCategory> = emptyList()
     private val listStoredCache = ConcurrentHashMap<String, StoredChannels>()
+    private val liveCategoryCache = ConcurrentHashMap<String, StalkerCategoryLookup>()
     private var historyAllState: List<WatchHistoryEntry> = emptyList()
     private var playbackAllState: List<PlaybackPositionEntry> = emptyList()
     private var legacyFavoritesState: Set<String> = emptySet()
@@ -389,7 +390,7 @@ class SourceRepository(
                 "REPO loadM3uUrl recognized MAC play link portal=${UrlSafety.maskUrl(playLink.portal)} " +
                     "mac=${UrlSafety.maskMac(playLink.mac)}"
             )
-            return@persistLoad loadStalkerSource(playLink.portal, playLink.mac)
+            return@persistLoad loadStalkerSource(playLink.portal, playLink.mac, liveOnly = true)
         }
         JarvisLog.i(
             "REPO loadM3uUrl start url=${UrlSafety.maskUrl(url)} macProvided=${!mac.isNullOrBlank()}"
@@ -405,7 +406,7 @@ class SourceRepository(
                 "REPO loadM3uUrl recognized MAC portal portal=${UrlSafety.maskUrl(portal)} " +
                     "mac=${UrlSafety.maskMac(effectiveMac)}"
             )
-            return@persistLoad loadStalkerSource(portal, effectiveMac)
+            return@persistLoad loadStalkerSource(portal, effectiveMac, liveOnly = true)
         }
         val content = m3u.fetch(url, effectiveMac)
         val (channels, groups) = parseM3uChannels(
@@ -462,11 +463,52 @@ class SourceRepository(
         loadStalkerSource(portal, mac)
     }
 
-    private suspend fun loadStalkerSource(portal: String, mac: String): LoadedSource {
+    private suspend fun loadStalkerSource(
+        portal: String,
+        mac: String,
+        liveOnly: Boolean = false,
+    ): LoadedSource {
         JarvisLog.i(
-            "REPO loadStalker start portal=${UrlSafety.maskUrl(portal)} mac=${UrlSafety.maskMac(mac)}"
+            "REPO loadStalker start portal=${UrlSafety.maskUrl(portal)} mac=${UrlSafety.maskMac(mac)} liveOnly=$liveOnly"
         )
-        val loaded = stalker.load(portal, mac)
+        val normalizedPortal = runCatching { StalkerUtils.normalizePortal(portal).root }.getOrNull()
+        val normalizedMac = runCatching { StalkerUtils.normalizeMac(mac) }.getOrNull()
+        if (normalizedPortal != null && normalizedMac != null) {
+            val target = normalizedPortal to normalizedMac
+            val current = _state.value
+            val currentSource = current.source
+            if (currentSource is SourceConfig.Stalker &&
+                current.channels.isNotEmpty() &&
+                normalizeStalkerSource(currentSource) == target
+            ) {
+                val groups = if (current.providerGroups.isEmpty()) {
+                    withContext(workDispatcher) { deriveProviderGroups(current.channels) }
+                } else {
+                    current.providerGroups
+                }
+                JarvisLog.i("REPO loadStalker cache hit current channels=${current.channels.size}")
+                return LoadedSource(currentSource, current.channels, groups)
+            }
+            val saved = current.savedLists
+                .filter { it.source is SourceConfig.Stalker && it.channelCount > 0 }
+                .filter { normalizeStalkerSource(it.source as SourceConfig.Stalker) == target }
+                .maxByOrNull { it.channelCount }
+            if (saved != null) {
+                val stored = loadListForSwitch(saved)
+                if (stored != null && stored.channels.isNotEmpty()) {
+                    val groups = if (stored.groups.isEmpty()) {
+                        withContext(workDispatcher) { deriveProviderGroups(stored.channels) }
+                    } else {
+                        stored.groups
+                    }
+                    JarvisLog.i(
+                        "REPO loadStalker cache hit saved id=${saved.id} channels=${stored.channels.size}"
+                    )
+                    return LoadedSource(saved.source, stored.channels, groups)
+                }
+            }
+        }
+        val loaded = if (liveOnly) stalker.loadLive(portal, mac) else stalker.load(portal, mac)
         JarvisLog.i("REPO loadStalker parsed channels=${loaded.channels.size} warnings=${loaded.warnings.size}")
         if (loaded.channels.isEmpty()) {
             val warning = loaded.warnings.firstOrNull()
@@ -489,6 +531,67 @@ class SourceRepository(
             loaded.groups
         }
         return LoadedSource(source, loaded.channels, groups)
+    }
+
+    private fun normalizeStalkerSource(source: SourceConfig.Stalker): Pair<String, String>? {
+        val portal = runCatching { StalkerUtils.normalizePortal(source.portal).root }.getOrNull() ?: return null
+        val mac = runCatching { StalkerUtils.normalizeMac(source.mac) }.getOrNull() ?: return null
+        return portal to mac
+    }
+
+    private suspend fun cachedLiveCategories(portal: String, mac: String): StalkerCategoryLookup? {
+        val cacheKey = "$portal|$mac"
+        liveCategoryCache[cacheKey]?.let { return it }
+        val target = portal to mac
+        val current = _state.value
+        val currentSource = current.source
+        if (currentSource is SourceConfig.Stalker &&
+            current.channels.isNotEmpty() &&
+            normalizeStalkerSource(currentSource) == target
+        ) {
+            liveLookupFromChannels(current.channels, current.providerGroups)?.let { lookup ->
+                liveCategoryCache[cacheKey] = lookup
+                JarvisLog.i("REPO live categories cache hit current mapped=${lookup.groupByStreamId.size}")
+                return lookup
+            }
+        }
+        val saved = current.savedLists
+            .filter { it.source is SourceConfig.Stalker && it.channelCount > 0 }
+            .filter { normalizeStalkerSource(it.source as SourceConfig.Stalker) == target }
+            .maxByOrNull { it.channelCount }
+        if (saved != null) {
+            val stored = loadListForSwitch(saved)
+            if (stored != null) {
+                val groups = if (stored.groups.isEmpty()) {
+                    withContext(workDispatcher) { deriveProviderGroups(stored.channels) }
+                } else {
+                    stored.groups
+                }
+                liveLookupFromChannels(stored.channels, groups)?.let { lookup ->
+                    liveCategoryCache[cacheKey] = lookup
+                    JarvisLog.i(
+                        "REPO live categories cache hit saved id=${saved.id} mapped=${lookup.groupByStreamId.size}"
+                    )
+                    return lookup
+                }
+            }
+        }
+        return null
+    }
+
+    private fun liveLookupFromChannels(
+        channels: List<Channel>,
+        groups: ProviderGroups,
+    ): StalkerCategoryLookup? {
+        val map = LinkedHashMap<String, String>()
+        for (channel in channels) {
+            if (channel.kind != ChannelKind.LIVE) continue
+            val group = channel.group?.takeIf { it.isNotBlank() } ?: continue
+            val id = channel.id.removePrefix("stalker-live-")
+            if (id.isNotEmpty() && id != channel.id) map.putIfAbsent(id, group)
+        }
+        if (map.isEmpty()) return null
+        return StalkerCategoryLookup(map, groups.live)
     }
 
     private suspend fun parseM3uChannels(
@@ -517,18 +620,24 @@ class SourceRepository(
             .mapNotNull { channel -> links[channel.id]?.let { it.portal to it.mac } }
             .distinct()
         for ((portal, mac) in portals) {
-            val lookup = try {
-                stalker.liveCategories(portal, mac)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                JarvisLog.w(
-                    "REPO M3U category lookup failed portal=${UrlSafety.maskUrl(portal)} " +
-                        "mac=${UrlSafety.maskMac(mac)}: ${error.message}"
-                )
-                null
+            val cached = cachedLiveCategories(portal, mac)
+            val lookup = if (cached != null) {
+                cached
+            } else {
+                try {
+                    stalker.liveCategories(portal, mac)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    JarvisLog.w(
+                        "REPO M3U category lookup failed portal=${UrlSafety.maskUrl(portal)} " +
+                            "mac=${UrlSafety.maskMac(mac)}: ${error.message}"
+                    )
+                    null
+                }
             }
             if (lookup != null && lookup.groupByStreamId.isNotEmpty()) {
+                liveCategoryCache["$portal|$mac"] = lookup
                 lookups[portal to mac] = lookup
             }
         }

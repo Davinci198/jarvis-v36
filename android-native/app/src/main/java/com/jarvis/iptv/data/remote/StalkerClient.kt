@@ -55,6 +55,12 @@ interface StalkerRemote {
         onProgress: (String, String?) -> Unit = { _, _ -> },
     ): StalkerLoadResult
 
+    suspend fun loadLive(
+        portalRaw: String,
+        macRaw: String,
+        onProgress: (String, String?) -> Unit = { _, _ -> },
+    ): StalkerLoadResult = load(portalRaw, macRaw, onProgress)
+
     suspend fun resolveLink(
         portalRaw: String,
         macRaw: String,
@@ -235,6 +241,47 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
             vod = orderedGroupNames(vodChannels, vodGenreOrder),
             series = orderedGroupNames(seriesChannels, seriesGenreOrder),
         )
+        onProgress("STALKER_DONE", "channels=${channels.size}")
+        return StalkerLoadResult(
+            portal = portal.root,
+            mac = mac,
+            channels = channels,
+            warnings = warnings,
+            groups = groups,
+        )
+    }
+
+    override suspend fun loadLive(
+        portalRaw: String,
+        macRaw: String,
+        onProgress: (String, String?) -> Unit,
+    ): StalkerLoadResult {
+        val mac = StalkerUtils.normalizeMac(macRaw)
+        val portal = StalkerUtils.normalizePortal(portalRaw)
+        JarvisLog.i(
+            "STALKER loadLive start portal=${UrlSafety.maskUrl(portal.root)} mac=${UrlSafety.maskMac(mac)}"
+        )
+        onProgress("STALKER_STEP", "handshake")
+        val token = getToken(portal, mac, force = true)
+        onProgress("STALKER_STEP", "profile")
+        getProfile(portal, mac, token)
+        val warnings = mutableListOf<String>()
+        val channels = mutableListOf<Channel>()
+        var genreOrder: List<String> = emptyList()
+        val seen = mutableMapOf<String, Int>()
+        try {
+            onProgress("STALKER_STEP", "live")
+            val genres = categories(portal, mac, token, "itv", "get_genres")
+            genreOrder = genres.values.toList()
+            for (item in liveItems(portal, mac, token)) {
+                mapItem(portal, item, ChannelKind.LIVE, genres, seen)?.let { channels += it }
+            }
+        } catch (error: StalkerException) {
+            JarvisLog.w("STALKER live section failed: ${error.message}")
+            warnings += "live: ${error.message}"
+        }
+        val groups = ProviderGroups(live = orderedGroupNames(channels, genreOrder))
+        JarvisLog.i("STALKER loadLive done channels=${channels.size} warnings=${warnings.size}")
         onProgress("STALKER_DONE", "channels=${channels.size}")
         return StalkerLoadResult(
             portal = portal.root,
