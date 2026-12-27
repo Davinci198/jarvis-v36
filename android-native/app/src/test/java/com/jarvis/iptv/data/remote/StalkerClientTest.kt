@@ -6,6 +6,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -397,6 +398,44 @@ class StalkerClientTest {
         }
         assertTrue(emptyCmd is StalkerException)
         assertEquals(requestCountBeforeInvalid, server.requestCount)
+    }
+
+    @Test
+    fun resolveLinkRetriesTransientPortalFailuresTwice() = runBlocking {
+        val base = server.url("/").toString().trimEnd('/')
+        val handshakes = AtomicInteger(0)
+        val linkCalls = AtomicInteger(0)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl ?: return MockResponse().setResponseCode(400)
+                return when (url.queryParameter("action")) {
+                    "handshake" -> {
+                        handshakes.incrementAndGet()
+                        json("""{"js":{"token":"TOKEN123"}}""")
+                    }
+                    "create_link" -> {
+                        if (linkCalls.incrementAndGet() <= 2) {
+                            MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
+                        } else {
+                            json("""{"js":{"cmd":"ffmpeg http://cdn.test/live/101.m3u8"}}""")
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val client = StalkerClient(HttpFetcher())
+        val link = client.resolveLink(
+            "$base",
+            "00:1A:79:AA:BB:CC",
+            ChannelKind.LIVE,
+            "http://localhost/ch/101",
+        )
+
+        assertEquals("http://cdn.test/live/101.m3u8", link)
+        assertEquals(3, linkCalls.get())
+        assertEquals(3, handshakes.get())
     }
 
     @Test
