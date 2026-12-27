@@ -181,6 +181,12 @@
     <string name="im_player_buffer">Buffer</string>
     <string name="im_player_buffer_15">15 s</string>
     <string name="im_player_aspect_default">Default aspect ratio</string>
+    <string name="im_player_subtitle_size">Subtitle size</string>
+    <string name="im_player_subtitle_size_auto">Auto</string>
+    <string name="im_player_subtitle_size_small">Small</string>
+    <string name="im_player_subtitle_size_normal">Normal</string>
+    <string name="im_player_subtitle_size_large">Large</string>
+    <string name="im_player_subtitle_size_xlarge">XL</string>
     <string name="im_player_autoplay_next">Autoplay next episode</string>
     <string name="im_player_autoreconnect">Auto-reconnect live streams</string>
     <string name="im_player_back_hides">BACK hides player controls first</string>

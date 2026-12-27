@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.net.Uri
 import android.os.Build
 import android.util.Rational
+import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.ViewGroup
@@ -2175,22 +2176,45 @@ private fun PlayerContent(
             },
     ) {
         if (isFullscreen || isInPip) {
-            PlayerVideoSurface(exoPlayer = exoPlayer, aspectMode = aspectMode, modifier = Modifier.fillMaxSize())
+            PlayerVideoSurface(
+                exoPlayer = exoPlayer,
+                aspectMode = aspectMode,
+                subtitleScalePercent = settings.subtitleScalePercent,
+                modifier = Modifier.fillMaxSize(),
+            )
             if (!isInPip) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .pointerInput(Unit) {
-                        detectTapGestures(onTap = {
-                            if (resumePromptMs > 0L) return@detectTapGestures
-                            if (channelListOpen || historyListOpen) {
-                                channelListOpen = false
-                                historyListOpen = false
-                            } else {
-                                interactionTick += 1
-                                controlsVisible = !controlsVisible
-                            }
-                        })
+                        detectTapGestures(
+                            onDoubleTap = { offset ->
+                                if (
+                                    resumePromptMs <= 0L &&
+                                    isResumable &&
+                                    !channelListOpen &&
+                                    !historyListOpen &&
+                                    !seriesPanelOpen
+                                ) {
+                                    val delta = if (offset.x < size.width / 2f) {
+                                        -PlayerSeek.STEP_MS
+                                    } else {
+                                        PlayerSeek.STEP_MS
+                                    }
+                                    seekBy(delta)
+                                }
+                            },
+                            onTap = {
+                                if (resumePromptMs > 0L) return@detectTapGestures
+                                if (channelListOpen || historyListOpen) {
+                                    channelListOpen = false
+                                    historyListOpen = false
+                                } else {
+                                    interactionTick += 1
+                                    controlsVisible = !controlsVisible
+                                }
+                            },
+                        )
                     },
             )
             PlayerStatusOverlay(
@@ -2841,6 +2865,7 @@ private fun PlayerContent(
                     PlayerVideoSurface(
                         exoPlayer = exoPlayer,
                         aspectMode = aspectMode,
+                        subtitleScalePercent = settings.subtitleScalePercent,
                         modifier = Modifier.fillMaxSize(),
                     )
                     PlayerStatusOverlay(
@@ -3911,8 +3936,14 @@ private const val ZOOM_ASPECT_SCALE = 1.25f
 private fun PlayerVideoSurface(
     exoPlayer: ExoPlayer,
     aspectMode: VideoAspect = VideoAspect.FIT,
+    subtitleScalePercent: Int = 0,
     modifier: Modifier = Modifier,
 ) {
+    val subtitleSp = if (subtitleScalePercent > 0) {
+        20f * subtitleScalePercent.coerceIn(50, 200) / 100f
+    } else {
+        0f
+    }
     val resizeMode = when (aspectMode) {
         VideoAspect.FIT, VideoAspect.RATIO_16_9, VideoAspect.RATIO_4_3 ->
             AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -3951,6 +3982,9 @@ private fun PlayerVideoSurface(
                 surface?.scaleY = scale
                 (surface?.parent as? ViewGroup)?.clipChildren = true
                 view.clipChildren = true
+                if (subtitleSp > 0f) {
+                    view.subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSp)
+                }
             },
             modifier = Modifier.fillMaxSize(),
         )
