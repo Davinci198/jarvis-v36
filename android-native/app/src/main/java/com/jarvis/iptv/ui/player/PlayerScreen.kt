@@ -126,6 +126,7 @@ import com.jarvis.iptv.data.settings.PlayerClockTransparency
 import com.jarvis.iptv.data.settings.PlayerClockVisibility
 import com.jarvis.iptv.data.settings.PlayerExitGuard
 import com.jarvis.iptv.data.settings.PlayerLoadingIndicator
+import com.jarvis.iptv.data.settings.PlayerOsdStartMenu
 import com.jarvis.iptv.data.settings.PlayerSeekSteps
 import com.jarvis.iptv.data.settings.ProgramIndicator
 import com.jarvis.iptv.data.settings.RecentChannels
@@ -1138,9 +1139,18 @@ private fun PlayerContent(
         }
     }
 
-    LaunchedEffect(isFullscreen, controlsVisible, playbackError, interactionTick, isPlayWhenReady, nextCountdown, resumePromptMs) {
+    LaunchedEffect(
+        isFullscreen,
+        controlsVisible,
+        playbackError,
+        interactionTick,
+        isPlayWhenReady,
+        nextCountdown,
+        resumePromptMs,
+        settings.hudDuration,
+    ) {
         if (isFullscreen && controlsVisible && playbackError == null && isPlayWhenReady && nextCountdown <= 0 && resumePromptMs <= 0L) {
-            delay(6000)
+            delay(settings.hudDuration.durationMs)
             controlsVisible = false
         }
     }
@@ -1848,11 +1858,28 @@ private fun PlayerContent(
         if (controlsVisible) return
         if (seekHudVisible) {
             controlsVisible = true
-        } else if (isResumable) {
-            seekHudVisible = true
-            seekHudTick += 1
-        } else {
-            controlsVisible = true
+            return
+        }
+        val isLive = channel.kind == ChannelKind.LIVE
+        val startMenu = settings.osdStartMenu.resolve(
+            channelsMenuVisible = settings.osdShowChannels,
+            recentMenuVisible = settings.osdShowRecent,
+            live = isLive,
+            hasChannelsOrEpisodes = (isLive && (pickerTargets.isNotEmpty() || canBrowsePickerGroups)) ||
+                (isSeriesEpisode && seriesSeasons.isNotEmpty()),
+            hasRecent = historyChannels.isNotEmpty(),
+        )
+        when (startMenu) {
+            PlayerOsdStartMenu.CHANNEL_LIST -> {
+                if (isSeriesEpisode && seriesSeasons.isNotEmpty()) openSeriesPanel() else openChannelList()
+            }
+            PlayerOsdStartMenu.RECENT_CHANNELS -> openHistoryList()
+            PlayerOsdStartMenu.CONTROLS -> if (isResumable) {
+                seekHudVisible = true
+                seekHudTick += 1
+            } else {
+                controlsVisible = true
+            }
         }
     }
 
@@ -2887,6 +2914,9 @@ private fun PlayerContent(
                                 onHistory = { openHistoryList() },
                                 onGroups = { openPlayerChannelMenu(currentTarget, openCategories = true) },
                                 onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
+                                showChannels = settings.osdShowChannels,
+                                showHistory = settings.osdShowRecent,
+                                showGroups = settings.osdShowGroups,
                             )
                         }
                     }
@@ -2910,6 +2940,9 @@ private fun PlayerContent(
                             onHistory = { openHistoryList() },
                             onGroups = { openPlayerChannelMenu(currentTarget, openCategories = true) },
                             onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
+                            showChannels = settings.osdShowChannels,
+                            showHistory = settings.osdShowRecent,
+                            showGroups = settings.osdShowGroups,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -5028,6 +5061,9 @@ private fun PlayerOverlayIconRow(
     onHistory: () -> Unit,
     onGroups: () -> Unit,
     onToggleFavorite: () -> Unit,
+    showChannels: Boolean = true,
+    showHistory: Boolean = true,
+    showGroups: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -5044,23 +5080,27 @@ private fun PlayerOverlayIconRow(
             contentDescription = "PiP",
             onClick = onPip,
         )
-        PlayerIconButton(
-            iconRes = R.drawable.ic_playlist,
-            contentDescription = channelsLabel,
-            onClick = onChannels,
-        )
-        if (isLive) {
+        if (showChannels) {
+            PlayerIconButton(
+                iconRes = R.drawable.ic_playlist,
+                contentDescription = channelsLabel,
+                onClick = onChannels,
+            )
+        }
+        if (isLive && showHistory) {
             PlayerIconButton(
                 iconRes = R.drawable.ic_history,
                 contentDescription = stringResource(R.string.im_menu_history),
                 onClick = onHistory,
             )
         }
-        PlayerIconButton(
-            iconRes = R.drawable.ic_group_add,
-            contentDescription = stringResource(R.string.im_player_add_to_group),
-            onClick = onGroups,
-        )
+        if (showGroups) {
+            PlayerIconButton(
+                iconRes = R.drawable.ic_group_add,
+                contentDescription = stringResource(R.string.im_player_add_to_group),
+                onClick = onGroups,
+            )
+        }
         PlayerIconButton(
             iconRes = if (isFavorite) R.drawable.ic_star_menu else R.drawable.ic_star_outline_im,
             contentDescription = stringResource(R.string.im_menu_favorites),

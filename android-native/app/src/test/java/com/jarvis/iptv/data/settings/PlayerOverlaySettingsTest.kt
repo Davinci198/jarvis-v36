@@ -222,6 +222,104 @@ class PlayerOverlaySettingsTest {
     }
 
     @Test
+    fun osdStartMenuOnlyOpensAvailableAndVisibleMenus() {
+        assertEquals(
+            PlayerOsdStartMenu.CONTROLS,
+            PlayerOsdStartMenu.CONTROLS.resolve(
+                channelsMenuVisible = true,
+                recentMenuVisible = true,
+                live = true,
+                hasChannelsOrEpisodes = true,
+                hasRecent = true,
+            ),
+        )
+        assertEquals(
+            PlayerOsdStartMenu.CHANNEL_LIST,
+            PlayerOsdStartMenu.CHANNEL_LIST.resolve(
+                channelsMenuVisible = true,
+                recentMenuVisible = true,
+                live = true,
+                hasChannelsOrEpisodes = true,
+                hasRecent = true,
+            ),
+        )
+        assertEquals(
+            PlayerOsdStartMenu.CONTROLS,
+            PlayerOsdStartMenu.CHANNEL_LIST.resolve(
+                channelsMenuVisible = false,
+                recentMenuVisible = true,
+                live = true,
+                hasChannelsOrEpisodes = true,
+                hasRecent = true,
+            ),
+        )
+        assertEquals(
+            PlayerOsdStartMenu.CONTROLS,
+            PlayerOsdStartMenu.CHANNEL_LIST.resolve(
+                channelsMenuVisible = true,
+                recentMenuVisible = true,
+                live = true,
+                hasChannelsOrEpisodes = false,
+                hasRecent = true,
+            ),
+        )
+        assertEquals(
+            PlayerOsdStartMenu.RECENT_CHANNELS,
+            PlayerOsdStartMenu.RECENT_CHANNELS.resolve(
+                channelsMenuVisible = true,
+                recentMenuVisible = true,
+                live = true,
+                hasChannelsOrEpisodes = false,
+                hasRecent = true,
+            ),
+        )
+        assertEquals(
+            PlayerOsdStartMenu.CONTROLS,
+            PlayerOsdStartMenu.RECENT_CHANNELS.resolve(
+                channelsMenuVisible = true,
+                recentMenuVisible = false,
+                live = true,
+                hasChannelsOrEpisodes = true,
+                hasRecent = true,
+            ),
+        )
+        assertEquals(
+            PlayerOsdStartMenu.CONTROLS,
+            PlayerOsdStartMenu.RECENT_CHANNELS.resolve(
+                channelsMenuVisible = true,
+                recentMenuVisible = true,
+                live = false,
+                hasChannelsOrEpisodes = true,
+                hasRecent = true,
+            ),
+        )
+        assertEquals(
+            PlayerOsdStartMenu.CONTROLS,
+            PlayerOsdStartMenu.RECENT_CHANNELS.resolve(
+                channelsMenuVisible = true,
+                recentMenuVisible = true,
+                live = true,
+                hasChannelsOrEpisodes = true,
+                hasRecent = false,
+            ),
+        )
+    }
+
+    @Test
+    fun hudDurationOffersSecondsAndKeepsSixSecondDefault() {
+        assertEquals(PlayerHudDuration.SIX_SECONDS, PlayerHudDuration.DEFAULT)
+        assertEquals(6_000L, PlayerHudDuration.DEFAULT.durationMs)
+        assertEquals(
+            listOf(3, 6, 10, 15, 30),
+            PlayerHudDuration.entries.map { it.seconds },
+        )
+        assertEquals(
+            listOf(3_000L, 6_000L, 10_000L, 15_000L, 30_000L),
+            PlayerHudDuration.entries.map { it.durationMs },
+        )
+    }
+
+    @Test
     fun appSettingsExposeNewPlayerDefaults() {
         val defaults = AppSettings()
         assertEquals(10_000, defaults.seekBackStepMs)
@@ -232,6 +330,11 @@ class PlayerOverlaySettingsTest {
         assertEquals(ChannelTransition.BLACK_SCREEN, defaults.channelTransition)
         assertEquals(PlayerLoadingIndicator.BUFFERING_ONLY, defaults.loadingIndicator)
         assertEquals(ProgramIndicator.DEFAULT, defaults.programIndicator)
+        assertEquals(PlayerOsdStartMenu.CONTROLS, defaults.osdStartMenu)
+        assertEquals(PlayerHudDuration.DEFAULT, defaults.hudDuration)
+        assertTrue(defaults.osdShowChannels)
+        assertTrue(defaults.osdShowRecent)
+        assertTrue(defaults.osdShowGroups)
     }
 
     @Test
@@ -250,5 +353,10 @@ class PlayerOverlaySettingsTest {
         assertEquals(ChannelTransition.BLACK_SCREEN, legacy.channelTransition)
         assertEquals(PlayerLoadingIndicator.BUFFERING_ONLY, legacy.loadingIndicator)
         assertEquals(ProgramIndicator.DEFAULT, legacy.programIndicator)
+        assertEquals(PlayerOsdStartMenu.CONTROLS, legacy.osdStartMenu)
+        assertEquals(PlayerHudDuration.DEFAULT, legacy.hudDuration)
+        assertTrue(legacy.osdShowChannels)
+        assertTrue(legacy.osdShowRecent)
+        assertTrue(legacy.osdShowGroups)
     }
 }
