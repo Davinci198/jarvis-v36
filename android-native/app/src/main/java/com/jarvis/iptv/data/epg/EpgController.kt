@@ -148,7 +148,7 @@ class EpgController(
                 if (programs.isEmpty()) continue
                 merged[channelId] = mergePrograms(
                     existing = merged[channelId].orEmpty(),
-                    incoming = programs,
+                    incoming = programs.filter { it.endMs > now },
                     now = now,
                 )
             }
@@ -611,7 +611,9 @@ class EpgController(
         incoming: List<EpgProgram>,
         now: Long,
     ): List<EpgProgram> =
-        (existing.filter { it.endMs > now } + incoming.filter { it.endMs > now })
+        // Keep incoming entries as returned by the remote; callers already filtered
+        // them against the request time and clock skew must not drop fresh programs.
+        (existing.filter { it.endMs > now } + incoming)
             .associateBy { it.startMs to it.title }
             .values
             .sortedBy { it.startMs }
