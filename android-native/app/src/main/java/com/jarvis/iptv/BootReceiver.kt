@@ -9,8 +9,8 @@ import com.jarvis.iptv.util.JarvisLog
 
 /** Starts MainActivity after boot when the user enabled "Start on boot" in Settings. */
 class BootReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent?) {
-        val action = intent?.action
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action
         if (!BootAutostart.handlesAction(action)) return
         val enabled = runCatching {
             SharedPrefsAppSettingsStore(context).load().autoStartOnBoot

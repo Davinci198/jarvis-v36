@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,8 +39,49 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.jarvis.iptv.R
+import com.jarvis.iptv.data.settings.PlayerExitGuard
 import com.jarvis.iptv.ui.im.ImColors
 import com.jarvis.iptv.ui.im.ImDimens
+import kotlinx.coroutines.delay
+
+/** Double-back hint pill + optional confirm dialog, hosted inside the player root Box. */
+@Composable
+internal fun BoxScope.PlayerExitOverlays(
+    hintVisible: Boolean,
+    hintTick: Int,
+    confirmOpen: Boolean,
+    onHintTimeout: () -> Unit,
+    onStay: () -> Unit,
+    onExit: () -> Unit,
+) {
+    LaunchedEffect(hintTick) {
+        if (hintTick <= 0) return@LaunchedEffect
+        delay(PlayerExitGuard.DOUBLE_BACK_WINDOW_MS)
+        onHintTimeout()
+    }
+    if (hintVisible) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 96.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(ImColors.Dialog)
+                .border(1.dp, ImColors.Accent, RoundedCornerShape(14.dp))
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.player_exit_double_back_hint),
+                color = ImColors.Text,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+    if (confirmOpen) {
+        PlayerExitConfirmDialog(onStay = onStay, onExit = onExit)
+    }
+}
 
 /** Confirmation dialog used when Exit validation is set to Confirm. Default focus stays safely. */
 @Composable
