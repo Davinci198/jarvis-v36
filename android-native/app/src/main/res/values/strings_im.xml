@@ -445,4 +445,6 @@
     <string name="im_remote_action_program_info">Program info</string>
     <string name="im_remote_action_back_context">Back / hide controls</string>
     <string name="im_remote_action_close_player">Exit player</string>
+    <string name="im_player_recent_channels">Recent channels</string>
+    <string name="im_player_recent_channels_desc">Maximum number of recent live channels shown in the player history panel.</string>
 </resources>

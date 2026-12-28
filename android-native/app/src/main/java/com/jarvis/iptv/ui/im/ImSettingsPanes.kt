@@ -59,6 +59,7 @@ import com.jarvis.iptv.data.settings.PlayerClockVisibility
 import com.jarvis.iptv.data.settings.PlayerLoadingIndicator
 import com.jarvis.iptv.data.settings.PlayerSeekSteps
 import com.jarvis.iptv.data.settings.ProgramIndicator
+import com.jarvis.iptv.data.settings.RecentChannels
 import com.jarvis.iptv.data.settings.UserAgentPreset
 import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisUiState
@@ -329,6 +330,34 @@ internal fun ImPlaybackSettingsPane(
                             primary = selected,
                             height = 40.dp,
                             contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "player_recent_channels") {
+            PaneCard {
+                SettingLabel(stringResource(R.string.im_player_recent_channels))
+                Text(
+                    text = stringResource(R.string.im_player_recent_channels_desc),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RecentChannels.LIMIT_CHOICES.forEach { value ->
+                        val selected = RecentChannels.normalize(settings.recentChannelsLimit) == value
+                        ImNativeButton(
+                            label = value.toString(),
+                            onClick = { viewModel.updateSettings { it.copy(recentChannelsLimit = value) } },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             modifier = Modifier.weight(1f),
                         )
                     }

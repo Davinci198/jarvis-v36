@@ -1177,6 +1177,11 @@ class JarvisViewModel(
         repo.clearHistory()
     }
 
+    fun removeFromHistory(channelId: String) {
+        JarvisLog.i("UI removeFromHistory id=$channelId")
+        repo.removeFromHistory(channelId)
+    }
+
     fun playbackPosition(channelId: String): Long = repo.playbackPosition(channelId)
 
     fun savePlaybackPosition(channelId: String, positionMs: Long) {

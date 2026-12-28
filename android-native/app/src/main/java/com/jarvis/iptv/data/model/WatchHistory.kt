@@ -29,4 +29,12 @@ object WatchHistory {
         existing: List<WatchHistoryEntry>,
         listId: String?,
     ): List<WatchHistoryEntry> = existing.filter { it.listId == listId }
+
+    fun remove(
+        existing: List<WatchHistoryEntry>,
+        channelId: String,
+        listId: String?,
+    ): List<WatchHistoryEntry> = existing.filterNot {
+        it.channelId == channelId && it.listId == listId
+    }
 }

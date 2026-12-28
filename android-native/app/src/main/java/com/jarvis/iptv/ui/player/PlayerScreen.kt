@@ -123,9 +123,11 @@ import com.jarvis.iptv.data.settings.PlayerClockVisibility
 import com.jarvis.iptv.data.settings.PlayerLoadingIndicator
 import com.jarvis.iptv.data.settings.PlayerSeekSteps
 import com.jarvis.iptv.data.settings.ProgramIndicator
+import com.jarvis.iptv.data.settings.RecentChannels
 import com.jarvis.iptv.data.settings.RemoteAction
 import com.jarvis.iptv.data.settings.RemoteControl
 import com.jarvis.iptv.data.settings.RemoteKey
+import com.jarvis.iptv.data.settings.SleepTimer
 import com.jarvis.iptv.data.settings.UserAgentConfig
 import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisViewModel
@@ -278,8 +280,22 @@ fun PlayerScreen(
     var streamState by remember(channel) { mutableStateOf<StreamState>(StreamState.Resolving) }
     var previousTarget by remember { mutableStateOf<PlaybackTarget?>(null) }
     var transitionFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var sleepTimerMinutes by remember { mutableIntStateOf(0) }
+    var sleepTimerEndAtMs by remember { mutableLongStateOf(0L) }
     val streamUnavailableFallback = stringResource(R.string.player_stream_unavailable_fallback)
 
+    LaunchedEffect(sleepTimerEndAtMs) {
+        val endAt = sleepTimerEndAtMs
+        if (endAt <= 0L) return@LaunchedEffect
+        val remaining = endAt - System.currentTimeMillis()
+        if (remaining > 0L) delay(remaining)
+        if (sleepTimerEndAtMs == endAt) {
+            sleepTimerMinutes = 0
+            sleepTimerEndAtMs = 0L
+            JarvisLog.i("PLAYER sleep timer expired")
+            onBack()
+        }
+    }
 
     BackHandler {
         JarvisLog.i("UI player back id=${channel.id}")
@@ -334,6 +350,13 @@ fun PlayerScreen(
                 streamHeaders = state.headers,
                 onBack = onBack,
                 onOpenChannelMenu = onOpenChannelMenu,
+                sleepTimerMinutes = sleepTimerMinutes,
+                sleepTimerEndAtMs = sleepTimerEndAtMs,
+                onSleepTimerChange = { minutes ->
+                    sleepTimerMinutes = minutes
+                    sleepTimerEndAtMs = SleepTimer.deadlineFrom(System.currentTimeMillis(), minutes)
+                    JarvisLog.i("PLAYER sleep timer minutes=$minutes")
+                },
                 previousTarget = previousTarget,
                 onPreviousTargetChange = { previousTarget = it },
                 transitionFrame = transitionFrame,
@@ -450,6 +473,9 @@ private fun PlayerContent(
     streamHeaders: Map<String, String>,
     onBack: () -> Unit,
     onOpenChannelMenu: (Channel, String, Boolean) -> Unit,
+    sleepTimerMinutes: Int,
+    sleepTimerEndAtMs: Long,
+    onSleepTimerChange: (Int) -> Unit,
     previousTarget: PlaybackTarget?,
     onPreviousTargetChange: (PlaybackTarget?) -> Unit,
     transitionFrame: Bitmap? = null,
@@ -579,16 +605,25 @@ private fun PlayerContent(
     var pickerProgramIndex by remember { mutableIntStateOf(0) }
     val pickerCenterHold = remember { ImCenterHold() }
     var historyIndex by remember { mutableIntStateOf(0) }
+    var historyFooterIndex by remember { mutableIntStateOf(-1) }
+    var sleepTimerDialogOpen by remember { mutableStateOf(false) }
     var showChannelBanner by remember { mutableStateOf(true) }
     var showInfoBanner by remember { mutableStateOf(false) }
     var bannerRequest by remember { mutableIntStateOf(0) }
     var interactionTick by remember { mutableStateOf(0) }
     val pickerListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
-    val historyChannels = remember(uiState.source.history, uiState.source.channels, hiddenChannelIds) {
+    val recentChannelsLimit = RecentChannels.normalize(settings.recentChannelsLimit)
+    val historyChannels = remember(
+        uiState.source.history,
+        uiState.source.channels,
+        hiddenChannelIds,
+        recentChannelsLimit,
+    ) {
         ChannelHistory.recentLive(
             uiState.source.history,
             uiState.source.channels,
+            limit = recentChannelsLimit,
             hidden = hiddenChannelIds,
         )
     }
@@ -1197,6 +1232,14 @@ private fun PlayerContent(
             historyListState.scrollToItem(target)
         }
     }
+    LaunchedEffect(historyListOpen, historyChannels.size) {
+        if (historyChannels.isEmpty()) {
+            historyIndex = 0
+            historyFooterIndex = -1
+        } else if (historyIndex > historyChannels.lastIndex) {
+            historyIndex = historyChannels.lastIndex
+        }
+    }
     LaunchedEffect(channel.id) {
         if (channel.kind == ChannelKind.LIVE) viewModel.ensureEpg(channel)
     }
@@ -1434,6 +1477,7 @@ private fun PlayerContent(
         if (channel.kind != ChannelKind.LIVE) return
         val currentIndex = historyChannels.indexOfFirst { it.id == channel.id }
         historyIndex = if (currentIndex >= 0) currentIndex else 0
+        historyFooterIndex = -1
         channelListOpen = false
         controlsVisible = false
         seekHudVisible = false
@@ -1445,7 +1489,14 @@ private fun PlayerContent(
     fun closeHistoryList() {
         if (!historyListOpen) return
         historyListOpen = false
+        historyFooterIndex = -1
         JarvisLog.i("PLAYER history close")
+    }
+
+    fun removeSelectedHistoryChannel() {
+        val entry = historyChannels.getOrNull(historyIndex) ?: return
+        JarvisLog.i("PLAYER history remove id=${entry.id}")
+        viewModel.removeFromHistory(entry.id)
     }
 
     fun selectTarget(target: PlaybackTarget) {
@@ -2144,36 +2195,62 @@ private fun PlayerContent(
 
                 if (!isInPip && isFullscreen && historyListOpen) {
                     if (action == KeyEvent.ACTION_DOWN) {
-                        when {
-                            isUp -> {
-                                if (historyChannels.isNotEmpty()) {
-                                    historyIndex = PlayerChannels.stepIndex(
-                                        historyIndex,
-                                        -1,
-                                        historyChannels.size,
-                                    )
-                                }
-                            }
+                        if (historyFooterIndex >= 0) {
+                            when {
+                                isUp -> historyFooterIndex = -1
 
-                            isDown -> {
-                                if (historyChannels.isNotEmpty()) {
-                                    historyIndex = PlayerChannels.stepIndex(
-                                        historyIndex,
-                                        1,
-                                        historyChannels.size,
-                                    )
-                                }
-                            }
+                                isLeft -> historyFooterIndex = 0
 
-                            isCenterKey -> {
-                                if (native.repeatCount == 0) {
-                                    historyChannels.getOrNull(historyIndex)?.let { entry ->
-                                        selectTarget(PlaybackTarget(activeProviderListId, entry))
+                                isRight -> historyFooterIndex = 1
+
+                                isCenterKey -> {
+                                    if (native.repeatCount == 0) {
+                                        if (historyFooterIndex == 0) {
+                                            removeSelectedHistoryChannel()
+                                        } else {
+                                            JarvisLog.i("PLAYER history clear")
+                                            viewModel.clearHistory()
+                                            historyFooterIndex = -1
+                                        }
                                     }
                                 }
                             }
+                        } else {
+                            when {
+                                isUp -> {
+                                    if (historyChannels.isNotEmpty()) {
+                                        historyIndex = PlayerChannels.stepIndex(
+                                            historyIndex,
+                                            -1,
+                                            historyChannels.size,
+                                        )
+                                    }
+                                }
 
-                            isLeft || isRight -> closeHistoryList()
+                                isDown -> {
+                                    if (historyChannels.isNotEmpty()) {
+                                        if (historyIndex >= historyChannels.lastIndex) {
+                                            historyFooterIndex = 0
+                                        } else {
+                                            historyIndex = PlayerChannels.stepIndex(
+                                                historyIndex,
+                                                1,
+                                                historyChannels.size,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                isCenterKey -> {
+                                    if (native.repeatCount == 0) {
+                                        historyChannels.getOrNull(historyIndex)?.let { entry ->
+                                            selectTarget(PlaybackTarget(activeProviderListId, entry))
+                                        }
+                                    }
+                                }
+
+                                isLeft || isRight -> closeHistoryList()
+                            }
                         }
                     } else if (action == KeyEvent.ACTION_UP && isBackKey) {
                         closeHistoryList()
@@ -2642,6 +2719,11 @@ private fun PlayerContent(
                         )
                     }
                     Spacer(Modifier.width(10.dp))
+                    SleepTimerButton(
+                        endAtMs = sleepTimerEndAtMs,
+                        onClick = { sleepTimerDialogOpen = true },
+                    )
+                    Spacer(Modifier.width(8.dp))
                     HudButton(
                         label = if (isFavorite) "★" else "☆",
                         onClick = { viewModel.toggleFavorite(channel.id) },
@@ -3068,6 +3150,13 @@ private fun PlayerContent(
                     currentChannelId = channel.id,
                     listState = historyListState,
                     onSelect = { selectTarget(PlaybackTarget(activeProviderListId, it)) },
+                    onRemoveSelected = { removeSelectedHistoryChannel() },
+                    onClearAll = {
+                        JarvisLog.i("PLAYER history clear")
+                        viewModel.clearHistory()
+                        historyFooterIndex = -1
+                    },
+                    footerIndex = historyFooterIndex,
                     modifier = Modifier.align(Alignment.CenterEnd),
                 )
             }
@@ -3112,6 +3201,11 @@ private fun PlayerContent(
                         PlayerClockPill(transparency = settings.clockTransparency)
                         Spacer(modifier = Modifier.width(8.dp))
                     }
+                    SleepTimerButton(
+                        endAtMs = sleepTimerEndAtMs,
+                        onClick = { sleepTimerDialogOpen = true },
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     HudButton(
                         label = if (isFavorite) "★ FAV" else "☆ FAV",
                         onClick = { viewModel.toggleFavorite(channel.id) },
@@ -3314,6 +3408,14 @@ private fun PlayerContent(
                 }
             }
         }
+        if (!isInPip && sleepTimerEndAtMs > 0L) {
+            SleepTimerWarning(
+                endAtMs = sleepTimerEndAtMs,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 72.dp),
+            )
+        }
         if (zapDigits.isNotEmpty()) {
             Text(
                 text = stringResource(R.string.player_zap_number, zapDigits),
@@ -3387,6 +3489,17 @@ private fun PlayerContent(
                     )
                 }
             }
+        }
+        if (sleepTimerDialogOpen) {
+            PlayerSleepTimerDialog(
+                activeMinutes = sleepTimerMinutes,
+                remainingMs = SleepTimer.remainingMs(sleepTimerEndAtMs, System.currentTimeMillis()),
+                onSelectMinutes = { minutes ->
+                    sleepTimerDialogOpen = false
+                    onSleepTimerChange(minutes)
+                },
+                onDismiss = { sleepTimerDialogOpen = false },
+            )
         }
         if (subtitleDialogOpen) {
             val embeddedChoices = textTracks.filterNot { it.external }
@@ -4574,6 +4687,62 @@ private fun ResumePromptButton(
             maxLines = 1,
         )
     }
+}
+
+@Composable
+private fun SleepTimerButton(
+    endAtMs: Long,
+    onClick: () -> Unit,
+) {
+    val remaining = rememberSleepRemaining(endAtMs)
+    val active = endAtMs > 0L && remaining > 0L
+    val label = if (active) {
+        stringResource(R.string.player_sleep_active, SleepTimer.hudMinutes(remaining))
+    } else {
+        stringResource(R.string.player_sleep)
+    }
+    HudButton(
+        label = label,
+        onClick = onClick,
+        compact = true,
+        accentColor = if (active) ImColors.Amber else ImColors.Text,
+    )
+}
+
+@Composable
+private fun SleepTimerWarning(
+    endAtMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val remaining = rememberSleepRemaining(endAtMs)
+    if (remaining <= 0L || remaining > SleepTimer.WARNING_MS) return
+    Text(
+        text = stringResource(R.string.player_sleep_warning, SleepTimer.warningSeconds(remaining)),
+        color = ImColors.Bg,
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(ImColors.Amber)
+            .border(1.dp, ImColors.Text.copy(alpha = 0.5f), RoundedCornerShape(50))
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun rememberSleepRemaining(endAtMs: Long): Long {
+    var nowMs by remember(endAtMs) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(endAtMs) {
+        if (endAtMs <= 0L) return@LaunchedEffect
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            val remaining = endAtMs - nowMs
+            if (remaining <= 0L) break
+            delay(minOf(remaining, 1_000L))
+        }
+    }
+    return SleepTimer.remainingMs(endAtMs, nowMs)
 }
 
 @Composable

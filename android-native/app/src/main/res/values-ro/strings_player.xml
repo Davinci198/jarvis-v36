@@ -55,7 +55,7 @@
     <string name="player_buffering_stream">SE ÎNCARCĂ STREAMUL...</string>
     <string name="player_history_title">ISTORIC CANALE</string>
     <string name="player_history_empty_hint">Canalele redate recent apar aici · ←/→/Back închide</string>
-    <string name="player_history_hint">%1$d canale recente · ↑↓ selectează · OK redă · ←/→/Back închide</string>
+    <string name="player_history_hint">%1$d canale recente · ↑↓ selectează · OK redă · ↓ = ștergere · BACK închide</string>
     <string name="player_history_empty">NICIUN CANAL ÎN ISTORIC</string>
     <string name="player_now_playing">▶ ACUM</string>
     <string name="player_choose_player">Alege player</string>
@@ -79,4 +79,14 @@
     <string name="player_archive_day_yesterday">Ieri</string>
     <string name="player_archive_day_ago">Acum %1$d zile</string>
     <string name="player_archive_play">▶ REDĂ</string>
+    <string name="player_history_remove">Șterge canalul</string>
+    <string name="player_history_clear_all">Golește tot</string>
+    <string name="player_sleep">Somn</string>
+    <string name="player_sleep_active">Somn %1$dm</string>
+    <string name="player_sleep_title">Somn</string>
+    <string name="player_sleep_hint">Playerul se închide automat când expiră temporizatorul.</string>
+    <string name="player_sleep_active_remaining">Activ · mai sunt %1$s</string>
+    <string name="player_sleep_off">Oprit</string>
+    <string name="player_sleep_minutes">%1$d min</string>
+    <string name="player_sleep_warning">Somn: playerul se închide în %1$d s</string>
 </resources>
