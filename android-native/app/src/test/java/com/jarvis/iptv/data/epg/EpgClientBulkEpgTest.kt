@@ -61,8 +61,8 @@ class EpgClientBulkEpgTest {
         val client = EpgClient()
 
         val result = client.fetchStalkerBulkEpg(
-            portal = "$base/c/",
-            mac = "00-1a-79-aa-bb-cc",
+            portalRaw = "$base/c/",
+            macRaw = "00-1a-79-aa-bb-cc",
             nowMs = nowMs,
             periodHours = 72,
         )
