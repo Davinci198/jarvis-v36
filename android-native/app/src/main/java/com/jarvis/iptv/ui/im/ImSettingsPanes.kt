@@ -57,7 +57,9 @@ import com.jarvis.iptv.data.settings.ParentalControl
 import com.jarvis.iptv.data.settings.PlayerClockPosition
 import com.jarvis.iptv.data.settings.PlayerClockTransparency
 import com.jarvis.iptv.data.settings.PlayerClockVisibility
+import com.jarvis.iptv.data.settings.PlayerHudDuration
 import com.jarvis.iptv.data.settings.PlayerLoadingIndicator
+import com.jarvis.iptv.data.settings.PlayerOsdStartMenu
 import com.jarvis.iptv.data.settings.PlayerSeekSteps
 import com.jarvis.iptv.data.settings.ProgramIndicator
 import com.jarvis.iptv.data.settings.RecentChannels
@@ -276,6 +278,66 @@ internal fun ImPlaybackSettingsPane(
         item(key = "player_osd") {
             PaneCard {
                 SettingLabel(stringResource(R.string.im_player_osd))
+                ClockCaption(stringResource(R.string.im_player_osd_start))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlayerOsdStartMenu.entries.forEach { option ->
+                        val selected = settings.osdStartMenu == option
+                        ImNativeButton(
+                            label = osdStartMenuLabel(option),
+                            onClick = { viewModel.updateSettings { it.copy(osdStartMenu = option) } },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                ClockCaption(stringResource(R.string.im_player_hud_duration))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlayerHudDuration.entries.forEach { option ->
+                        val selected = settings.hudDuration == option
+                        ImNativeButton(
+                            label = stringResource(R.string.im_player_hud_seconds, option.seconds),
+                            onClick = { viewModel.updateSettings { it.copy(hudDuration = option) } },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 2.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                ClockCaption(stringResource(R.string.im_player_osd_visible_menus))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OsdVisibilityButton(
+                        label = stringResource(R.string.im_player_osd_channels),
+                        visible = settings.osdShowChannels,
+                        onToggle = { viewModel.updateSettings { it.copy(osdShowChannels = !it.osdShowChannels) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                    OsdVisibilityButton(
+                        label = stringResource(R.string.im_player_osd_recent),
+                        visible = settings.osdShowRecent,
+                        onToggle = { viewModel.updateSettings { it.copy(osdShowRecent = !it.osdShowRecent) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                    OsdVisibilityButton(
+                        label = stringResource(R.string.im_player_osd_groups),
+                        visible = settings.osdShowGroups,
+                        onToggle = { viewModel.updateSettings { it.copy(osdShowGroups = !it.osdShowGroups) } },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 ClockCaption(stringResource(R.string.im_player_channel_transition))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -864,6 +926,33 @@ private fun programIndicatorLabel(option: ProgramIndicator): String = stringReso
         ProgramIndicator.FULL -> R.string.im_player_program_full
     }
 )
+
+@Composable
+private fun osdStartMenuLabel(option: PlayerOsdStartMenu): String = stringResource(
+    when (option) {
+        PlayerOsdStartMenu.CONTROLS -> R.string.im_player_osd_start_controls
+        PlayerOsdStartMenu.CHANNEL_LIST -> R.string.im_player_osd_start_channels
+        PlayerOsdStartMenu.RECENT_CHANNELS -> R.string.im_player_osd_start_recent
+    }
+)
+
+@Composable
+private fun OsdVisibilityButton(
+    label: String,
+    visible: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ImNativeButton(
+        label = label,
+        onClick = onToggle,
+        selected = visible,
+        primary = visible,
+        height = 40.dp,
+        contentPadding = PaddingValues(horizontal = 4.dp),
+        modifier = modifier,
+    )
+}
 
 private enum class PinStep {
     ENABLE, VERIFY_CHANGE, NEW_CHANGE, VERIFY_DISABLE,

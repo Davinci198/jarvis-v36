@@ -115,6 +115,45 @@ enum class ProgramIndicator {
         get() = if (isFull) 6_000L else 4_000L
 }
 
+@Serializable
+enum class PlayerOsdStartMenu {
+    CONTROLS,
+    CHANNEL_LIST,
+    RECENT_CHANNELS;
+
+    /**
+     * Picks the menu opened by a short OK press. Any unavailable or hidden
+     * choice falls back to the playback controls, preserving the default flow.
+     */
+    fun resolve(
+        channelsMenuVisible: Boolean,
+        recentMenuVisible: Boolean,
+        live: Boolean,
+        hasChannelsOrEpisodes: Boolean,
+        hasRecent: Boolean,
+    ): PlayerOsdStartMenu = when (this) {
+        CONTROLS -> CONTROLS
+        CHANNEL_LIST -> if (channelsMenuVisible && hasChannelsOrEpisodes) CHANNEL_LIST else CONTROLS
+        RECENT_CHANNELS -> if (recentMenuVisible && live && hasRecent) RECENT_CHANNELS else CONTROLS
+    }
+}
+
+@Serializable
+enum class PlayerHudDuration(val durationMs: Long) {
+    THREE_SECONDS(3_000L),
+    SIX_SECONDS(6_000L),
+    TEN_SECONDS(10_000L),
+    FIFTEEN_SECONDS(15_000L),
+    THIRTY_SECONDS(30_000L);
+
+    val seconds: Int
+        get() = (durationMs / 1_000L).toInt()
+
+    companion object {
+        val DEFAULT = SIX_SECONDS
+    }
+}
+
 object PlayerSeekSteps {
     val CHOICES_MS = listOf(10_000, 20_000, 30_000, 60_000)
     const val DEFAULT_MS = 10_000

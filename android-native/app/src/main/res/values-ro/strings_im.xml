@@ -387,6 +387,16 @@
     <string name="im_player_clock_transparency_medium">Medie</string>
     <string name="im_player_clock_transparency_high">Mare</string>
     <string name="im_player_osd">Afișare pe ecran</string>
+    <string name="im_player_osd_start">OK scurt deschide</string>
+    <string name="im_player_osd_start_controls">Controale redare</string>
+    <string name="im_player_osd_start_channels">Canale</string>
+    <string name="im_player_osd_start_recent">Canale recente</string>
+    <string name="im_player_hud_duration">Durată afișare HUD</string>
+    <string name="im_player_hud_seconds">%1$d s</string>
+    <string name="im_player_osd_visible_menus">Meniuri vizibile</string>
+    <string name="im_player_osd_channels">Canale</string>
+    <string name="im_player_osd_recent">Recente</string>
+    <string name="im_player_osd_groups">Grupuri</string>
     <string name="im_player_channel_transition">Tranziție canal</string>
     <string name="im_player_transition_black">Ecran negru</string>
     <string name="im_player_transition_keep">Păstrează imaginea</string>

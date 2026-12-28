@@ -387,6 +387,16 @@
     <string name="im_player_clock_transparency_medium">Medium</string>
     <string name="im_player_clock_transparency_high">High</string>
     <string name="im_player_osd">On-screen display</string>
+    <string name="im_player_osd_start">Short OK opens</string>
+    <string name="im_player_osd_start_controls">Playback controls</string>
+    <string name="im_player_osd_start_channels">Channels</string>
+    <string name="im_player_osd_start_recent">Recent channels</string>
+    <string name="im_player_hud_duration">HUD duration</string>
+    <string name="im_player_hud_seconds">%1$d s</string>
+    <string name="im_player_osd_visible_menus">Visible menus</string>
+    <string name="im_player_osd_channels">Channels</string>
+    <string name="im_player_osd_recent">Recent</string>
+    <string name="im_player_osd_groups">Groups</string>
     <string name="im_player_channel_transition">Channel transition</string>
     <string name="im_player_transition_black">Black screen</string>
     <string name="im_player_transition_keep">Keep picture</string>
