@@ -59,6 +59,7 @@
     "expo-router/semver": "7.8.6",
     "**/@expo/cli/minimatch": "11.0.19",
     "**/@expo/fingerprint/minimatch": "11.0.19",
+    "node-forge": "1.5.0",
     "plist": "5.0.1"
   },
   "private": true
