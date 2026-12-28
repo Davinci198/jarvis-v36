@@ -108,7 +108,7 @@ class WatchHistoryTest {
 
         val removedA = WatchHistory.remove(history, "same", listId = "A")
         assertEquals(
-            listOf("other" to "A", "same" to "B"),
+            listOf("same" to "B", "other" to "A"),
             removedA.map { it.channelId to it.listId },
         )
         assertEquals(removedA, WatchHistory.remove(removedA, "missing", listId = "A"))
