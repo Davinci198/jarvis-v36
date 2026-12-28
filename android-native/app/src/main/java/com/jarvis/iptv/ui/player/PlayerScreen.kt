@@ -1786,6 +1786,7 @@ private fun PlayerContent(
 
     fun triggerOkShort() {
         interactionTick += 1
+        if (controlsVisible) return
         if (seekHudVisible) {
             controlsVisible = true
         } else if (isResumable) {
@@ -2233,7 +2234,7 @@ private fun PlayerContent(
                 if (isBackKey) {
                     val backAction = RemoteControl.actionFor(settings.remoteKeyMap, RemoteKey.BACK)
                     if (!isInPip && isFullscreen && backAction != RemoteAction.BACK_CONTEXT) {
-                        if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                        if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
                             performRemoteAction(backAction, keyCode)
                         }
                         return@onPreviewKeyEvent true
@@ -2303,7 +2304,11 @@ private fun PlayerContent(
                             }
 
                             else -> {
-                                if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                                if (remoteKey.isNavigation) {
+                                    if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
+                                        performRemoteAction(remoteAction, keyCode)
+                                    }
+                                } else if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
                                     performRemoteAction(remoteAction, keyCode)
                                 }
                                 return@onPreviewKeyEvent true
