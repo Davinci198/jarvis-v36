@@ -51,7 +51,14 @@ import com.jarvis.iptv.data.diagnostics.AndroidCodecDiagnostics
 import com.jarvis.iptv.data.diagnostics.CodecRow
 import com.jarvis.iptv.data.epg.EpgStatus
 import com.jarvis.iptv.data.settings.AppSettings
+import com.jarvis.iptv.data.settings.ChannelTransition
 import com.jarvis.iptv.data.settings.ParentalControl
+import com.jarvis.iptv.data.settings.PlayerClockPosition
+import com.jarvis.iptv.data.settings.PlayerClockTransparency
+import com.jarvis.iptv.data.settings.PlayerClockVisibility
+import com.jarvis.iptv.data.settings.PlayerLoadingIndicator
+import com.jarvis.iptv.data.settings.PlayerSeekSteps
+import com.jarvis.iptv.data.settings.ProgramIndicator
 import com.jarvis.iptv.data.settings.UserAgentPreset
 import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisUiState
@@ -169,6 +176,159 @@ internal fun ImPlaybackSettingsPane(
                             primary = settings.bufferMs == value,
                             height = 40.dp,
                             contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "player_seek_steps") {
+            PaneCard {
+                SettingLabel(stringResource(R.string.im_player_seek_back))
+                SeekStepOptions(
+                    selectedMs = settings.seekBackStepMs,
+                    onSelect = { step -> viewModel.updateSettings { it.copy(seekBackStepMs = step) } },
+                )
+                SettingLabel(stringResource(R.string.im_player_seek_forward))
+                SeekStepOptions(
+                    selectedMs = settings.seekForwardStepMs,
+                    onSelect = { step -> viewModel.updateSettings { it.copy(seekForwardStepMs = step) } },
+                )
+            }
+        }
+        item(key = "player_clock") {
+            PaneCard {
+                SettingLabel(stringResource(R.string.im_player_clock))
+                ClockCaption(stringResource(R.string.im_player_clock_visibility))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlayerClockVisibility.entries.forEach { option ->
+                        val selected = settings.clockVisibility == option
+                        ImNativeButton(
+                            label = clockVisibilityLabel(option),
+                            onClick = { viewModel.updateSettings { it.copy(clockVisibility = option) } },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                ClockCaption(stringResource(R.string.im_player_clock_position))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        PlayerClockPosition.DEFAULT,
+                        PlayerClockPosition.TOP_LEFT,
+                        PlayerClockPosition.TOP_RIGHT,
+                    ).forEach { option ->
+                        ClockPositionButton(
+                            option = option,
+                            selected = settings.clockPosition == option,
+                            onSelect = { viewModel.updateSettings { it.copy(clockPosition = option) } },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        PlayerClockPosition.BOTTOM_LEFT,
+                        PlayerClockPosition.BOTTOM_RIGHT,
+                    ).forEach { option ->
+                        ClockPositionButton(
+                            option = option,
+                            selected = settings.clockPosition == option,
+                            onSelect = { viewModel.updateSettings { it.copy(clockPosition = option) } },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                ClockCaption(stringResource(R.string.im_player_clock_transparency))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlayerClockTransparency.entries.forEach { option ->
+                        val selected = settings.clockTransparency == option
+                        ImNativeButton(
+                            label = clockTransparencyLabel(option),
+                            onClick = { viewModel.updateSettings { it.copy(clockTransparency = option) } },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "player_osd") {
+            PaneCard {
+                SettingLabel(stringResource(R.string.im_player_osd))
+                ClockCaption(stringResource(R.string.im_player_channel_transition))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ChannelTransition.entries.forEach { option ->
+                        val selected = settings.channelTransition == option
+                        ImNativeButton(
+                            label = stringResource(
+                                when (option) {
+                                    ChannelTransition.BLACK_SCREEN -> R.string.im_player_transition_black
+                                    ChannelTransition.KEEP_PICTURE -> R.string.im_player_transition_keep
+                                }
+                            ),
+                            onClick = { viewModel.updateSettings { it.copy(channelTransition = option) } },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                ClockCaption(stringResource(R.string.im_player_loading_symbol))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlayerLoadingIndicator.entries.forEach { option ->
+                        val selected = settings.loadingIndicator == option
+                        ImNativeButton(
+                            label = loadingIndicatorLabel(option),
+                            onClick = { viewModel.updateSettings { it.copy(loadingIndicator = option) } },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                ClockCaption(stringResource(R.string.im_player_program_indicator))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ProgramIndicator.entries.forEach { option ->
+                        val selected = settings.programIndicator == option
+                        ImNativeButton(
+                            label = programIndicatorLabel(option),
+                            onClick = { viewModel.updateSettings { it.copy(programIndicator = option) } },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 4.dp),
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -500,6 +660,108 @@ internal fun ImPlaybackSettingsPane(
         }
     }
 }
+
+@Composable
+private fun ClockCaption(text: String) {
+    Text(
+        text = text,
+        color = ImColors.TextDim,
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 12.sp,
+    )
+}
+
+@Composable
+private fun SeekStepOptions(
+    selectedMs: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val normalized = PlayerSeekSteps.normalize(selectedMs)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PlayerSeekSteps.CHOICES_MS.forEach { step ->
+            val selected = normalized == step
+            ImNativeButton(
+                label = if (step >= 60_000) {
+                    stringResource(R.string.im_player_seek_minute)
+                } else {
+                    "${step / 1_000} s"
+                },
+                onClick = { onSelect(step) },
+                selected = selected,
+                primary = selected,
+                height = 40.dp,
+                contentPadding = PaddingValues(horizontal = 4.dp),
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ClockPositionButton(
+    option: PlayerClockPosition,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ImNativeButton(
+        label = stringResource(
+            when (option) {
+                PlayerClockPosition.DEFAULT -> R.string.im_player_clock_position_default
+                PlayerClockPosition.TOP_LEFT -> R.string.im_player_clock_position_top_left
+                PlayerClockPosition.TOP_RIGHT -> R.string.im_player_clock_position_top_right
+                PlayerClockPosition.BOTTOM_LEFT -> R.string.im_player_clock_position_bottom_left
+                PlayerClockPosition.BOTTOM_RIGHT -> R.string.im_player_clock_position_bottom_right
+            }
+        ),
+        onClick = onSelect,
+        selected = selected,
+        primary = selected,
+        height = 40.dp,
+        contentPadding = PaddingValues(horizontal = 4.dp),
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun clockVisibilityLabel(option: PlayerClockVisibility): String = stringResource(
+    when (option) {
+        PlayerClockVisibility.DISABLED -> R.string.im_player_clock_disabled
+        PlayerClockVisibility.ON_ACTIVITY -> R.string.im_player_clock_on_activity
+        PlayerClockVisibility.ALWAYS -> R.string.im_player_clock_always
+    }
+)
+
+@Composable
+private fun clockTransparencyLabel(option: PlayerClockTransparency): String = stringResource(
+    when (option) {
+        PlayerClockTransparency.OFF -> R.string.im_player_clock_transparency_off
+        PlayerClockTransparency.LOW -> R.string.im_player_clock_transparency_low
+        PlayerClockTransparency.MEDIUM -> R.string.im_player_clock_transparency_medium
+        PlayerClockTransparency.HIGH -> R.string.im_player_clock_transparency_high
+    }
+)
+
+@Composable
+private fun loadingIndicatorLabel(option: PlayerLoadingIndicator): String = stringResource(
+    when (option) {
+        PlayerLoadingIndicator.DISABLED -> R.string.im_player_loading_disabled
+        PlayerLoadingIndicator.BUFFERING_ONLY -> R.string.im_player_loading_buffering
+        PlayerLoadingIndicator.ALWAYS -> R.string.im_player_loading_always
+    }
+)
+
+@Composable
+private fun programIndicatorLabel(option: ProgramIndicator): String = stringResource(
+    when (option) {
+        ProgramIndicator.DEFAULT -> R.string.im_player_program_default
+        ProgramIndicator.DISABLED -> R.string.im_player_program_disabled
+        ProgramIndicator.FULL -> R.string.im_player_program_full
+    }
+)
 
 private enum class PinStep {
     ENABLE, VERIFY_CHANGE, NEW_CHANGE, VERIFY_DISABLE,

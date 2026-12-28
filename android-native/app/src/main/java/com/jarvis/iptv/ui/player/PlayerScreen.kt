@@ -4,15 +4,18 @@ import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.util.Rational
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.LayoutInflater
+import android.view.TextureView
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -68,6 +71,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -112,6 +116,13 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.PlaybackTarget
 import com.jarvis.iptv.data.model.seasonsForEpisodes
+import com.jarvis.iptv.data.settings.ChannelTransition
+import com.jarvis.iptv.data.settings.PlayerClockPosition
+import com.jarvis.iptv.data.settings.PlayerClockTransparency
+import com.jarvis.iptv.data.settings.PlayerClockVisibility
+import com.jarvis.iptv.data.settings.PlayerLoadingIndicator
+import com.jarvis.iptv.data.settings.PlayerSeekSteps
+import com.jarvis.iptv.data.settings.ProgramIndicator
 import com.jarvis.iptv.data.settings.UserAgentConfig
 import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisViewModel
@@ -263,12 +274,17 @@ fun PlayerScreen(
     var attempt by remember(channel) { mutableStateOf(0) }
     var streamState by remember(channel) { mutableStateOf<StreamState>(StreamState.Resolving) }
     var previousTarget by remember { mutableStateOf<PlaybackTarget?>(null) }
+    var transitionFrame by remember { mutableStateOf<Bitmap?>(null) }
     val streamUnavailableFallback = stringResource(R.string.player_stream_unavailable_fallback)
 
 
     BackHandler {
         JarvisLog.i("UI player back id=${channel.id}")
         onBack()
+    }
+
+    LaunchedEffect(streamState) {
+        if (streamState is StreamState.Error) transitionFrame = null
     }
 
     LaunchedEffect(channel, attempt) {
@@ -290,30 +306,55 @@ fun PlayerScreen(
         }
     }
 
-    when (val state = streamState) {
-        StreamState.Resolving -> ResolvingScreen(onBack = onBack)
-        is StreamState.Error -> ResolveErrorScreen(
-            message = state.message,
-            onRetry = { attempt += 1 },
-            onBack = onBack,
-        )
-        is StreamState.Ready -> PlayerContent(
-            viewModel = viewModel,
-            channel = channel,
-            zapTargets = zapTargets.ifEmpty { listOf(PlaybackTarget(null, channel)) },
-            scopeCategoryId = scopeCategoryId,
-            streamUrl = state.url,
-            streamHeaders = state.headers,
-            onBack = onBack,
-            onOpenChannelMenu = onOpenChannelMenu,
-            previousTarget = previousTarget,
-            onPreviousTargetChange = { previousTarget = it },
-        )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        when (val state = streamState) {
+            StreamState.Resolving -> if (transitionFrame == null) {
+                ResolvingScreen(onBack = onBack)
+            }
+
+            is StreamState.Error -> ResolveErrorScreen(
+                message = state.message,
+                onRetry = { attempt += 1 },
+                onBack = onBack,
+            )
+
+            is StreamState.Ready -> PlayerContent(
+                viewModel = viewModel,
+                channel = channel,
+                zapTargets = zapTargets.ifEmpty { listOf(PlaybackTarget(null, channel)) },
+                scopeCategoryId = scopeCategoryId,
+                streamUrl = state.url,
+                streamHeaders = state.headers,
+                onBack = onBack,
+                onOpenChannelMenu = onOpenChannelMenu,
+                previousTarget = previousTarget,
+                onPreviousTargetChange = { previousTarget = it },
+                transitionFrame = transitionFrame,
+                onTransitionFrame = { frame -> if (frame != null) transitionFrame = frame },
+                onVideoStarted = { transitionFrame = null },
+            )
+        }
+        val frame = transitionFrame
+        if (frame != null && streamState is StreamState.Resolving) {
+            Image(
+                bitmap = frame.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+            )
+            ResolvingScreen(onBack = onBack, transparent = true)
+        }
     }
 }
 
 @Composable
-private fun ResolvingScreen(onBack: () -> Unit) {
+private fun ResolvingScreen(onBack: () -> Unit, transparent: Boolean = false) {
     val backFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         runCatching { backFocus.requestFocus() }
@@ -321,7 +362,7 @@ private fun ResolvingScreen(onBack: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ImColors.Bg)
+            .background(if (transparent) Color.Transparent else ImColors.Bg)
             .playerBackKey(onBack)
             .padding(24.dp),
         contentAlignment = Alignment.Center,
@@ -408,12 +449,26 @@ private fun PlayerContent(
     onOpenChannelMenu: (Channel, String, Boolean) -> Unit,
     previousTarget: PlaybackTarget?,
     onPreviousTargetChange: (PlaybackTarget?) -> Unit,
+    transitionFrame: Bitmap? = null,
+    onTransitionFrame: (Bitmap?) -> Unit = {},
+    onVideoStarted: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val localView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.ui.collectAsStateWithLifecycle()
     val settings = uiState.settings
+    val frameGrabber = remember { PlayerFrameGrabber() }
+    val latestOnVideoStarted by rememberUpdatedState(onVideoStarted)
+    val seekBackStepMs = PlayerSeekSteps.normalize(settings.seekBackStepMs).toLong()
+    val seekForwardStepMs = PlayerSeekSteps.normalize(settings.seekForwardStepMs).toLong()
+    val programIndicator = settings.programIndicator
+    val clockAlwaysInHud = settings.clockVisibility == PlayerClockVisibility.ALWAYS
+    val clockTopReserve = clockAlwaysInHud && settings.clockPosition.isTop
+    val clockBottomReserve = clockAlwaysInHud && settings.clockPosition.isBottom
+    val clockTopLeftReserve =
+        settings.clockVisibility != PlayerClockVisibility.DISABLED &&
+            settings.clockPosition == PlayerClockPosition.TOP_LEFT
     val hiddenChannelIds = uiState.source.hiddenChannelIds
     val activeProviderListId = uiState.activeListId
     val currentTarget = PlaybackTarget(activeProviderListId, channel)
@@ -863,6 +918,10 @@ private fun PlayerContent(
                 videoHeight = videoSize.height
             }
 
+            override fun onRenderedFirstFrame() {
+                latestOnVideoStarted()
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 engineStatus = "ERROR"
                 val cause = error.cause
@@ -939,6 +998,15 @@ private fun PlayerContent(
             httpClient.dispatcher.executorService.shutdown()
             httpClient.connectionPool.evictAll()
             httpClient.cache?.close()
+        }
+    }
+
+    LaunchedEffect(isBuffering, playbackError, isPlayWhenReady) {
+        if (playbackError != null) {
+            latestOnVideoStarted()
+        } else if (!isBuffering && isPlayWhenReady) {
+            delay(250)
+            latestOnVideoStarted()
         }
     }
 
@@ -1085,8 +1153,8 @@ private fun PlayerContent(
         if (playbackError != null) controlsVisible = true
     }
 
-    LaunchedEffect(Unit) {
-        delay(4000)
+    LaunchedEffect(programIndicator) {
+        delay(programIndicator.bannerDurationMs)
         showChannelBanner = false
     }
 
@@ -1376,8 +1444,18 @@ private fun PlayerContent(
         seriesPanelOpen = false
         controlsVisible = false
         if (!PlayerChannels.sameTarget(target, currentTarget)) {
+            val capturedFrame = if (settings.channelTransition.capturesFrame(switching = true)) {
+                frameGrabber.capture()
+            } else {
+                null
+            }
+            if (capturedFrame != null) {
+                JarvisLog.i("PLAYER transition keepPicture captured=true to=${target.channel.id}")
+            }
             onPreviousTargetChange(currentTarget)
-            viewModel.playTarget(target)
+            viewModel.playTarget(target) {
+                if (capturedFrame != null) onTransitionFrame(capturedFrame)
+            }
         }
     }
 
@@ -2111,12 +2189,12 @@ private fun PlayerContent(
                 ) {
                     when {
                         isLeft -> {
-                            if (native.repeatCount == 0) seekBy(-PlayerSeek.STEP_MS)
+                            if (native.repeatCount == 0) seekBy(-seekBackStepMs)
                             return@onPreviewKeyEvent true
                         }
 
                         isRight -> {
-                            if (native.repeatCount == 0) seekBy(PlayerSeek.STEP_MS)
+                            if (native.repeatCount == 0) seekBy(seekForwardStepMs)
                             return@onPreviewKeyEvent true
                         }
                     }
@@ -2151,12 +2229,12 @@ private fun PlayerContent(
                 if (!isInPip && action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
                     when {
                         isRewindKey -> {
-                            seekBy(-PlayerSeek.STEP_MS)
+                            seekBy(-seekBackStepMs)
                             return@onPreviewKeyEvent true
                         }
 
                         isForwardKey -> {
-                            seekBy(PlayerSeek.STEP_MS)
+                            seekBy(seekForwardStepMs)
                             return@onPreviewKeyEvent true
                         }
                     }
@@ -2180,8 +2258,20 @@ private fun PlayerContent(
                 exoPlayer = exoPlayer,
                 aspectMode = aspectMode,
                 subtitleScalePercent = settings.subtitleScalePercent,
+                loadingIndicator = settings.loadingIndicator,
+                frameGrabber = frameGrabber,
                 modifier = Modifier.fillMaxSize(),
             )
+            transitionFrame?.let { frame ->
+                Image(
+                    bitmap = frame.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black),
+                )
+            }
             if (!isInPip) {
             Box(
                 modifier = Modifier
@@ -2197,9 +2287,9 @@ private fun PlayerContent(
                                     !seriesPanelOpen
                                 ) {
                                     val delta = if (offset.x < size.width / 2f) {
-                                        -PlayerSeek.STEP_MS
+                                        -seekBackStepMs
                                     } else {
-                                        PlayerSeek.STEP_MS
+                                        seekForwardStepMs
                                     }
                                     seekBy(delta)
                                 }
@@ -2221,6 +2311,10 @@ private fun PlayerContent(
                 playbackError = playbackError,
                 isBuffering = isBuffering,
                 reconnectMessage = reconnectMessage,
+                loadingIndicator = settings.loadingIndicator,
+                isPlayWhenReady = isPlayWhenReady,
+                playbackEnded = engineStatus == "ENDED",
+                resumePromptVisible = resumePromptMs > 0L,
                 modifier = Modifier.fillMaxSize(),
             )
             if (resumePromptMs > 0L && !isInPip) {
@@ -2289,23 +2383,45 @@ private fun PlayerContent(
                     title = seekHudTitle,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(start = 18.dp, end = 140.dp)
+                        .padding(
+                            start = if (
+                                settings.clockVisibility != PlayerClockVisibility.DISABLED &&
+                                settings.clockPosition.isTop &&
+                                settings.clockPosition.isStart
+                            ) {
+                                140.dp
+                            } else {
+                                18.dp
+                            },
+                            end = if (
+                                settings.clockVisibility != PlayerClockVisibility.DISABLED &&
+                                settings.clockPosition.isTop &&
+                                !settings.clockPosition.isStart
+                            ) {
+                                140.dp
+                            } else {
+                                18.dp
+                            },
+                        )
                         .padding(top = 18.dp),
                 )
             }
-            if (!controlsVisible && !channelListOpen && !historyListOpen && !seriesPanelOpen) {
-                PlayerClockPill(
-                    nowMs = now,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(18.dp),
-                )
-            }
-            if (showChannelBanner && !controlsVisible && !channelListOpen && !historyListOpen && !seekHudVisible) {
+            if (
+                showChannelBanner &&
+                programIndicator.showsBanner &&
+                !controlsVisible &&
+                !channelListOpen &&
+                !historyListOpen &&
+                !seekHudVisible &&
+                !seriesPanelOpen
+            ) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(18.dp)
+                        .padding(
+                            start = 18.dp,
+                            top = if (clockTopLeftReserve) 68.dp else 18.dp,
+                        )
                         .clip(RoundedCornerShape(16.dp))
                         .background(ImColors.Dialog)
                         .border(1.dp, ImColors.Outline, RoundedCornerShape(16.dp))
@@ -2329,6 +2445,41 @@ private fun PlayerContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (programIndicator.isFull && channel.kind == ChannelKind.LIVE && epgCurrent != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = epgCurrent.title,
+                            color = ImColors.Text,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (epgCurrent.endMs > epgCurrent.startMs) {
+                            val currentMs = System.currentTimeMillis()
+                            val progress = ((currentMs - epgCurrent.startMs).toFloat() /
+                                (epgCurrent.endMs - epgCurrent.startMs).toFloat()).coerceIn(0f, 1f)
+                            Row(
+                                modifier = Modifier.padding(top = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "${ImFormat.clockTime24(epgCurrent.startMs)} – ${ImFormat.clockTime24(epgCurrent.endMs)}",
+                                    color = ImColors.TextDim,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.8.sp,
+                                )
+                                ImProgressBar(
+                                    fraction = progress,
+                                    modifier = Modifier.width(84.dp),
+                                    height = 4.dp,
+                                )
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = when {
@@ -2364,6 +2515,9 @@ private fun PlayerContent(
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (clockTopReserve && settings.clockPosition.isStart) {
+                        Spacer(Modifier.width(84.dp))
+                    }
                     HudButton(
                         label = "←",
                         onClick = onBack,
@@ -2403,13 +2557,16 @@ private fun PlayerContent(
                         onClick = { enterPip() },
                         compact = true,
                     )
+                    if (clockTopReserve && !settings.clockPosition.isStart) {
+                        Spacer(Modifier.width(84.dp))
+                    }
                 }
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .padding(horizontal = 22.dp)
-                        .padding(bottom = 18.dp),
+                        .padding(bottom = if (clockBottomReserve) 68.dp else 18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     externalNotice?.let { notice ->
@@ -2494,6 +2651,8 @@ private fun PlayerContent(
                     PlayerSeekRow(
                         positionMs = positionMs,
                         durationMs = durationMs,
+                        backStepMs = seekBackStepMs,
+                        forwardStepMs = seekForwardStepMs,
                         onSeekBy = { delta -> seekBy(delta) },
                         onSeekToFraction = { fraction -> seekToFraction(fraction) },
                         onTogglePlayPause = { togglePlayPause() },
@@ -2543,8 +2702,8 @@ private fun PlayerContent(
                             ) {
                                 if (isResumable) {
                                     HoldSeekButton(
-                                        label = "-10s",
-                                        onStep = { seekBy(-PlayerSeek.STEP_MS) },
+                                        label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
+                                        onStep = { seekBy(-seekBackStepMs) },
                                         compact = true,
                                     )
                                 }
@@ -2569,8 +2728,8 @@ private fun PlayerContent(
                                 )
                                 if (isResumable) {
                                     HoldSeekButton(
-                                        label = "+10s",
-                                        onStep = { seekBy(PlayerSeek.STEP_MS) },
+                                        label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
+                                        onStep = { seekBy(seekForwardStepMs) },
                                         compact = true,
                                     )
                                 }
@@ -2615,8 +2774,8 @@ private fun PlayerContent(
                         ) {
                             if (isResumable) {
                                 HoldSeekButton(
-                                    label = "-10s",
-                                    onStep = { seekBy(-PlayerSeek.STEP_MS) },
+                                    label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
+                                    onStep = { seekBy(-seekBackStepMs) },
                                     compact = true,
                                 )
                             }
@@ -2641,8 +2800,8 @@ private fun PlayerContent(
                             )
                             if (isResumable) {
                                 HoldSeekButton(
-                                    label = "+10s",
-                                    onStep = { seekBy(PlayerSeek.STEP_MS) },
+                                    label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
+                                    onStep = { seekBy(seekForwardStepMs) },
                                     compact = true,
                                 )
                             }
@@ -2719,6 +2878,18 @@ private fun PlayerContent(
                         )
                     }
                 }
+            }
+            val menuOpen = channelListOpen || historyListOpen || seriesPanelOpen
+            val showClock = settings.clockVisibility.showsInPlayer(
+                controlsVisible = controlsVisible,
+                menuOpen = menuOpen,
+            ) && !subtitleDialogOpen && !subtitleSearchDialogOpen
+            if (showClock) {
+                PlayerClockOverlay(
+                    position = settings.clockPosition,
+                    transparency = settings.clockTransparency,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
             if (seriesPanelOpen) {
                 Box(
@@ -2840,8 +3011,10 @@ private fun PlayerContent(
                         )
                     }
                     Spacer(modifier = Modifier.width(10.dp))
-                    PlayerClockPill(nowMs = now)
-                    Spacer(modifier = Modifier.width(8.dp))
+                    if (settings.clockVisibility != PlayerClockVisibility.DISABLED) {
+                        PlayerClockPill(transparency = settings.clockTransparency)
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
                     HudButton(
                         label = if (isFavorite) "★ FAV" else "☆ FAV",
                         onClick = { viewModel.toggleFavorite(channel.id) },
@@ -2866,12 +3039,28 @@ private fun PlayerContent(
                         exoPlayer = exoPlayer,
                         aspectMode = aspectMode,
                         subtitleScalePercent = settings.subtitleScalePercent,
+                        loadingIndicator = settings.loadingIndicator,
+                        frameGrabber = frameGrabber,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    transitionFrame?.let { frame ->
+                        Image(
+                            bitmap = frame.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black),
+                        )
+                    }
                     PlayerStatusOverlay(
                         playbackError = playbackError,
                         isBuffering = isBuffering,
                         reconnectMessage = reconnectMessage,
+                        loadingIndicator = settings.loadingIndicator,
+                        isPlayWhenReady = isPlayWhenReady,
+                        playbackEnded = engineStatus == "ENDED",
+                        resumePromptVisible = resumePromptMs > 0L,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -2923,6 +3112,8 @@ private fun PlayerContent(
                         PlayerSeekRow(
                             positionMs = positionMs,
                             durationMs = durationMs,
+                            backStepMs = seekBackStepMs,
+                            forwardStepMs = seekForwardStepMs,
                             onSeekBy = { delta -> seekBy(delta) },
                             onSeekToFraction = { fraction -> seekToFraction(fraction) },
                             onTogglePlayPause = { togglePlayPause() },
@@ -2931,8 +3122,8 @@ private fun PlayerContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (isResumable) {
                             HoldSeekButton(
-                                label = "-10s",
-                                onStep = { seekBy(-PlayerSeek.STEP_MS) },
+                                label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
+                                onStep = { seekBy(-seekBackStepMs) },
                                 compact = true,
                             )
                         }
@@ -2944,8 +3135,8 @@ private fun PlayerContent(
                         )
                         if (isResumable) {
                             HoldSeekButton(
-                                label = "+10s",
-                                onStep = { seekBy(PlayerSeek.STEP_MS) },
+                                label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
+                                onStep = { seekBy(seekForwardStepMs) },
                                 compact = true,
                             )
                         }
@@ -3246,6 +3437,8 @@ private fun PlayerSeekHud(
 private fun PlayerSeekRow(
     positionMs: Long,
     durationMs: Long,
+    backStepMs: Long,
+    forwardStepMs: Long,
     onSeekBy: (Long) -> Unit,
     onSeekToFraction: (Float) -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -3268,14 +3461,14 @@ private fun PlayerSeekRow(
                 when (native.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
                         if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
-                            onSeekBy(-PlayerSeek.STEP_MS)
+                            onSeekBy(-backStepMs)
                         }
                         true
                     }
 
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
                         if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
-                            onSeekBy(PlayerSeek.STEP_MS)
+                            onSeekBy(forwardStepMs)
                         }
                         true
                     }
@@ -3932,13 +4125,34 @@ private fun ChannelPickerPanel(
 
 private const val ZOOM_ASPECT_SCALE = 1.25f
 
+private class PlayerFrameGrabber {
+    private var textureView: TextureView? = null
+
+    fun attach(view: PlayerView) {
+        textureView = view.videoSurfaceView as? TextureView
+    }
+
+    fun capture(): Bitmap? {
+        val view = textureView ?: return null
+        if (!view.isAvailable) return null
+        return runCatching { view.bitmap }.getOrNull()
+    }
+}
+
 @Composable
 private fun PlayerVideoSurface(
     exoPlayer: ExoPlayer,
     aspectMode: VideoAspect = VideoAspect.FIT,
     subtitleScalePercent: Int = 0,
+    loadingIndicator: PlayerLoadingIndicator = PlayerLoadingIndicator.BUFFERING_ONLY,
+    frameGrabber: PlayerFrameGrabber? = null,
     modifier: Modifier = Modifier,
 ) {
+    val bufferingMode = when (loadingIndicator) {
+        PlayerLoadingIndicator.DISABLED -> PlayerView.SHOW_BUFFERING_NEVER
+        PlayerLoadingIndicator.BUFFERING_ONLY -> PlayerView.SHOW_BUFFERING_WHEN_PLAYING
+        PlayerLoadingIndicator.ALWAYS -> PlayerView.SHOW_BUFFERING_ALWAYS
+    }
     val subtitleSp = if (subtitleScalePercent > 0) {
         20f * subtitleScalePercent.coerceIn(50, 200) / 100f
     } else {
@@ -3967,15 +4181,19 @@ private fun PlayerVideoSurface(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
                     this.resizeMode = resizeMode
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    setShowBuffering(bufferingMode)
                     useController = false
                     player = exoPlayer
                 }
+                frameGrabber?.attach(view)
+                view
             },
             update = { view ->
                 view.resizeMode = resizeMode
+                view.setShowBuffering(bufferingMode)
                 view.useController = false
                 view.player = exoPlayer
+                frameGrabber?.attach(view)
                 val surface = view.videoSurfaceView
                 val scale = if (zoom) ZOOM_ASPECT_SCALE else 1f
                 surface?.scaleX = scale
@@ -4015,8 +4233,20 @@ private fun PlayerStatusOverlay(
     playbackError: String?,
     isBuffering: Boolean,
     reconnectMessage: String? = null,
+    loadingIndicator: PlayerLoadingIndicator = PlayerLoadingIndicator.BUFFERING_ONLY,
+    isPlayWhenReady: Boolean = true,
+    playbackEnded: Boolean = false,
+    resumePromptVisible: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val showOverlay = playbackError == null && loadingIndicator.showsOverlay(
+        isBuffering = isBuffering,
+        reconnecting = reconnectMessage != null,
+        isPlayWhenReady = isPlayWhenReady,
+        ended = playbackEnded,
+        resumePromptVisible = resumePromptVisible,
+        hasError = false,
+    )
     Box(modifier = modifier) {
         if (playbackError != null) {
             Column(
@@ -4048,7 +4278,7 @@ private fun PlayerStatusOverlay(
                     textAlign = TextAlign.Center,
                 )
             }
-        } else if (isBuffering || reconnectMessage != null) {
+        } else if (showOverlay) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -4059,10 +4289,12 @@ private fun PlayerStatusOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CircularProgressIndicator(
-                    color = ImColors.Accent,
-                    modifier = Modifier.size(14.dp),
-                )
+                if (loadingIndicator.showsSpinner) {
+                    CircularProgressIndicator(
+                        color = ImColors.Accent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
                 Text(
                     text = reconnectMessage ?: stringResource(R.string.player_buffering_stream),
                     color = ImColors.Accent,
@@ -4369,18 +4601,48 @@ private fun PlayerOverlayIconRow(
 }
 
 @Composable
-private fun PlayerClockPill(nowMs: Long, modifier: Modifier = Modifier) {
+private fun PlayerClockOverlay(
+    position: PlayerClockPosition,
+    transparency: PlayerClockTransparency,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier,
+        contentAlignment = when (position) {
+            PlayerClockPosition.DEFAULT, PlayerClockPosition.TOP_RIGHT -> Alignment.TopEnd
+            PlayerClockPosition.TOP_LEFT -> Alignment.TopStart
+            PlayerClockPosition.BOTTOM_LEFT -> Alignment.BottomStart
+            PlayerClockPosition.BOTTOM_RIGHT -> Alignment.BottomEnd
+        },
+    ) {
+        PlayerClockPill(
+            transparency = transparency,
+            modifier = Modifier.padding(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun PlayerClockPill(
+    transparency: PlayerClockTransparency = PlayerClockTransparency.OFF,
+    modifier: Modifier = Modifier,
+) {
+    val nowMs = rememberClockMillis()
     Text(
         text = ImFormat.clockTime24(nowMs),
-        color = ImColors.Text,
+        color = ImColors.Text.copy(alpha = transparency.textAlpha),
         fontFamily = FontFamily.SansSerif,
         fontSize = 18.sp,
         fontWeight = FontWeight.Medium,
         maxLines = 1,
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xCC13161B))
-            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp))
+            .background(Color(0xFF13161B).copy(alpha = transparency.backgroundAlpha))
+            .border(
+                1.dp,
+                Color.White.copy(alpha = transparency.borderAlpha),
+                RoundedCornerShape(10.dp),
+            )
             .padding(horizontal = 12.dp, vertical = 7.dp),
     )
 }
