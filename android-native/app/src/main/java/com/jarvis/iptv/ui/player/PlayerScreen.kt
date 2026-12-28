@@ -123,6 +123,9 @@ import com.jarvis.iptv.data.settings.PlayerClockVisibility
 import com.jarvis.iptv.data.settings.PlayerLoadingIndicator
 import com.jarvis.iptv.data.settings.PlayerSeekSteps
 import com.jarvis.iptv.data.settings.ProgramIndicator
+import com.jarvis.iptv.data.settings.RemoteAction
+import com.jarvis.iptv.data.settings.RemoteControl
+import com.jarvis.iptv.data.settings.RemoteKey
 import com.jarvis.iptv.data.settings.UserAgentConfig
 import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisViewModel
@@ -577,6 +580,8 @@ private fun PlayerContent(
     val pickerCenterHold = remember { ImCenterHold() }
     var historyIndex by remember { mutableIntStateOf(0) }
     var showChannelBanner by remember { mutableStateOf(true) }
+    var showInfoBanner by remember { mutableStateOf(false) }
+    var bannerRequest by remember { mutableIntStateOf(0) }
     var interactionTick by remember { mutableStateOf(0) }
     val pickerListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
@@ -1154,8 +1159,17 @@ private fun PlayerContent(
     }
 
     LaunchedEffect(programIndicator) {
-        delay(programIndicator.bannerDurationMs)
-        showChannelBanner = false
+        if (showChannelBanner) {
+            delay(programIndicator.bannerDurationMs)
+            showChannelBanner = false
+        }
+    }
+
+    LaunchedEffect(bannerRequest) {
+        if (bannerRequest > 0) {
+            delay(6_000L)
+            showInfoBanner = false
+        }
     }
 
     LaunchedEffect(channelListOpen, pickerIndex, pickerGroup, pickerTargets.size) {
@@ -1770,6 +1784,92 @@ private fun PlayerContent(
         }
     }
 
+    fun triggerOkShort() {
+        interactionTick += 1
+        if (seekHudVisible) {
+            controlsVisible = true
+        } else if (isResumable) {
+            seekHudVisible = true
+            seekHudTick += 1
+        } else {
+            controlsVisible = true
+        }
+    }
+
+    fun triggerPreviousChannel() {
+        val prev = previousTarget
+        if (prev != null && !PlayerChannels.sameTarget(prev, currentTarget)) {
+            JarvisLog.i("PLAYER previous channel id=${prev.channel.id}")
+            selectTarget(prev)
+        }
+    }
+
+    fun triggerOkLong() {
+        val prev = previousTarget
+        if (prev != null && !PlayerChannels.sameTarget(prev, currentTarget)) {
+            JarvisLog.i("PLAYER previous channel id=${prev.channel.id}")
+            selectTarget(prev)
+        } else {
+            JarvisLog.i("PLAYER hold center channel menu id=${channel.id}")
+            openPlayerChannelMenu(currentTarget)
+        }
+    }
+
+    fun triggerContextBack() {
+        if (seekHudVisible) {
+            seekHudVisible = false
+        } else if (controlsVisible) {
+            if (settings.backHidesControlsFirst) {
+                controlsVisible = false
+            } else {
+                JarvisLog.i("UI player back id=${channel.id}")
+                onBack()
+            }
+        } else {
+            JarvisLog.i("UI player back id=${channel.id}")
+            onBack()
+        }
+    }
+
+    fun performRemoteAction(remoteAction: RemoteAction, triggeredKeyCode: Int = 0) {
+        when (remoteAction) {
+            RemoteAction.NONE -> Unit
+            RemoteAction.OK_CONTEXT -> triggerOkShort()
+            RemoteAction.SHOW_HUD -> {
+                seekHudVisible = false
+                controlsVisible = true
+                interactionTick += 1
+            }
+            RemoteAction.CHANNEL_UP -> zapBy(-1)
+            RemoteAction.CHANNEL_DOWN -> zapBy(1)
+            RemoteAction.PREVIOUS_CHANNEL -> triggerPreviousChannel()
+            RemoteAction.CHANNEL_LIST -> openChannelList()
+            RemoteAction.CHANNEL_MENU -> openPlayerChannelMenu(currentTarget)
+            RemoteAction.RECENT_OR_EPISODES -> if (isSeriesEpisode) openSeriesPanel() else openHistoryList()
+            RemoteAction.FAVORITE -> viewModel.toggleFavorite(channel.id)
+            RemoteAction.SEEK_BACK -> seekBy(-seekBackStepMs)
+            RemoteAction.SEEK_FORWARD -> seekBy(seekForwardStepMs)
+            RemoteAction.PLAY_PAUSE -> when (triggeredKeyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY -> exoPlayer.play()
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> exoPlayer.pause()
+                else -> togglePlayPause()
+            }
+            RemoteAction.SUBTITLES -> subtitleDialogOpen = true
+            RemoteAction.AUDIO_TRACKS -> cycleAudioSelection()
+            RemoteAction.ASPECT_RATIO -> cycleAspect()
+            RemoteAction.RELOAD_STREAM -> reloadStream()
+            RemoteAction.PICTURE_IN_PICTURE -> enterPip()
+            RemoteAction.PROGRAM_INFO -> {
+                controlsVisible = false
+                seekHudVisible = false
+                showInfoBanner = true
+                bannerRequest += 1
+            }
+            RemoteAction.BACK_CONTEXT -> triggerContextBack()
+            RemoteAction.CLOSE_PLAYER -> onBack()
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2131,6 +2231,13 @@ private fun PlayerContent(
                 }
 
                 if (isBackKey) {
+                    val backAction = RemoteControl.actionFor(settings.remoteKeyMap, RemoteKey.BACK)
+                    if (!isInPip && isFullscreen && backAction != RemoteAction.BACK_CONTEXT) {
+                        if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                            performRemoteAction(backAction, keyCode)
+                        }
+                        return@onPreviewKeyEvent true
+                    }
                     if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
                         JarvisLog.i("UI player back id=${channel.id}")
                         onBack()
@@ -2141,84 +2248,66 @@ private fun PlayerContent(
                 if (!isInPip && action == KeyEvent.ACTION_DOWN && isFullscreen && controlsVisible) {
                     interactionTick += 1
                 }
-                if (!isInPip && isFullscreen && !controlsVisible && isCenterKey) {
-                    if (action == KeyEvent.ACTION_DOWN) {
-                        if (native.repeatCount == 0) {
-                            centerPressActive = true
-                            centerLongConsumed = false
-                        } else if (centerPressActive && !centerLongConsumed) {
-                            centerLongConsumed = true
-                            val prev = previousTarget
-                            if (prev != null && !PlayerChannels.sameTarget(prev, currentTarget)) {
-                                JarvisLog.i("PLAYER previous channel id=${prev.channel.id}")
-                                selectTarget(prev)
-                            } else {
-                                JarvisLog.i("PLAYER hold center channel menu id=${channel.id}")
-                                openPlayerChannelMenu(currentTarget)
-                            }
+                if (!isInPip && isFullscreen && !controlsVisible && seekHudVisible &&
+                    (isLeft || isRight)
+                ) {
+                    if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                        if (isLeft) {
+                            seekBy(-seekBackStepMs)
+                        } else {
+                            seekBy(seekForwardStepMs)
                         }
-                        return@onPreviewKeyEvent true
-                    }
-                    if (action == KeyEvent.ACTION_UP) {
-                        if (!centerPressActive) {
-                            centerLongConsumed = false
-                            return@onPreviewKeyEvent true
-                        }
-                        centerPressActive = false
-                        if (centerLongConsumed) {
-                            centerLongConsumed = false
-                            return@onPreviewKeyEvent true
-                        }
-                        if (native.repeatCount == 0) {
-                            interactionTick += 1
-                            if (seekHudVisible) {
-                                controlsVisible = true
-                            } else if (isResumable) {
-                                seekHudVisible = true
-                                seekHudTick += 1
-                            } else {
-                                controlsVisible = true
-                            }
-                        }
-                        return@onPreviewKeyEvent true
                     }
                     return@onPreviewKeyEvent true
                 }
-                if (!isInPip && isFullscreen && !controlsVisible && seekHudVisible &&
-                    action == KeyEvent.ACTION_DOWN
-                ) {
-                    when {
-                        isLeft -> {
-                            if (native.repeatCount == 0) seekBy(-seekBackStepMs)
-                            return@onPreviewKeyEvent true
-                        }
+                val remoteKey = RemoteKey.fromKeyCode(keyCode)
+                if (remoteKey != null && !isInPip && isFullscreen) {
+                    val override = settings.remoteKeyMap[remoteKey.name]
+                    val remoteAction = override ?: remoteKey.defaultAction
+                    val shouldHandle = !remoteKey.isNavigation || !controlsVisible
+                    val hasMapping = override != null || remoteKey.defaultAction != RemoteAction.NONE
+                    if (shouldHandle && hasMapping) {
+                        when (remoteAction) {
+                            RemoteAction.OK_CONTEXT -> {
+                                if (action == KeyEvent.ACTION_DOWN) {
+                                    if (native.repeatCount == 0) {
+                                        centerPressActive = true
+                                        centerLongConsumed = false
+                                    } else if (centerPressActive && !centerLongConsumed) {
+                                        centerLongConsumed = true
+                                        triggerOkLong()
+                                    }
+                                    return@onPreviewKeyEvent true
+                                }
+                                if (action == KeyEvent.ACTION_UP) {
+                                    if (!centerPressActive) {
+                                        centerLongConsumed = false
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    centerPressActive = false
+                                    if (centerLongConsumed) {
+                                        centerLongConsumed = false
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    if (native.repeatCount == 0) triggerOkShort()
+                                    return@onPreviewKeyEvent true
+                                }
+                                return@onPreviewKeyEvent true
+                            }
 
-                        isRight -> {
-                            if (native.repeatCount == 0) seekBy(seekForwardStepMs)
-                            return@onPreviewKeyEvent true
-                        }
-                    }
-                }
-                if (!isInPip && isFullscreen && !controlsVisible && action == KeyEvent.ACTION_DOWN) {
-                    when {
-                        isLeft -> {
-                            openChannelList()
-                            return@onPreviewKeyEvent true
-                        }
+                            RemoteAction.BACK_CONTEXT -> {
+                                if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
+                                    triggerContextBack()
+                                }
+                                return@onPreviewKeyEvent true
+                            }
 
-                        isUp -> {
-                            if (native.repeatCount == 0) zapBy(-1)
-                            return@onPreviewKeyEvent true
-                        }
-
-                        isDown -> {
-                            if (native.repeatCount == 0) zapBy(1)
-                            return@onPreviewKeyEvent true
-                        }
-
-                        isRight -> {
-                            if (isSeriesEpisode) openSeriesPanel() else openHistoryList()
-                            return@onPreviewKeyEvent true
+                            else -> {
+                                if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                                    performRemoteAction(remoteAction, keyCode)
+                                }
+                                return@onPreviewKeyEvent true
+                            }
                         }
                     }
                 }
@@ -2407,8 +2496,7 @@ private fun PlayerContent(
                 )
             }
             if (
-                showChannelBanner &&
-                programIndicator.showsBanner &&
+                ((showChannelBanner && programIndicator.showsBanner) || showInfoBanner) &&
                 !controlsVisible &&
                 !channelListOpen &&
                 !historyListOpen &&
@@ -2445,7 +2533,11 @@ private fun PlayerContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (programIndicator.isFull && channel.kind == ChannelKind.LIVE && epgCurrent != null) {
+                    if (
+                        ((programIndicator.isFull && programIndicator.showsBanner) || showInfoBanner) &&
+                        channel.kind == ChannelKind.LIVE &&
+                        epgCurrent != null
+                    ) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = epgCurrent.title,
