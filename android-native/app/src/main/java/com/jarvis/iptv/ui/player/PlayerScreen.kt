@@ -2485,6 +2485,7 @@ private fun PlayerContent(
                 subtitleScalePercent = settings.subtitleScalePercent,
                 loadingIndicator = settings.loadingIndicator,
                 frameGrabber = frameGrabber,
+                useTextureView = settings.channelTransition.requiresTextureView(),
                 modifier = Modifier.fillMaxSize(),
             )
             transitionFrame?.let { frame ->
@@ -3292,6 +3293,7 @@ private fun PlayerContent(
                         subtitleScalePercent = settings.subtitleScalePercent,
                         loadingIndicator = settings.loadingIndicator,
                         frameGrabber = frameGrabber,
+                        useTextureView = settings.channelTransition.requiresTextureView(),
                         modifier = Modifier.fillMaxSize(),
                     )
                     transitionFrame?.let { frame ->
@@ -4552,6 +4554,7 @@ private fun PlayerVideoSurface(
     subtitleScalePercent: Int = 0,
     loadingIndicator: PlayerLoadingIndicator = PlayerLoadingIndicator.BUFFERING_ONLY,
     frameGrabber: PlayerFrameGrabber? = null,
+    useTextureView: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val bufferingMode = when (loadingIndicator) {
@@ -4579,8 +4582,13 @@ private fun PlayerVideoSurface(
     val content: @Composable () -> Unit = {
         AndroidView(
             factory = { viewContext ->
+                val layoutRes = if (useTextureView) {
+                    R.layout.view_player_surface_texture
+                } else {
+                    R.layout.view_player_surface
+                }
                 val view = LayoutInflater.from(viewContext)
-                    .inflate(R.layout.view_player_surface, null) as PlayerView
+                    .inflate(layoutRes, null) as PlayerView
                 view.apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,

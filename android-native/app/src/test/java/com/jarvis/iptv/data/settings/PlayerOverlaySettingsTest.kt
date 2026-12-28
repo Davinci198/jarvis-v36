@@ -73,6 +73,12 @@ class PlayerOverlaySettingsTest {
     }
 
     @Test
+    fun onlyKeepPictureNeedsTextureViewOtherwiseSurfaceViewIsUsed() {
+        assertFalse(ChannelTransition.BLACK_SCREEN.requiresTextureView())
+        assertTrue(ChannelTransition.KEEP_PICTURE.requiresTextureView())
+    }
+
+    @Test
     fun loadingIndicatorVisibilityMatchesEachMode() {
         val buffering = PlayerLoadingIndicator.BUFFERING_ONLY.showsOverlay(
             isBuffering = true,

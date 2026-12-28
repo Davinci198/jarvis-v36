@@ -62,6 +62,13 @@ enum class ChannelTransition {
 
     fun capturesFrame(switching: Boolean): Boolean =
         switching && this == KEEP_PICTURE
+
+    /**
+     * KEEP_PICTURE grabs a TextureView bitmap to show while the next channel resolves.
+     * All other modes use SurfaceView: on Android TV GPUs the TextureView path can
+     * mis-render chroma/HDR colors (blue skin, wrong hues), while SurfaceView is direct.
+     */
+    fun requiresTextureView(): Boolean = this == KEEP_PICTURE
 }
 
 @Serializable
