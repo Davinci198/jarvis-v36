@@ -10,8 +10,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
@@ -22,6 +24,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvis.iptv.data.settings.AppAccent
 
 /** Palette extracted from the reference UI resources (colors.xml / drawables). */
 object ImColors {
@@ -32,8 +35,12 @@ object ImColors {
     val Card = Color(0xFF292E34)
     val CardAlt = Color(0xFF23272E)
     val ChannelRow = Color(0xFF202020)
-    val Accent = Color(0xFF3974F4)
-    val AccentDim = Color(0xFF2A4E9E)
+    var Accent by mutableStateOf(Color(0xFF3974F4))
+        private set
+    var AccentDim by mutableStateOf(Color(0xFF2A4E9E))
+        private set
+    var currentAccent: AppAccent = AppAccent.BLUE
+        private set
     val AccentSoft = Color(0xFF26689EFF)
     val Amber = Color(0xFFF5C742)
     val Pink = Color(0xFFF55663)
@@ -50,6 +57,14 @@ object ImColors {
     val Success = Color(0xFF00DB69)
     val Scrim = Color(0xB3000000)
     val PlayerGradient = Color(0xFF000000)
+
+    /** Applies one of the selectable accent palettes; no-op when already active. */
+    fun applyAccent(accent: AppAccent) {
+        if (currentAccent == accent) return
+        currentAccent = accent
+        Accent = Color(accent.accentArgb)
+        AccentDim = Color(accent.dimArgb)
+    }
 }
 
 object ImDimens {
@@ -73,8 +88,8 @@ val ImCardShape = RoundedCornerShape(ImDimens.CardRadius)
 val ImSmallShape = RoundedCornerShape(ImDimens.SmallRadius)
 val ImPillShape = RoundedCornerShape(50)
 
-private val ImColorScheme = darkColorScheme(
-    primary = ImColors.Accent,
+private fun imColorScheme(accent: Color) = darkColorScheme(
+    primary = accent,
     onPrimary = ImColors.Text,
     background = ImColors.Bg,
     onBackground = ImColors.Text,
@@ -85,9 +100,10 @@ private val ImColorScheme = darkColorScheme(
 )
 
 @Composable
-fun ImTheme(content: @Composable () -> Unit) {
+fun ImTheme(accent: AppAccent = ImColors.currentAccent, content: @Composable () -> Unit) {
+    ImColors.applyAccent(accent)
     MaterialTheme(
-        colorScheme = ImColorScheme,
+        colorScheme = imColorScheme(ImColors.Accent),
         typography = MaterialTheme.typography,
         content = content,
     )

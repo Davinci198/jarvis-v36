@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.settings.AppAccent
 import com.jarvis.iptv.data.settings.DisplayMode
 import com.jarvis.iptv.ui.JarvisUiState
 import com.jarvis.iptv.ui.JarvisViewModel
@@ -383,7 +384,48 @@ private fun LanguagePane(
                 lineHeight = 17.sp,
             )
         }
+        PaneCard {
+            SettingLabel(stringResource(R.string.im_settings_accent_color))
+            val rows = AppAccent.entries.chunked(2)
+            for (row in rows) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (accent in row) {
+                        val selected = ui.settings.accentColor == accent
+                        ImNativeButton(
+                            label = stringResource(accentLabelRes(accent)),
+                            onClick = { viewModel.updateSettings { it.copy(accentColor = accent) } },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            Text(
+                text = stringResource(R.string.im_settings_accent_desc),
+                color = ImColors.TextDim,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
+        }
     }
+}
+
+private fun accentLabelRes(accent: AppAccent): Int = when (accent) {
+    AppAccent.BLUE -> R.string.im_color_blue
+    AppAccent.GREEN -> R.string.im_color_green
+    AppAccent.PURPLE -> R.string.im_color_purple
+    AppAccent.PINK -> R.string.im_color_pink
+    AppAccent.ORANGE -> R.string.im_color_orange
+    AppAccent.RED -> R.string.im_color_red
+    AppAccent.TEAL -> R.string.im_color_teal
+    AppAccent.GOLD -> R.string.im_color_gold
 }
 
 @Composable

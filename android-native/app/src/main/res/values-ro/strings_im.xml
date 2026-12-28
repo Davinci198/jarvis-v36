@@ -447,4 +447,21 @@
     <string name="im_remote_action_close_player">Ieși din player</string>
     <string name="im_player_recent_channels">Canale recente</string>
     <string name="im_player_recent_channels_desc">Numărul maxim de canale live recente afișate în panoul de istoric din player.</string>
+    <string name="im_player_exit_validation">Validare închidere</string>
+    <string name="im_player_exit_disabled">Dezactivată</string>
+    <string name="im_player_exit_confirm">Confirmare</string>
+    <string name="im_player_exit_double_back">Dublu Înapoi</string>
+    <string name="im_player_exit_validation_desc">Alege cum se închide playerul: imediat, cu confirmare sau după apăsarea de două ori a butonului Înapoi.</string>
+    <string name="im_player_autostart">Pornire la boot</string>
+    <string name="im_player_autostart_desc">Deschide aplicația automat după pornirea dispozitivului.</string>
+    <string name="im_settings_accent_color">Culoare accent</string>
+    <string name="im_settings_accent_desc">Schimbă culoarea de evidențiere folosită în toată aplicația.</string>
+    <string name="im_color_blue">Albastru</string>
+    <string name="im_color_green">Verde</string>
+    <string name="im_color_purple">Violet</string>
+    <string name="im_color_pink">Roz</string>
+    <string name="im_color_orange">Portocaliu</string>
+    <string name="im_color_red">Roșu</string>
+    <string name="im_color_teal">Turcoaz</string>
+    <string name="im_color_gold">Auriu</string>
 </resources>

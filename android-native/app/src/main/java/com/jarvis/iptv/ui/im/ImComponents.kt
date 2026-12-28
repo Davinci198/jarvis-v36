@@ -508,7 +508,7 @@ fun ImNativeButton(
     val bg = when {
         !enabled -> ImColors.Card.copy(alpha = 0.5f)
         focused -> ImColors.Accent
-        primary -> Color(0xFF2B4A85)
+        primary -> ImColors.AccentDim
         selected -> ImColors.Accent.copy(alpha = 0.35f)
         else -> ImColors.ButtonIdle
     }
@@ -573,7 +573,7 @@ fun ImActionButton(
         !enabled -> ImColors.Card.copy(alpha = 0.5f)
         focused -> ImColors.Accent
         selected -> ImColors.Accent.copy(alpha = 0.35f)
-        primary -> Color(0xFF2B4A85)
+        primary -> ImColors.AccentDim
         else -> ImColors.ButtonIdle
     }
     Row(
