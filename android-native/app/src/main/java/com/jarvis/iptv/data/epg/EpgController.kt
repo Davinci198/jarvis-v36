@@ -308,7 +308,7 @@ class EpgController(
                     EpgSourceUrls.xtreamXmltvUrl(source.host, source.username, source.password)
                 )
 
-                is SourceConfig.M3uFile -> emptyList()
+                is SourceConfig.M3uFile -> source.epgUrls
                 is SourceConfig.Stalker -> emptyList()
             }
             if (urls.isEmpty()) {

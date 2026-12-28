@@ -23,6 +23,7 @@ import com.jarvis.iptv.data.model.deriveProviderGroups
 import com.jarvis.iptv.data.model.orderedGroupNames
 import com.jarvis.iptv.data.model.seriesEpisodeName
 import com.jarvis.iptv.data.model.withKind
+import com.jarvis.iptv.data.epg.M3uEpgHeader
 import com.jarvis.iptv.data.remote.M3uParser
 import com.jarvis.iptv.data.remote.M3uRemote
 import com.jarvis.iptv.data.remote.MacPlayLink
@@ -432,6 +433,7 @@ class SourceRepository(
         val source = SourceConfig.M3uFile(
             url = "local-file",
             sourceId = newSourceId("local-file"),
+            epgUrls = M3uEpgHeader.parse(content),
         )
         LoadedSource(source, channels, groups)
     }

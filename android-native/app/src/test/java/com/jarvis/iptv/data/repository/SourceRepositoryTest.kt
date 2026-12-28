@@ -1007,6 +1007,18 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun loadM3uRawStoresEmbeddedEpgUrls() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val content = "#EXTM3U url-tvg=\"https://epg.test/guide.xml\"\n$m3uContent"
+
+        assertTrue(repo.loadM3uRaw(content).isSuccess)
+        val source = repo.state.value.source as SourceConfig.M3uFile
+        assertEquals(listOf("https://epg.test/guide.xml"), source.epgUrls)
+        assertEquals(2, repo.state.value.channels.size)
+    }
+
+    @Test
     fun loadM3uRawRejectsInvalidContent() = runTest {
         val storage = FakeStorage()
         val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
