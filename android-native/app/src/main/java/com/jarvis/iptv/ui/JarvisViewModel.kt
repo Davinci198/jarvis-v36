@@ -25,6 +25,7 @@ import com.jarvis.iptv.data.repository.SourceState
 import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.data.settings.AppSettingsStore
 import com.jarvis.iptv.data.settings.EpgReminder
+import com.jarvis.iptv.data.settings.EpgShift
 import com.jarvis.iptv.data.omdb.OmdbMetadata
 import com.jarvis.iptv.data.omdb.OmdbRepository
 import com.jarvis.iptv.data.settings.ParentalControl
@@ -114,7 +115,8 @@ class JarvisViewModel(
         if (epgController != null) {
             viewModelScope.launch {
                 epgController.state.collect { epgState ->
-                    _ui.update { it.copy(epg = epgState) }
+                    val shiftMs = EpgShift.shiftMs(_ui.value.settings.epgShiftMinutes)
+                    _ui.update { it.copy(epg = epgState.copy(shiftMs = shiftMs)) }
                     val sourceId = epgState.sourceId
                     if (epgState.updatedAtMs > 0 && !sourceId.isNullOrBlank()) {
                         val current = _ui.value.settings.lastEpgRefreshBySource[sourceId]
@@ -809,6 +811,7 @@ class JarvisViewModel(
                 settings = updated,
                 source = filterParental(lastRepoState, updated),
                 activeProviderChannels = filterParentalProviders(rawProviderChannels, updated),
+                epg = state.epg.copy(shiftMs = EpgShift.shiftMs(updated.epgShiftMinutes)),
             )
         }
         settingsStore?.save(updated)

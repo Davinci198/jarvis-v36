@@ -76,6 +76,7 @@ data class AppSettings(
     val osdShowGroups: Boolean = true,
     val recentChannelsLimit: Int = RecentChannels.DEFAULT_LIMIT,
     val remoteKeyMap: Map<String, RemoteAction> = emptyMap(),
+    val epgShiftMinutes: Int = 0,
     val autoRefreshHours: Int = 0,
     val lastPlaylistRefreshAtMs: Long = 0L,
     val lastEpgRefreshAtMs: Long = 0L,

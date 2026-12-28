@@ -19,9 +19,18 @@ data class EpgState(
     val channelPrograms: Map<String, List<EpgProgram>> = emptyMap(),
     val loadingChannelIds: Set<String> = emptySet(),
     val updatedAtMs: Long = 0L,
+    val shiftMs: Long = 0L,
 ) {
-    fun programsFor(channel: Channel?): List<EpgProgram> =
-        if (channel == null) emptyList() else channelPrograms[channel.id].orEmpty()
+    fun programsFor(channel: Channel?): List<EpgProgram> {
+        val programs = if (channel == null) emptyList() else channelPrograms[channel.id].orEmpty()
+        if (shiftMs == 0L) return programs
+        return programs.map { program ->
+            program.copy(
+                startMs = program.startMs + shiftMs,
+                endMs = program.endMs + shiftMs,
+            )
+        }
+    }
 
     fun isLoadingFor(channel: Channel?): Boolean {
         if (channel == null) return status == EpgStatus.LOADING
