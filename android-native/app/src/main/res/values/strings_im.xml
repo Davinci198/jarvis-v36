@@ -447,4 +447,21 @@
     <string name="im_remote_action_close_player">Exit player</string>
     <string name="im_player_recent_channels">Recent channels</string>
     <string name="im_player_recent_channels_desc">Maximum number of recent live channels shown in the player history panel.</string>
+    <string name="im_player_exit_validation">Exit validation</string>
+    <string name="im_player_exit_disabled">Disabled</string>
+    <string name="im_player_exit_confirm">Confirm</string>
+    <string name="im_player_exit_double_back">Double Back</string>
+    <string name="im_player_exit_validation_desc">Choose how the player exits: instantly, with confirmation, or after pressing Back twice.</string>
+    <string name="im_player_autostart">Start on boot</string>
+    <string name="im_player_autostart_desc">Opens the app automatically after the device starts.</string>
+    <string name="im_settings_accent_color">Accent color</string>
+    <string name="im_settings_accent_desc">Changes the highlight color used across the app.</string>
+    <string name="im_color_blue">Blue</string>
+    <string name="im_color_green">Green</string>
+    <string name="im_color_purple">Purple</string>
+    <string name="im_color_pink">Pink</string>
+    <string name="im_color_orange">Orange</string>
+    <string name="im_color_red">Red</string>
+    <string name="im_color_teal">Teal</string>
+    <string name="im_color_gold">Gold</string>
 </resources>

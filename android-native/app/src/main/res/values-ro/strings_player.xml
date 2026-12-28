@@ -89,4 +89,9 @@
     <string name="player_sleep_off">Oprit</string>
     <string name="player_sleep_minutes">%1$d min</string>
     <string name="player_sleep_warning">Somn: playerul se închide în %1$d s</string>
+    <string name="player_exit_confirm_title">Închizi playerul?</string>
+    <string name="player_exit_confirm_message">Vrei să ieși din redare?</string>
+    <string name="player_exit_stay">RĂMÂI</string>
+    <string name="player_exit_leave">IEȘI</string>
+    <string name="player_exit_double_back_hint">Apasă din nou Înapoi pentru a ieși</string>
 </resources>

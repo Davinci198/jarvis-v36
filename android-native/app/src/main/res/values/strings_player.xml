@@ -89,4 +89,9 @@
     <string name="player_sleep_off">Off</string>
     <string name="player_sleep_minutes">%1$d min</string>
     <string name="player_sleep_warning">Sleep: player closes in %1$d s</string>
+    <string name="player_exit_confirm_title">Close player?</string>
+    <string name="player_exit_confirm_message">Do you want to exit playback?</string>
+    <string name="player_exit_stay">STAY</string>
+    <string name="player_exit_leave">EXIT</string>
+    <string name="player_exit_double_back_hint">Press Back again to exit</string>
 </resources>

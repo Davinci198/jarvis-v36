@@ -52,6 +52,7 @@ import com.jarvis.iptv.data.diagnostics.CodecRow
 import com.jarvis.iptv.data.epg.EpgStatus
 import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.data.settings.ChannelTransition
+import com.jarvis.iptv.data.settings.ExitValidationMode
 import com.jarvis.iptv.data.settings.ParentalControl
 import com.jarvis.iptv.data.settings.PlayerClockPosition
 import com.jarvis.iptv.data.settings.PlayerClockTransparency
@@ -492,6 +493,78 @@ internal fun ImPlaybackSettingsPane(
                         },
                     )
                 }
+            }
+        }
+        item(key = "player_exit_validation") {
+            PaneCard {
+                SettingLabel(stringResource(R.string.im_player_exit_validation))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val firstRow = listOf(
+                        ExitValidationMode.DISABLED to R.string.im_player_exit_disabled,
+                        ExitValidationMode.CONFIRM to R.string.im_player_exit_confirm,
+                    )
+                    firstRow.forEach { (mode, labelRes) ->
+                        val selected = settings.exitValidation == mode
+                        ImNativeButton(
+                            label = stringResource(labelRes),
+                            onClick = { viewModel.updateSettings { it.copy(exitValidation = mode) } },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                val doubleBackSelected = settings.exitValidation == ExitValidationMode.DOUBLE_BACK
+                ImNativeButton(
+                    label = stringResource(R.string.im_player_exit_double_back),
+                    onClick = {
+                        viewModel.updateSettings {
+                            it.copy(exitValidation = ExitValidationMode.DOUBLE_BACK)
+                        }
+                    },
+                    selected = doubleBackSelected,
+                    primary = doubleBackSelected,
+                    height = 40.dp,
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = stringResource(R.string.im_player_exit_validation_desc),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+        item(key = "player_autostart") {
+            PaneCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingLabel(text = stringResource(R.string.im_player_autostart))
+                    Spacer(Modifier.weight(1f))
+                    ToggleButton(
+                        enabled = settings.autoStartOnBoot,
+                        onClick = {
+                            viewModel.updateSettings {
+                                it.copy(autoStartOnBoot = !it.autoStartOnBoot)
+                            }
+                        },
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.im_player_autostart_desc),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                )
             }
         }
         item(key = "player_saved_subtitles") {

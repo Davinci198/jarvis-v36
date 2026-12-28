@@ -1,0 +1,179 @@
+package com.jarvis.iptv.ui.player
+
+import android.view.KeyEvent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.jarvis.iptv.R
+import com.jarvis.iptv.ui.im.ImColors
+import com.jarvis.iptv.ui.im.ImDimens
+
+/** Confirmation dialog used when Exit validation is set to Confirm. Default focus stays safely. */
+@Composable
+internal fun PlayerExitConfirmDialog(
+    onStay: () -> Unit,
+    onExit: () -> Unit,
+) {
+    var focusIndex by remember { mutableIntStateOf(0) }
+    var centerDownSeen by remember { mutableStateOf(false) }
+    val rootFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { rootFocus.requestFocus() }
+    }
+    val labels = listOf(
+        stringResource(R.string.player_exit_stay),
+        stringResource(R.string.player_exit_leave),
+    )
+
+    fun activate(index: Int) {
+        if (index == 1) onExit() else onStay()
+    }
+
+    Dialog(
+        onDismissRequest = onStay,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ImColors.Scrim)
+                .focusRequester(rootFocus)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    val native = event.nativeKeyEvent
+                    val action = native.action
+                    val key = native.keyCode
+                    val center = key == KeyEvent.KEYCODE_DPAD_CENTER ||
+                        key == KeyEvent.KEYCODE_ENTER ||
+                        key == KeyEvent.KEYCODE_NUMPAD_ENTER
+                    val isLeft = key == KeyEvent.KEYCODE_DPAD_LEFT
+                    val isRight = key == KeyEvent.KEYCODE_DPAD_RIGHT
+                    val isUp = key == KeyEvent.KEYCODE_DPAD_UP
+                    val isDown = key == KeyEvent.KEYCODE_DPAD_DOWN
+                    when {
+                        center -> {
+                            if (action == KeyEvent.ACTION_DOWN) {
+                                if (native.repeatCount == 0) centerDownSeen = true
+                            } else if (action == KeyEvent.ACTION_UP) {
+                                val activateNow = centerDownSeen && native.repeatCount == 0
+                                centerDownSeen = false
+                                if (activateNow) activate(focusIndex)
+                            }
+                            true
+                        }
+
+                        (isLeft || isUp || isRight || isDown) && action == KeyEvent.ACTION_DOWN -> {
+                            if (native.repeatCount == 0) {
+                                focusIndex = if (focusIndex == 0) 1 else 0
+                            }
+                            true
+                        }
+
+                        key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE -> {
+                            if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) onStay()
+                            true
+                        }
+
+                        else -> false
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 420.dp)
+                    .fillMaxWidth(0.9f)
+                    .clip(RoundedCornerShape(ImDimens.CardRadius))
+                    .background(ImColors.Menu)
+                    .border(1.dp, ImColors.Outline, RoundedCornerShape(ImDimens.CardRadius))
+                    .padding(16.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.player_exit_confirm_title),
+                    color = ImColors.Text,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.player_exit_confirm_message),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                labels.forEachIndexed { index, label ->
+                    val focused = index == focusIndex
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(ImDimens.CardRadius))
+                            .background(if (focused) ImColors.Accent else ImColors.ButtonIdle)
+                            .then(
+                                if (focused) {
+                                    Modifier.border(
+                                        1.5.dp,
+                                        ImColors.Text,
+                                        RoundedCornerShape(ImDimens.CardRadius),
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable { activate(index) }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = label,
+                            color = ImColors.Text,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 15.sp,
+                            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

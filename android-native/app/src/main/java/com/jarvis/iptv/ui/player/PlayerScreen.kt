@@ -69,8 +69,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
@@ -80,6 +82,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -120,6 +123,7 @@ import com.jarvis.iptv.data.settings.ChannelTransition
 import com.jarvis.iptv.data.settings.PlayerClockPosition
 import com.jarvis.iptv.data.settings.PlayerClockTransparency
 import com.jarvis.iptv.data.settings.PlayerClockVisibility
+import com.jarvis.iptv.data.settings.PlayerExitGuard
 import com.jarvis.iptv.data.settings.PlayerLoadingIndicator
 import com.jarvis.iptv.data.settings.PlayerSeekSteps
 import com.jarvis.iptv.data.settings.ProgramIndicator
@@ -151,6 +155,8 @@ import com.jarvis.iptv.ui.im.rememberIsTvLayout
 import com.jarvis.iptv.data.subtitles.AutoSubtitleAction
 import com.jarvis.iptv.data.subtitles.OpenSubtitlesClient
 import com.jarvis.iptv.data.subtitles.SubtitleCache
+import com.jarvis.iptv.data.subtitles.SubtitleCue
+import com.jarvis.iptv.data.subtitles.SubtitleCues
 import com.jarvis.iptv.data.subtitles.SubtitleDelay
 import com.jarvis.iptv.data.subtitles.SubtitlePolicy
 import com.jarvis.iptv.data.subtitles.SubtitleRepository
@@ -297,7 +303,7 @@ fun PlayerScreen(
         }
     }
 
-    BackHandler {
+    BackHandler(enabled = streamState !is StreamState.Ready) {
         JarvisLog.i("UI player back id=${channel.id}")
         onBack()
     }
@@ -746,11 +752,15 @@ private fun PlayerContent(
     var autoSubtitleSearchStarted by remember(channel.id) { mutableStateOf(false) }
     var autoSubtitleSearchTrigger by remember(channel.id) { mutableIntStateOf(0) }
     var tracksVersion by remember(channel.id) { mutableIntStateOf(0) }
-    var pendingExternalTextSelect by remember(channel.id) { mutableStateOf(false) }
-    var pendingExternalMarkManual by remember(channel.id) { mutableStateOf(false) }
+    var externalSubtitleCues by remember(channel.id) { mutableStateOf<List<SubtitleCue>>(emptyList()) }
+    var externalSubtitleActive by remember(channel.id) { mutableStateOf(false) }
     var videoBadge by remember(channel.id) { mutableStateOf<String?>(null) }
     var subtitleDialogOpen by remember { mutableStateOf(false) }
     var subtitleSearchDialogOpen by remember { mutableStateOf(false) }
+    var exitConfirmOpen by remember { mutableStateOf(false) }
+    var lastExitBackAtMs by remember { mutableLongStateOf(0L) }
+    var exitHintVisible by remember { mutableStateOf(false) }
+    var exitHintTick by remember { mutableIntStateOf(0) }
     val nextFocus = remember { FocusRequester() }
     val nextEpisodeTarget = remember(
         channel.id,
@@ -922,7 +932,7 @@ private fun PlayerContent(
 
             override fun onTracksChanged(tracks: Tracks) {
                 val audios = collectTrackChoices(tracks, C.TRACK_TYPE_AUDIO)
-                val texts = collectTrackChoices(tracks, C.TRACK_TYPE_TEXT, attachedSubtitleLabel)
+                val texts = collectTrackChoices(tracks, C.TRACK_TYPE_TEXT)
                 audioTracks = audios
                 textTracks = texts
                 if (audioSelection >= audios.size) audioSelection = -1
@@ -1552,6 +1562,7 @@ private fun PlayerContent(
 
     fun applyTextSelection(index: Int, markManual: Boolean = true) {
         if (markManual) manualTextChoice = true
+        externalSubtitleActive = false
         textSelection = index
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -1569,6 +1580,18 @@ private fun PlayerContent(
         )
     }
 
+    fun selectExternalSubtitle(markManual: Boolean = true) {
+        if (attachedSubtitleLabel == null || externalSubtitleCues.isEmpty()) return
+        if (markManual) manualTextChoice = true
+        externalSubtitleActive = true
+        textSelection = -1
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        exoPlayer.trackSelectionParameters = builder.build()
+        JarvisLog.i("PLAYER text select external manual=$markManual")
+    }
+
     fun updateSubtitleDelay(newDelayMs: Long) {
         val clamped = newDelayMs.coerceIn(-SubtitleDelay.MAX_MS, SubtitleDelay.MAX_MS)
         subtitleDelayMs = clamped
@@ -1581,35 +1604,30 @@ private fun PlayerContent(
             JarvisLog.w("PLAYER external subtitle ignored for live id=${channel.id}")
             return false
         }
-        try {
-            val position = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val wasPlaying = exoPlayer.playWhenReady
-            val speed = playbackSpeed
-            val previousParams = exoPlayer.trackSelectionParameters
+        return try {
+            // Render the downloaded SRT in our own overlay. Replacing the MediaItem here used
+            // to reopen the network stream and could stall/block the provider connection.
+            val cues = SubtitleCues.parse(file.readText(Charsets.UTF_8))
+            if (cues.isEmpty()) {
+                JarvisLog.w("PLAYER external subtitle empty id=${channel.id} file=${file.name}")
+                Toast.makeText(context, subtitleApplyFailedNotice, Toast.LENGTH_SHORT).show()
+                return false
+            }
             attachedSubtitleLabel = externalSubtitleLabel
-            pendingExternalTextSelect = true
-            pendingExternalMarkManual = !auto
-            if (!auto) manualTextChoice = true
-            exoPlayer.setMediaItem(
-                buildPlayerMediaItem(streamUrl, file.absolutePath, externalSubtitleLabel),
-                false,
+            externalSubtitleCues = cues
+            selectExternalSubtitle(markManual = !auto)
+            JarvisLog.i(
+                "PLAYER external subtitle attach id=${channel.id} auto=$auto cues=${cues.size} " +
+                    "posMs=${exoPlayer.currentPosition.coerceAtLeast(0L)}"
             )
-            exoPlayer.trackSelectionParameters = previousParams.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .build()
-            exoPlayer.setPlaybackSpeed(speed)
-            exoPlayer.playWhenReady = wasPlaying
-            exoPlayer.seekTo(position)
-            exoPlayer.prepare()
-            JarvisLog.i("PLAYER external subtitle attach id=${channel.id} auto=$auto posMs=$position")
             return true
         } catch (error: Exception) {
             attachedSubtitleLabel = null
-            pendingExternalTextSelect = false
-            pendingExternalMarkManual = false
+            externalSubtitleCues = emptyList()
+            externalSubtitleActive = false
             JarvisLog.e("PLAYER external subtitle attach failed id=${channel.id}", error)
             Toast.makeText(context, subtitleApplyFailedNotice, Toast.LENGTH_SHORT).show()
-            return false
+            false
         }
     }
 
@@ -1629,17 +1647,6 @@ private fun PlayerContent(
 
     LaunchedEffect(tracksVersion, settings.subtitlesEnabled, manualTextChoice, attachedSubtitleLabel) {
         if (tracksVersion <= 0) return@LaunchedEffect
-        if (pendingExternalTextSelect && attachedSubtitleLabel != null) {
-            val externalIndex = textTracks.indexOfFirst { it.external }
-            if (externalIndex >= 0) {
-                val markManual = pendingExternalMarkManual
-                pendingExternalTextSelect = false
-                pendingExternalMarkManual = false
-                if (markManual || !manualTextChoice) {
-                    applyTextSelection(externalIndex, markManual = markManual)
-                }
-            }
-        }
         if (!settings.subtitlesEnabled || manualTextChoice) return@LaunchedEffect
         val embeddedChoices = textTracks.filterNot { it.external }
         val embeddedTrackInfos = embeddedChoices.map { choice ->
@@ -1867,6 +1874,39 @@ private fun PlayerContent(
         }
     }
 
+    fun requestExit() {
+        val now = System.currentTimeMillis()
+        when (
+            PlayerExitGuard.decide(
+                mode = settings.exitValidation,
+                nowMs = now,
+                lastBackAtMs = lastExitBackAtMs.takeIf { it > 0L },
+            )
+        ) {
+            PlayerExitGuard.Decision.ExitNow,
+            PlayerExitGuard.Decision.ExitDoubleBack -> {
+                lastExitBackAtMs = 0L
+                exitHintVisible = false
+                JarvisLog.i("UI player back id=${channel.id} exit=${settings.exitValidation.key}")
+                onBack()
+            }
+
+            PlayerExitGuard.Decision.Confirm -> {
+                lastExitBackAtMs = 0L
+                exitHintVisible = false
+                exitConfirmOpen = true
+                JarvisLog.i("UI player exit confirm id=${channel.id}")
+            }
+
+            PlayerExitGuard.Decision.FirstBack -> {
+                lastExitBackAtMs = now
+                exitHintVisible = true
+                exitHintTick += 1
+                JarvisLog.i("UI player exit double-back hint id=${channel.id}")
+            }
+        }
+    }
+
     fun triggerContextBack() {
         if (seekHudVisible) {
             seekHudVisible = false
@@ -1874,12 +1914,10 @@ private fun PlayerContent(
             if (settings.backHidesControlsFirst) {
                 controlsVisible = false
             } else {
-                JarvisLog.i("UI player back id=${channel.id}")
-                onBack()
+                requestExit()
             }
         } else {
-            JarvisLog.i("UI player back id=${channel.id}")
-            onBack()
+            requestExit()
         }
     }
 
@@ -1918,8 +1956,32 @@ private fun PlayerContent(
                 bannerRequest += 1
             }
             RemoteAction.BACK_CONTEXT -> triggerContextBack()
-            RemoteAction.CLOSE_PLAYER -> onBack()
+            RemoteAction.CLOSE_PLAYER -> requestExit()
         }
+    }
+
+    LaunchedEffect(exitHintTick) {
+        if (exitHintTick <= 0) return@LaunchedEffect
+        delay(PlayerExitGuard.DOUBLE_BACK_WINDOW_MS)
+        exitHintVisible = false
+        lastExitBackAtMs = 0L
+    }
+
+    BackHandler(
+        enabled = !channelListOpen && !historyListOpen && !seriesPanelOpen && resumePromptMs <= 0L,
+    ) {
+        if (nextCountdown > 0) {
+            nextCountdown = 0
+            controlsVisible = false
+            JarvisLog.i("PLAYER next episode cancelled id=${channel.id}")
+        } else {
+            triggerContextBack()
+        }
+    }
+
+    val activeSubtitleLabel = when {
+        externalSubtitleActive && attachedSubtitleLabel != null -> attachedSubtitleLabel ?: externalSubtitleLabel
+        else -> textTracks.getOrNull(textSelection)?.label ?: stringResource(R.string.player_track_off)
     }
 
     Box(
@@ -1941,7 +2003,7 @@ private fun PlayerContent(
                 val isDown = keyCode == KeyEvent.KEYCODE_DPAD_DOWN
                 val isBackKey = keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE
 
-                if (subtitleDialogOpen || subtitleSearchDialogOpen) {
+                if (subtitleDialogOpen || subtitleSearchDialogOpen || exitConfirmOpen) {
                     return@onPreviewKeyEvent false
                 }
 
@@ -2301,8 +2363,7 @@ private fun PlayerContent(
                         if (settings.backHidesControlsFirst) {
                             controlsVisible = false
                         } else {
-                            JarvisLog.i("UI player back id=${channel.id}")
-                            onBack()
+                            requestExit()
                         }
                     }
                     return@onPreviewKeyEvent true
@@ -2317,8 +2378,7 @@ private fun PlayerContent(
                         return@onPreviewKeyEvent true
                     }
                     if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) {
-                        JarvisLog.i("UI player back id=${channel.id}")
-                        onBack()
+                        requestExit()
                     }
                     return@onPreviewKeyEvent true
                 }
@@ -2443,6 +2503,14 @@ private fun PlayerContent(
                         .background(Color.Black),
                 )
             }
+            ExternalSubtitleOverlay(
+                exoPlayer = exoPlayer,
+                cues = externalSubtitleCues,
+                active = externalSubtitleActive,
+                delayMs = subtitleDelayMs,
+                scalePercent = settings.subtitleScalePercent,
+                modifier = Modifier.fillMaxSize(),
+            )
             if (!isInPip) {
             Box(
                 modifier = Modifier
@@ -3048,10 +3116,8 @@ private fun PlayerContent(
                                 compact = true,
                             )
                         }
-                        val subtitleLabel = textTracks.getOrNull(textSelection)?.label
-                            ?: stringResource(R.string.player_track_off)
                         HudButton(
-                            label = stringResource(R.string.player_subtitle, subtitleLabel.take(14)),
+                            label = stringResource(R.string.player_subtitle, activeSubtitleLabel.take(14)),
                             onClick = { subtitleDialogOpen = true },
                             compact = true,
                         )
@@ -3254,6 +3320,14 @@ private fun PlayerContent(
                         resumePromptVisible = resumePromptMs > 0L,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    ExternalSubtitleOverlay(
+                        exoPlayer = exoPlayer,
+                        cues = externalSubtitleCues,
+                        active = externalSubtitleActive,
+                        delayMs = subtitleDelayMs,
+                        scalePercent = settings.subtitleScalePercent,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
 
                 Column(
@@ -3397,10 +3471,8 @@ private fun PlayerContent(
                                 compact = true,
                             )
                         }
-                        val subtitleLabel = textTracks.getOrNull(textSelection)?.label
-                            ?: stringResource(R.string.player_track_off)
                         HudButton(
-                            label = stringResource(R.string.player_subtitle, subtitleLabel.take(14)),
+                            label = stringResource(R.string.player_subtitle, activeSubtitleLabel.take(14)),
                             onClick = { subtitleDialogOpen = true },
                             compact = true,
                         )
@@ -3490,6 +3562,37 @@ private fun PlayerContent(
                 }
             }
         }
+        if (exitHintVisible) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 96.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(ImColors.Dialog)
+                    .border(1.dp, ImColors.Accent, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.player_exit_double_back_hint),
+                    color = ImColors.Text,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+        if (exitConfirmOpen) {
+            PlayerExitConfirmDialog(
+                onStay = { exitConfirmOpen = false },
+                onExit = {
+                    exitConfirmOpen = false
+                    lastExitBackAtMs = 0L
+                    exitHintVisible = false
+                    JarvisLog.i("UI player exit confirmed id=${channel.id}")
+                    onBack()
+                },
+            )
+        }
         if (sleepTimerDialogOpen) {
             PlayerSleepTimerDialog(
                 activeMinutes = sleepTimerMinutes,
@@ -3502,13 +3605,13 @@ private fun PlayerContent(
             )
         }
         if (subtitleDialogOpen) {
-            val embeddedChoices = textTracks.filterNot { it.external }
-            val selectedChoice = textTracks.getOrNull(textSelection)
+            val embeddedChoices = textTracks
+            val selectedChoice = if (externalSubtitleActive) null else textTracks.getOrNull(textSelection)
             val selectedEmbeddedIndex = selectedChoice
-                ?.takeIf { !it.external }
                 ?.let { selected -> embeddedChoices.indexOf(selected) }
+                ?.takeIf { it >= 0 }
                 ?: -1
-            val externalSelected = selectedChoice?.external == true
+            val externalSelected = externalSubtitleActive && attachedSubtitleLabel != null
             val embeddedLabels = ArrayList<String>(embeddedChoices.size)
             for (choice in embeddedChoices) {
                 embeddedLabels += stringResource(R.string.im_subtitle_track_stream, choice.label)
@@ -3533,8 +3636,7 @@ private fun PlayerContent(
                     subtitleDialogOpen = false
                 },
                 onSelectExternal = {
-                    val externalIndex = textTracks.indexOfFirst { it.external }
-                    if (externalIndex >= 0) applyTextSelection(externalIndex, markManual = true)
+                    selectExternalSubtitle(markManual = true)
                     subtitleDialogOpen = false
                 },
                 onOpenSearch = {
@@ -4346,6 +4448,55 @@ private class PlayerFrameGrabber {
         val view = textureView ?: return null
         if (!view.isAvailable) return null
         return runCatching { view.bitmap }.getOrNull()
+    }
+}
+
+@Composable
+private fun ExternalSubtitleOverlay(
+    exoPlayer: ExoPlayer,
+    cues: List<SubtitleCue>,
+    active: Boolean,
+    delayMs: Long,
+    scalePercent: Int,
+    modifier: Modifier = Modifier,
+) {
+    if (!active || cues.isEmpty()) return
+    var visibleText by remember(cues) { mutableStateOf<String?>(null) }
+    LaunchedEffect(exoPlayer, cues, delayMs) {
+        while (true) {
+            val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val next = SubtitleCues.textAtWithDelay(cues, positionMs, delayMs)
+            if (next != visibleText) visibleText = next
+            delay(100)
+        }
+    }
+    val text = visibleText ?: return
+    val fontSize = if (scalePercent > 0) {
+        20f * scalePercent.coerceIn(50, 200) / 100f
+    } else {
+        20f
+    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 28.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Text(
+            text = text,
+            color = Color.White,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = fontSize.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            style = TextStyle(
+                shadow = Shadow(color = Color.Black, offset = Offset(0f, 2f), blurRadius = 4f),
+            ),
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color.Black.copy(alpha = 0.55f))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        )
     }
 }
 
