@@ -52,6 +52,7 @@ import com.jarvis.iptv.data.diagnostics.CodecRow
 import com.jarvis.iptv.data.epg.EpgStatus
 import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.data.settings.ChannelTransition
+import com.jarvis.iptv.data.settings.EpgShift
 import com.jarvis.iptv.data.settings.ExitValidationMode
 import com.jarvis.iptv.data.settings.ParentalControl
 import com.jarvis.iptv.data.settings.PlayerClockPosition
@@ -1344,6 +1345,75 @@ internal fun ImPlaylistsBackupPane(
                     iconRes = R.drawable.ic_refresh_im,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                SettingLabel(stringResource(R.string.im_playlists_epg_shift))
+                Text(
+                    text = stringResource(
+                        R.string.im_playlists_epg_shift_desc,
+                        EpgShift.label(settings.epgShiftMinutes),
+                    ),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ImNativeButton(
+                        label = stringResource(R.string.im_playlists_epg_shift_minus_hour),
+                        onClick = {
+                            viewModel.updateSettings {
+                                it.copy(epgShiftMinutes = EpgShift.adjust(it.epgShiftMinutes, -60))
+                            }
+                        },
+                        height = 38.dp,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    ImNativeButton(
+                        label = stringResource(R.string.im_playlists_epg_shift_minus_half),
+                        onClick = {
+                            viewModel.updateSettings {
+                                it.copy(epgShiftMinutes = EpgShift.adjust(it.epgShiftMinutes, -30))
+                            }
+                        },
+                        height = 38.dp,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    val shiftIsZero = EpgShift.normalize(settings.epgShiftMinutes) == 0
+                    ImNativeButton(
+                        label = stringResource(R.string.im_playlists_epg_shift_reset),
+                        onClick = { viewModel.updateSettings { it.copy(epgShiftMinutes = 0) } },
+                        selected = shiftIsZero,
+                        primary = shiftIsZero,
+                        height = 38.dp,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    ImNativeButton(
+                        label = stringResource(R.string.im_playlists_epg_shift_plus_half),
+                        onClick = {
+                            viewModel.updateSettings {
+                                it.copy(epgShiftMinutes = EpgShift.adjust(it.epgShiftMinutes, 30))
+                            }
+                        },
+                        height = 38.dp,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    ImNativeButton(
+                        label = stringResource(R.string.im_playlists_epg_shift_plus_hour),
+                        onClick = {
+                            viewModel.updateSettings {
+                                it.copy(epgShiftMinutes = EpgShift.adjust(it.epgShiftMinutes, 60))
+                            }
+                        },
+                        height = 38.dp,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 SettingLabel(stringResource(R.string.im_playlists_auto_refresh))
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -243,6 +243,13 @@
     <string name="im_playlists_refresh_title">Playlist &amp; EPG refresh</string>
     <string name="im_playlists_refresh_playlist">Refresh playlist now</string>
     <string name="im_playlists_refresh_epg">Refresh EPG now</string>
+    <string name="im_playlists_epg_shift">EPG time shift</string>
+    <string name="im_playlists_epg_shift_desc">Current offset: %1$s. Use it when program times are shifted by the provider or timezone.</string>
+    <string name="im_playlists_epg_shift_minus_hour">-1h</string>
+    <string name="im_playlists_epg_shift_minus_half">-30m</string>
+    <string name="im_playlists_epg_shift_reset">0</string>
+    <string name="im_playlists_epg_shift_plus_half">+30m</string>
+    <string name="im_playlists_epg_shift_plus_hour">+1h</string>
     <string name="im_playlists_auto_refresh">Auto-refresh interval</string>
     <string name="im_playlists_auto_off">Off</string>
     <string name="im_playlists_hours">%1$d h</string>

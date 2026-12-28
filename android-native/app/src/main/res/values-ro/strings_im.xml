@@ -243,6 +243,13 @@
     <string name="im_playlists_refresh_title">Actualizare listă &amp; EPG</string>
     <string name="im_playlists_refresh_playlist">Actualizează lista acum</string>
     <string name="im_playlists_refresh_epg">Actualizează EPG acum</string>
+    <string name="im_playlists_epg_shift">Decalaj orar EPG</string>
+    <string name="im_playlists_epg_shift_desc">Decalaj curent: %1$s. Folosește-l când orele programelor sunt deplasate de furnizor sau fus orar.</string>
+    <string name="im_playlists_epg_shift_minus_hour">-1h</string>
+    <string name="im_playlists_epg_shift_minus_half">-30m</string>
+    <string name="im_playlists_epg_shift_reset">0</string>
+    <string name="im_playlists_epg_shift_plus_half">+30m</string>
+    <string name="im_playlists_epg_shift_plus_hour">+1h</string>
     <string name="im_playlists_auto_refresh">Interval actualizare automată</string>
     <string name="im_playlists_auto_off">Oprit</string>
     <string name="im_playlists_hours">%1$d h</string>
