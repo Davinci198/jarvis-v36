@@ -34,6 +34,14 @@ object StalkerEpgParser {
         val description: String?,
     )
 
+    data class Entry(
+        val title: String?,
+        val description: String? = null,
+        val start: String? = null,
+        val end: String? = null,
+        val durationSeconds: String? = null,
+    )
+
     fun parse(
         payload: JsonElement?,
         nowMs: Long,
@@ -42,27 +50,45 @@ object StalkerEpgParser {
     ): List<EpgProgram> {
         val events = findEvents(payload)
         if (events.isEmpty() || maxPrograms <= 0) return emptyList()
-        val raw = events.mapNotNull { obj ->
-            val title = obj.str("name", "title", "program", "progname")
+        return parseEntries(
+            entries = events.map { obj ->
+                Entry(
+                    title = obj.str("name", "title", "program", "progname"),
+                    description = obj.str("descr", "description", "desc"),
+                    start = obj.str("time", "start_time", "start", "time_start", "startTime"),
+                    end = obj.str("time_to", "end_time", "stop", "end", "time_end", "endTime"),
+                    durationSeconds = obj.str("duration", "duration_sec", "length"),
+                )
+            },
+            nowMs = nowMs,
+            timeZone = timeZone,
+            maxPrograms = maxPrograms,
+        )
+    }
+
+    fun parseEntries(
+        entries: List<Entry>,
+        nowMs: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        maxPrograms: Int = DEFAULT_MAX_PROGRAMS,
+    ): List<EpgProgram> {
+        if (entries.isEmpty() || maxPrograms <= 0) return emptyList()
+        val raw = entries.mapNotNull { entry ->
+            val title = entry.title
                 ?.replace(WS_RE, " ")
                 ?.trim()
                 ?.take(TITLE_MAX_CHARS)
                 ?.takeIf { it.isNotEmpty() }
                 ?: return@mapNotNull null
-            val start = parseTime(
-                obj.str("time", "start_time", "start", "time_start", "startTime"),
-                timeZone,
-            ) ?: return@mapNotNull null
-            val end = parseTime(
-                obj.str("time_to", "end_time", "stop", "end", "time_end", "endTime"),
-                timeZone,
-            )?.takeIf { it > start }
-            val duration = obj.str("duration", "duration_sec", "length")
+            val start = parseTime(entry.start, timeZone) ?: return@mapNotNull null
+            val end = parseTime(entry.end, timeZone)?.takeIf { it > start }
+            val duration = entry.durationSeconds
+                ?.trim()
                 ?.toLongOrNull()
                 ?.takeIf { it > 0 }
                 ?.let { it * 1000L }
                 ?.takeIf { it > 0 }
-            val description = obj.str("descr", "description", "desc")
+            val description = entry.description
                 ?.replace(WS_RE, " ")
                 ?.trim()
                 ?.take(DESC_MAX_CHARS)

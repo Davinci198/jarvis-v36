@@ -1,5 +1,6 @@
 package com.jarvis.iptv.data.settings
 
+import com.jarvis.iptv.ui.player.PlayerChannelBannerPolicy
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -219,6 +220,20 @@ class PlayerOverlaySettingsTest {
         assertTrue(ProgramIndicator.FULL.showsBanner)
         assertTrue(ProgramIndicator.FULL.isFull)
         assertEquals(6_000L, ProgramIndicator.FULL.bannerDurationMs)
+    }
+
+    @Test
+    fun channelBannerShowsRunningProgramForDefaultIndicatorAndProgressOnlyForFull() {
+        assertTrue(PlayerChannelBannerPolicy.showsProgram(ProgramIndicator.DEFAULT, infoRequested = false))
+        assertFalse(PlayerChannelBannerPolicy.showsProgress(ProgramIndicator.DEFAULT, infoRequested = false))
+
+        assertTrue(PlayerChannelBannerPolicy.showsProgram(ProgramIndicator.FULL, infoRequested = false))
+        assertTrue(PlayerChannelBannerPolicy.showsProgress(ProgramIndicator.FULL, infoRequested = false))
+
+        assertFalse(PlayerChannelBannerPolicy.showsProgram(ProgramIndicator.DISABLED, infoRequested = false))
+        assertFalse(PlayerChannelBannerPolicy.showsProgress(ProgramIndicator.DISABLED, infoRequested = false))
+        assertTrue(PlayerChannelBannerPolicy.showsProgram(ProgramIndicator.DISABLED, infoRequested = true))
+        assertTrue(PlayerChannelBannerPolicy.showsProgress(ProgramIndicator.DISABLED, infoRequested = true))
     }
 
     @Test

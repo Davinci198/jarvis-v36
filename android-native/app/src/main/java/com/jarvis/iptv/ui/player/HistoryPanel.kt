@@ -49,6 +49,7 @@ internal fun HistoryPanel(
     onRemoveSelected: () -> Unit,
     onClearAll: () -> Unit,
     footerIndex: Int = -1,
+    topActionIndex: Int = -1,
     modifier: Modifier = Modifier,
 ) {
     val uncategorizedLabel = stringResource(R.string.player_uncategorized)
@@ -109,6 +110,17 @@ internal fun HistoryPanel(
                 )
             }
         } else {
+            HistoryActionRow(
+                selectedIndex = topActionIndex,
+                onRemoveSelected = onRemoveSelected,
+                onClearAll = onClearAll,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(JarvisColors.border),
+            )
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -214,26 +226,39 @@ internal fun HistoryPanel(
                     .height(1.dp)
                     .background(JarvisColors.border),
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                HistoryFooterButton(
-                    label = stringResource(R.string.player_history_remove),
-                    selected = footerIndex == 0,
-                    onClick = onRemoveSelected,
-                    modifier = Modifier.weight(1f),
-                )
-                HistoryFooterButton(
-                    label = stringResource(R.string.player_history_clear_all),
-                    selected = footerIndex == 1,
-                    onClick = onClearAll,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            HistoryActionRow(
+                selectedIndex = footerIndex,
+                onRemoveSelected = onRemoveSelected,
+                onClearAll = onClearAll,
+            )
         }
+    }
+}
+
+@Composable
+private fun HistoryActionRow(
+    selectedIndex: Int,
+    onRemoveSelected: () -> Unit,
+    onClearAll: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        HistoryFooterButton(
+            label = stringResource(R.string.player_history_remove),
+            selected = selectedIndex == 0,
+            onClick = onRemoveSelected,
+            modifier = Modifier.weight(1f),
+        )
+        HistoryFooterButton(
+            label = stringResource(R.string.player_history_clear_all),
+            selected = selectedIndex == 1,
+            onClick = onClearAll,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

@@ -614,8 +614,10 @@ private fun PlayerContent(
     val pickerCenterHold = remember { ImCenterHold() }
     var historyIndex by remember { mutableIntStateOf(0) }
     var historyFooterIndex by remember { mutableIntStateOf(-1) }
+    var historyTopIndex by remember { mutableIntStateOf(-1) }
     var sleepTimerDialogOpen by remember { mutableStateOf(false) }
-    var showChannelBanner by remember { mutableStateOf(true) }
+    var showChannelBanner by remember(channel.id) { mutableStateOf(true) }
+    var bannerProgramTitle by remember(channel.id) { mutableStateOf<String?>(null) }
     var showInfoBanner by remember { mutableStateOf(false) }
     var bannerRequest by remember { mutableIntStateOf(0) }
     var interactionTick by remember { mutableStateOf(0) }
@@ -1214,11 +1216,20 @@ private fun PlayerContent(
         if (playbackError != null) controlsVisible = true
     }
 
-    LaunchedEffect(programIndicator) {
-        if (showChannelBanner) {
-            delay(programIndicator.bannerDurationMs)
-            showChannelBanner = false
+    LaunchedEffect(channel.id, epgCurrent?.title) {
+        if (channel.kind == ChannelKind.LIVE && bannerProgramTitle == null) {
+            epgCurrent?.title?.let { bannerProgramTitle = it }
         }
+    }
+
+    LaunchedEffect(channel.id, bannerProgramTitle, programIndicator) {
+        if (!programIndicator.showsBanner) {
+            showChannelBanner = false
+            return@LaunchedEffect
+        }
+        showChannelBanner = true
+        delay(programIndicator.bannerDurationMs)
+        showChannelBanner = false
     }
 
     LaunchedEffect(bannerRequest) {
@@ -1257,6 +1268,7 @@ private fun PlayerContent(
         if (historyChannels.isEmpty()) {
             historyIndex = 0
             historyFooterIndex = -1
+            historyTopIndex = -1
         } else if (historyIndex > historyChannels.lastIndex) {
             historyIndex = historyChannels.lastIndex
         }
@@ -1499,6 +1511,7 @@ private fun PlayerContent(
         val currentIndex = historyChannels.indexOfFirst { it.id == channel.id }
         historyIndex = if (currentIndex >= 0) currentIndex else 0
         historyFooterIndex = -1
+        historyTopIndex = -1
         channelListOpen = false
         controlsVisible = false
         seekHudVisible = false
@@ -1511,6 +1524,7 @@ private fun PlayerContent(
         if (!historyListOpen) return
         historyListOpen = false
         historyFooterIndex = -1
+        historyTopIndex = -1
         JarvisLog.i("PLAYER history close")
     }
 
@@ -2278,7 +2292,31 @@ private fun PlayerContent(
 
                 if (!isInPip && isFullscreen && historyListOpen) {
                     if (action == KeyEvent.ACTION_DOWN) {
-                        if (historyFooterIndex >= 0) {
+                        if (historyTopIndex >= 0) {
+                            when {
+                                isDown -> {
+                                    historyTopIndex = -1
+                                    if (historyChannels.isNotEmpty()) historyIndex = 0
+                                }
+
+                                isLeft -> historyTopIndex = 0
+
+                                isRight -> historyTopIndex = 1
+
+                                isCenterKey -> {
+                                    if (native.repeatCount == 0) {
+                                        if (historyTopIndex == 0) {
+                                            removeSelectedHistoryChannel()
+                                        } else {
+                                            JarvisLog.i("PLAYER history clear")
+                                            viewModel.clearHistory()
+                                            historyFooterIndex = -1
+                                            historyTopIndex = -1
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (historyFooterIndex >= 0) {
                             when {
                                 isUp -> historyFooterIndex = -1
 
@@ -2294,6 +2332,7 @@ private fun PlayerContent(
                                             JarvisLog.i("PLAYER history clear")
                                             viewModel.clearHistory()
                                             historyFooterIndex = -1
+                                            historyTopIndex = -1
                                         }
                                     }
                                 }
@@ -2302,11 +2341,15 @@ private fun PlayerContent(
                             when {
                                 isUp -> {
                                     if (historyChannels.isNotEmpty()) {
-                                        historyIndex = PlayerChannels.stepIndex(
-                                            historyIndex,
-                                            -1,
-                                            historyChannels.size,
-                                        )
+                                        if (historyIndex == 0) {
+                                            historyTopIndex = 0
+                                        } else {
+                                            historyIndex = PlayerChannels.stepIndex(
+                                                historyIndex,
+                                                -1,
+                                                historyChannels.size,
+                                            )
+                                        }
                                     }
                                 }
 
@@ -2675,89 +2718,19 @@ private fun PlayerContent(
                 !seekHudVisible &&
                 !seriesPanelOpen
             ) {
-                Column(
+                PlayerChannelBanner(
+                    channel = channel,
+                    program = epgCurrent,
+                    indicator = programIndicator,
+                    infoRequested = showInfoBanner,
+                    uncategorizedLabel = uncategorizedLabel,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(
                             start = 18.dp,
                             top = if (clockTopLeftReserve) 68.dp else 18.dp,
-                        )
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(ImColors.Dialog)
-                        .border(1.dp, ImColors.Outline, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                ) {
-                    Text(
-                        text = channel.name,
-                        color = ImColors.Text,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
-                        color = ImColors.TextDim,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 11.sp,
-                        letterSpacing = 1.2.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (
-                        ((programIndicator.isFull && programIndicator.showsBanner) || showInfoBanner) &&
-                        channel.kind == ChannelKind.LIVE &&
-                        epgCurrent != null
-                    ) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = epgCurrent.title,
-                            color = ImColors.Text,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (epgCurrent.endMs > epgCurrent.startMs) {
-                            val currentMs = System.currentTimeMillis()
-                            val progress = ((currentMs - epgCurrent.startMs).toFloat() /
-                                (epgCurrent.endMs - epgCurrent.startMs).toFloat()).coerceIn(0f, 1f)
-                            Row(
-                                modifier = Modifier.padding(top = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "${ImFormat.clockTime24(epgCurrent.startMs)} – ${ImFormat.clockTime24(epgCurrent.endMs)}",
-                                    color = ImColors.TextDim,
-                                    fontFamily = FontFamily.SansSerif,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 0.8.sp,
-                                )
-                                ImProgressBar(
-                                    fraction = progress,
-                                    modifier = Modifier.width(84.dp),
-                                    height = 4.dp,
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = when {
-                            isSeriesEpisode -> stringResource(R.string.player_hint_episodes)
-                            channel.kind == ChannelKind.LIVE ->
-                                stringResource(R.string.player_hint_live)
-                            else -> stringResource(R.string.player_hint_default)
-                        },
-                        color = ImColors.TextMuted,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 10.sp,
-                        letterSpacing = 0.6.sp,
-                    )
-                }
+                        ),
+                )
             }
             if (controlsVisible) {
                 Box(
@@ -3249,8 +3222,10 @@ private fun PlayerContent(
                         JarvisLog.i("PLAYER history clear")
                         viewModel.clearHistory()
                         historyFooterIndex = -1
+                        historyTopIndex = -1
                     },
                     footerIndex = historyFooterIndex,
+                    topActionIndex = historyTopIndex,
                     modifier = Modifier.align(Alignment.CenterEnd),
                 )
             }
