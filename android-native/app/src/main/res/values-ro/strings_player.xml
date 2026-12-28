@@ -55,7 +55,7 @@
     <string name="player_buffering_stream">SE ÎNCARCĂ STREAMUL...</string>
     <string name="player_history_title">ISTORIC CANALE</string>
     <string name="player_history_empty_hint">Canalele redate recent apar aici · ←/→/Back închide</string>
-    <string name="player_history_hint">%1$d canale recente · ↑↓ selectează · OK redă · ↓ = ștergere · BACK închide</string>
+    <string name="player_history_hint">%1$d canale recente · ↑↓ selectează · OK redă · ↑/↓ = acțiuni · BACK închide</string>
     <string name="player_history_empty">NICIUN CANAL ÎN ISTORIC</string>
     <string name="player_now_playing">▶ ACUM</string>
     <string name="player_choose_player">Alege player</string>

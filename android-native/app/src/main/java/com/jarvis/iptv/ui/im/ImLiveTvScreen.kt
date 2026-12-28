@@ -69,6 +69,7 @@ import com.jarvis.iptv.ui.guide.TvGuideState
 
 private const val SLOT_MS = 30L * 60L * 1000L
 private const val WINDOW_SLOTS = 5
+private const val EPG_RETRY_WINDOW_MS = 5L * 60L * 1000L
 private const val TOP_MENU = 0
 private const val TOP_GROUP = 1
 private const val TOP_LIVE = 2
@@ -165,9 +166,6 @@ internal fun ImLiveTvScreen(
         if (selectedGroup != activeGroup && ui.source.hydrated) onGroupSelected(selectedGroup)
     }
     val focusedChannel = filtered.getOrNull(focusedIndex)
-    LaunchedEffect(focusedChannel?.id) {
-        focusedChannel?.let { onRequestEpg(it) }
-    }
     LaunchedEffect(focusedIndex, filtered.size) {
         if (filtered.isNotEmpty() && focusedIndex >= 0) {
             val visible = listState.layoutInfo.visibleItemsInfo
@@ -200,6 +198,14 @@ internal fun ImLiveTvScreen(
         ?: focusedPrograms.firstOrNull { now >= it.startMs && now < it.endMs }
         ?: focusedPrograms.firstOrNull { it.startMs > now }
         ?: focusedPrograms.firstOrNull()
+    val focusedCurrentProgram = focusedPrograms.firstOrNull { now >= it.startMs && now < it.endMs }
+    LaunchedEffect(
+        focusedChannel?.id,
+        focusedCurrentProgram?.endMs,
+        now / EPG_RETRY_WINDOW_MS,
+    ) {
+        focusedChannel?.let { onRequestEpg(it) }
+    }
 
     val playlistName = ui.draft.listName.trim().ifEmpty {
         ui.source.savedLists.firstOrNull { it.id == ui.source.currentListId }?.name

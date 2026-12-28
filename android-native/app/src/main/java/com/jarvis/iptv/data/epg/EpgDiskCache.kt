@@ -1,6 +1,10 @@
 package com.jarvis.iptv.data.epg
 
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -13,7 +17,7 @@ private data class EpgCacheEnvelope(
 
 class EpgDiskCache(
     private val file: File,
-    private val maxChannels: Int = 500,
+    private val maxChannels: Int = 10_000,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -23,7 +27,19 @@ class EpgDiskCache(
     fun load(sourceId: String): EpgState? {
         if (!file.exists()) return null
         return try {
-            val envelope = json.decodeFromString(EpgCacheEnvelope.serializer(), file.readText())
+            val bytes = file.readBytes()
+            val isGzip = bytes.size >= 2 &&
+                (bytes[0].toInt() and 0xFF) == 0x1f &&
+                (bytes[1].toInt() and 0xFF) == 0x8b
+            val text = if (isGzip) {
+                GZIPInputStream(ByteArrayInputStream(bytes))
+                    .bufferedReader(Charsets.UTF_8)
+                    .use { it.readText() }
+            } else {
+                // Backwards compatibility with plain JSON cache files.
+                String(bytes, Charsets.UTF_8)
+            }
+            val envelope = json.decodeFromString(EpgCacheEnvelope.serializer(), text)
             if (envelope.sourceId != sourceId) {
                 null
             } else {
@@ -65,7 +81,11 @@ class EpgDiskCache(
             val parent = file.parentFile
             if (parent != null && !parent.exists()) parent.mkdirs()
             val temp = File(file.parentFile, "${file.name}.tmp")
-            temp.writeText(json.encodeToString(EpgCacheEnvelope.serializer(), envelope))
+            val payload = json.encodeToString(EpgCacheEnvelope.serializer(), envelope)
+                .toByteArray(Charsets.UTF_8)
+            GZIPOutputStream(FileOutputStream(temp)).use { out ->
+                out.write(payload)
+            }
             if (!temp.renameTo(file)) temp.delete()
         } catch (_: Exception) {
             // Cache is best-effort; keep the app running if the disk write fails.

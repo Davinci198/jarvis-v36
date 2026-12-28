@@ -16,11 +16,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromStream
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -44,6 +48,18 @@ interface EpgRemote {
         channelId: String,
         nowMs: Long,
     ): List<EpgProgram>
+
+    /**
+     * Fetches the portal-wide Stalker EPG (keyed by raw portal channel id).
+     * Returns null when the implementation/portal does not support the bulk endpoint,
+     * so callers can transparently fall back to per-channel short EPG.
+     */
+    suspend fun fetchStalkerBulkEpg(
+        portal: String,
+        mac: String,
+        nowMs: Long,
+        periodHours: Int = 72,
+    ): Map<String, List<EpgProgram>>? = null
 }
 
 class EpgClient(
@@ -145,6 +161,73 @@ class EpgClient(
             ),
         )
         StalkerEpgParser.parse(payload, nowMs)
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    override suspend fun fetchStalkerBulkEpg(
+        portalRaw: String,
+        macRaw: String,
+        nowMs: Long,
+        periodHours: Int,
+    ): Map<String, List<EpgProgram>>? = withContext(Dispatchers.IO) {
+        val portal = StalkerUtils.normalizePortal(portalRaw)
+        val mac = StalkerUtils.normalizeMac(macRaw)
+        val token = ensureAuth(portal, mac)
+        val safePeriod = periodHours.coerceIn(1, 168)
+        val url = "${portal.apiUrl}?JsHttpRequest=1-xml&type=itv&action=get_epg_info&period=$safePeriod"
+        val headers = linkedMapOf(
+            "User-Agent" to STALKER_UA,
+            "Referer" to portal.referer,
+            "Accept" to "*/*",
+            "X-User-Agent" to "Model: MAG250; Link: WiFi",
+            "Cookie" to "mac=$mac; stb_lang=en; timezone=Europe/Bucharest",
+            "Authorization" to "Bearer $token",
+        )
+        JarvisLog.i("EPG stalker bulk request period=$safePeriod")
+        val response = execute(url, headers)
+        response.use { resp ->
+            if (!resp.isSuccessful) {
+                JarvisLog.w("EPG stalker bulk HTTP ${resp.code}")
+                throw IOException("Portal bulk EPG HTTP ${resp.code}")
+            }
+            val body = resp.body ?: throw IOException("Portal bulk EPG empty response")
+            val limited = LimitedInputStream(body.byteStream(), BULK_EPG_MAX_BYTES)
+            val decoded = try {
+                BULK_JSON.decodeFromStream(StalkerBulkEpgEnvelope.serializer(), limited)
+            } catch (error: Exception) {
+                JarvisLog.w("EPG stalker bulk invalid JSON: ${error.javaClass.simpleName}")
+                throw IOException("Portal bulk EPG invalid JSON", error)
+            }
+            val data = decoded.js?.data ?: return@use null
+            val mapped = LinkedHashMap<String, List<EpgProgram>>()
+            for ((rawId, rows) in data) {
+                val id = rawId.trim().trim('"')
+                if (id.isEmpty() || rows.isNullOrEmpty()) continue
+                val entries = rows.mapNotNull { row ->
+                    row ?: return@mapNotNull null
+                    StalkerEpgParser.Entry(
+                        title = row.name?.primitiveText(),
+                        description = row.descr?.primitiveText(),
+                        start = row.startTimestamp?.primitiveText() ?: row.time?.primitiveText(),
+                        end = row.stopTimestamp?.primitiveText() ?: row.timeTo?.primitiveText(),
+                        durationSeconds = row.duration?.primitiveText(),
+                    )
+                }
+                val programs = StalkerEpgParser.parseEntries(
+                    entries = entries,
+                    nowMs = nowMs,
+                    maxPrograms = BULK_MAX_PROGRAMS,
+                )
+                if (programs.isNotEmpty()) mapped[id] = programs
+            }
+            JarvisLog.i("EPG stalker bulk ready channels=${mapped.size} programs=${mapped.values.sumOf { it.size }}")
+            mapped
+        }
+    }
+
+    private fun JsonPrimitive.primitiveText(): String? {
+        val value = content.trim()
+        return value.takeIf { it.isNotEmpty() && it != "null" }
     }
 
     private suspend fun ensureAuth(portal: StalkerPortal, mac: String): String =
@@ -358,7 +441,14 @@ class EpgClient(
         private const val HEADER_MAX_BYTES = 64 * 1024
         private const val MAX_XMLTV_BYTES = 64L * 1024 * 1024
         private const val PORTAL_MAX_BYTES = 2 * 1024 * 1024
+        private const val BULK_EPG_MAX_BYTES = 64L * 1024 * 1024
+        private const val BULK_MAX_PROGRAMS = 24
         private const val MAX_REDIRECTS = 5
+        private val BULK_JSON = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+            coerceInputValues = true
+        }
         private const val TOKEN_TTL_MS = 10 * 60 * 1000L
         private val SENSITIVE_HEADERS = setOf(
             "cookie",
@@ -381,3 +471,24 @@ class EpgClient(
             .build()
     }
 }
+
+@Serializable
+private data class StalkerBulkEpgEnvelope(
+    val js: StalkerBulkEpgPayload? = null,
+)
+
+@Serializable
+private data class StalkerBulkEpgPayload(
+    val data: Map<String, List<StalkerBulkEpgRow?>?>? = null,
+)
+
+@Serializable
+private data class StalkerBulkEpgRow(
+    val name: JsonPrimitive? = null,
+    val descr: JsonPrimitive? = null,
+    @SerialName("start_timestamp") val startTimestamp: JsonPrimitive? = null,
+    @SerialName("stop_timestamp") val stopTimestamp: JsonPrimitive? = null,
+    val duration: JsonPrimitive? = null,
+    val time: JsonPrimitive? = null,
+    @SerialName("time_to") val timeTo: JsonPrimitive? = null,
+)

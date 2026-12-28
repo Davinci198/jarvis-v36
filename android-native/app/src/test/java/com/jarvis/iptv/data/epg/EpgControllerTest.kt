@@ -3,6 +3,7 @@ package com.jarvis.iptv.data.epg
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.SourceConfig
+import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -21,6 +22,9 @@ class EpgControllerTest {
         var playlistCalls = 0
         var xmltvCalls = 0
         var stalkerCalls = 0
+        var stalkerBulkCalls = 0
+        var stalkerBulkByChannel: Map<String, List<EpgProgram>>? = null
+        var stalkerBulkError: Exception? = null
         var lastPlaylistUrl: String? = null
         var lastXmltvUrl: String? = null
         val lastWanted = mutableSetOf<String>()
@@ -55,6 +59,17 @@ class EpgControllerTest {
         ): List<EpgProgram> {
             stalkerCalls += 1
             return stalkerByChannel[channelId].orEmpty()
+        }
+
+        override suspend fun fetchStalkerBulkEpg(
+            portal: String,
+            mac: String,
+            nowMs: Long,
+            periodHours: Int,
+        ): Map<String, List<EpgProgram>>? {
+            stalkerBulkCalls += 1
+            stalkerBulkError?.let { throw it }
+            return stalkerBulkByChannel
         }
     }
 
@@ -342,5 +357,137 @@ class EpgControllerTest {
         controller.request(second)
         advanceUntilIdle()
         assertEquals(2, calls)
+    }
+
+    @Test
+    fun stalkerBulkEpgPopulatesAllChannelsAndAvoidsRepeatedLoads() = runTest {
+        val remote = FakeRemote().apply {
+            stalkerBulkByChannel = mapOf(
+                "42" to listOf(program("Bulk News", start = 9_000L, end = 12_000L)),
+                "43" to listOf(program("Bulk Movie", start = 9_000L, end = 12_000L)),
+            )
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val first = channel("stalker-live-42", stalker = true)
+        val second = channel("stalker-live-43", stalker = true)
+        val source = SourceConfig.Stalker("http://portal.test/c/", "AA:BB:CC:DD:EE:FF", "src-s")
+
+        controller.prepare(source, listOf(first, second))
+        controller.request(first)
+        advanceUntilIdle()
+
+        assertEquals(1, remote.stalkerBulkCalls)
+        assertEquals("Bulk News", controller.state.value.programsFor(first).single().title)
+        assertEquals("Bulk Movie", controller.state.value.programsFor(second).single().title)
+        val shortCallsAfterFirst = remote.stalkerCalls
+
+        controller.request(second)
+        advanceUntilIdle()
+        assertEquals(1, remote.stalkerBulkCalls)
+        assertEquals(shortCallsAfterFirst, remote.stalkerCalls)
+    }
+
+    @Test
+    fun stalkerRetriesAfterProgramsExpire() = runTest {
+        var now = 10_000L
+        var calls = 0
+        val remote = object : EpgRemote {
+            override suspend fun fetchPlaylistEpgUrls(playlistUrl: String, mac: String?): List<String> = emptyList()
+            override suspend fun fetchXmltv(
+                url: String,
+                headers: Map<String, String>,
+                wantedTvgIds: Set<String>,
+                nowMs: Long,
+                windowMs: Long,
+                maxPerChannel: Int,
+            ): Map<String, List<EpgProgram>> = emptyMap()
+
+            override suspend fun fetchStalkerShortEpg(
+                portal: String,
+                mac: String,
+                channelId: String,
+                nowMs: Long,
+            ): List<EpgProgram> {
+                calls += 1
+                return listOf(
+                    EpgProgram(
+                        startMs = 9_000L,
+                        endMs = if (calls == 1) 12_000L else 18_000L,
+                        title = "Run$calls",
+                    ),
+                )
+            }
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { now })
+        val live = channel("stalker-live-42", stalker = true)
+        val source = SourceConfig.Stalker("http://portal.test/c/", "AA:BB:CC:DD:EE:FF", "src-s")
+
+        controller.prepare(source, listOf(live))
+        controller.request(live)
+        advanceUntilIdle()
+        assertEquals("Run1", controller.state.value.programsFor(live).single().title)
+
+        now = 13_000L
+        controller.request(live)
+        advanceUntilIdle()
+        assertEquals("Run2", controller.state.value.programsFor(live).single().title)
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun stalkerBulkFailureFallsBackToPerChannelEpg() = runTest {
+        val remote = FakeRemote().apply {
+            stalkerBulkError = java.io.IOException("bulk failed")
+            stalkerByChannel = mapOf(
+                "stalker-live-42" to listOf(program("Short News", start = 9_000L, end = 12_000L)),
+                "stalker-live-43" to listOf(program("Short Movie", start = 9_000L, end = 12_000L)),
+            )
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val first = channel("stalker-live-42", stalker = true)
+        val second = channel("stalker-live-43", stalker = true)
+        val source = SourceConfig.Stalker("http://portal.test/c/", "AA:BB:CC:DD:EE:FF", "src-s")
+
+        controller.prepare(source, listOf(first, second))
+        controller.request(first)
+        advanceUntilIdle()
+        assertEquals("Short News", controller.state.value.programsFor(first).single().title)
+
+        controller.request(second)
+        advanceUntilIdle()
+        assertEquals("Short Movie", controller.state.value.programsFor(second).single().title)
+        assertEquals(1, remote.stalkerBulkCalls)
+    }
+
+    @Test
+    fun cachedEpgLoadsOffPrepareAndAvoidsImmediateStalkerBulkFetch() = runTest {
+        val dir = File(System.getProperty("java.io.tmpdir"), "jarvis-epg-ctrl-${System.nanoTime()}")
+        dir.mkdirs()
+        val file = File(dir, "epg-cache.json")
+        val now = System.currentTimeMillis()
+        val cache = EpgDiskCache(file)
+        val first = channel("stalker-live-42", stalker = true)
+        val second = channel("stalker-live-43", stalker = true)
+        cache.save(
+            "src-cache",
+            mapOf(
+                first.id to listOf(program("Cached News", start = now - 1_000L, end = now + 600_000L)),
+                second.id to listOf(program("Cached Movie", start = now - 1_000L, end = now + 600_000L)),
+            ),
+            savedAtMs = now,
+        )
+        val remote = FakeRemote()
+        val controller = EpgController(remote = remote, scope = this, cache = cache)
+        val source = SourceConfig.Stalker("http://portal.test/c/", "AA:BB:CC:DD:EE:FF", "src-cache")
+
+        controller.prepare(source, listOf(first, second))
+        advanceUntilIdle()
+        assertEquals("Cached News", controller.state.value.programsFor(first).single().title)
+
+        controller.request(first)
+        advanceUntilIdle()
+        assertEquals(0, remote.stalkerBulkCalls)
+        assertEquals(0, remote.stalkerCalls)
+        file.parentFile?.deleteRecursively()
     }
 }

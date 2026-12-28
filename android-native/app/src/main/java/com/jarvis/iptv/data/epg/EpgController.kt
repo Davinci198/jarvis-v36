@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,7 +22,7 @@ class EpgController(
     private val remote: EpgRemote,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val clock: () -> Long = System::currentTimeMillis,
-    private val maxStalkerChannels: Int = 96,
+    private val maxStalkerChannels: Int = 512,
     private val cache: EpgDiskCache? = null,
 ) {
     private data class Active(
@@ -40,10 +41,18 @@ class EpgController(
     private var generation = 0
     private var bulkJob: Job? = null
     private var bulkStarted = false
+    private var stalkerBulkJob: Job? = null
+    private var stalkerBulkAttempted = false
+    private var stalkerBulkAttemptedAtMs = 0L
+    private var stalkerBulkLoadedAtMs = 0L
+    private var stalkerBulkDisabled = false
+    private var cacheLoadJob: Job? = null
+    private var cacheSaveJob: Job? = null
     private val stalkerJobs = mutableMapOf<String, Job>()
     private val stalkerAttempted = mutableSetOf<String>()
     private val stalkerFailures = mutableMapOf<String, Int>()
     private val stalkerOrder = LinkedHashSet<String>()
+    private val stalkerRetryAfterMs = mutableMapOf<String, Long>()
     private var lastStalkerRequestChannelId: String? = null
     private var lastStalkerRequestAtMs: Long = Long.MIN_VALUE
 
@@ -59,6 +68,7 @@ class EpgController(
             )
         }
         val current: Active?
+        val gen: Int
         synchronized(lock) {
             val old = active
             if (old == null && newActive == null) return
@@ -70,34 +80,113 @@ class EpgController(
                 return
             }
             generation += 1
+            gen = generation
             bulkJob?.cancel()
             bulkJob = null
+            stalkerBulkJob?.cancel()
+            stalkerBulkJob = null
+            cacheLoadJob?.cancel()
+            cacheLoadJob = null
+            cacheSaveJob?.cancel()
+            cacheSaveJob = null
             stalkerJobs.values.forEach { it.cancel() }
             stalkerJobs.clear()
             stalkerAttempted.clear()
             stalkerFailures.clear()
             stalkerOrder.clear()
+            stalkerRetryAfterMs.clear()
             lastStalkerRequestChannelId = null
             lastStalkerRequestAtMs = Long.MIN_VALUE
             bulkStarted = false
+            stalkerBulkAttempted = false
+            stalkerBulkAttemptedAtMs = 0L
+            stalkerBulkLoadedAtMs = 0L
+            stalkerBulkDisabled = false
             active = newActive
             current = newActive
         }
-        val cached = current?.let { cache?.load(it.sourceId) }
-        _state.value = cached ?: EpgState(sourceId = current?.sourceId, status = EpgStatus.IDLE)
-        if (cached != null) {
-            JarvisLog.i(
-                "EPG cache loaded channels=${cached.channelPrograms.size} " +
-                    "programs=${cached.channelPrograms.values.sumOf { it.size }}"
-            )
-        }
+        _state.value = EpgState(sourceId = current?.sourceId, status = EpgStatus.IDLE)
         if (current != null) {
+            val disk = cache
+            if (disk != null) {
+                synchronized(lock) {
+                    if (active?.sourceId == current.sourceId && generation == gen) {
+                        // Reading/decompressing a portal-wide EPG cache can take a moment;
+                        // keep it off the main thread.
+                        cacheLoadJob = scope.launch {
+                            val cached = try {
+                                disk.load(current.sourceId)
+                            } catch (error: Exception) {
+                                JarvisLog.w(
+                                    "EPG cache load failed type=${error.javaClass.simpleName}"
+                                )
+                                null
+                            }
+                            if (cached != null) applyCached(current, cached, gen)
+                        }
+                    }
+                }
+            }
             JarvisLog.i(
                 "EPG prepare source=${current.source.javaClass.simpleName} " +
                     "live=${current.liveChannels.size} tvgIds=${current.wantedTvgIds.size}"
             )
         } else {
             JarvisLog.i("EPG prepare source=none")
+        }
+    }
+
+    private fun applyCached(current: Active, cached: EpgState, gen: Int) {
+        var mergedChannels: Map<String, List<EpgProgram>>? = null
+        synchronized(lock) {
+            if (active?.sourceId != current.sourceId || generation != gen) return
+            val now = clock()
+            val existing = _state.value
+            if (existing.sourceId != current.sourceId) return
+            val merged = LinkedHashMap(cached.channelPrograms)
+            for ((channelId, programs) in existing.channelPrograms) {
+                if (programs.isEmpty()) continue
+                merged[channelId] = mergePrograms(
+                    existing = merged[channelId].orEmpty(),
+                    incoming = programs,
+                    now = now,
+                )
+            }
+            val hasPrograms = merged.values.any { it.isNotEmpty() }
+            _state.value = existing.copy(
+                status = when {
+                    existing.status == EpgStatus.LOADING -> EpgStatus.LOADING
+                    hasPrograms -> EpgStatus.READY
+                    else -> existing.status
+                },
+                channelPrograms = merged,
+                updatedAtMs = maxOf(existing.updatedAtMs, cached.updatedAtMs),
+            )
+            if (hasPrograms) {
+                mergedChannels = merged
+                if (current.source is SourceConfig.Stalker && !stalkerBulkAttempted) {
+                    val freshChannels = current.liveChannels.count { channel ->
+                        merged[channel.id]?.any { it.endMs > now } == true
+                    }
+                    if (freshChannels >= minOf(
+                            current.liveChannels.size,
+                            BULK_EPG_DETECT_CHANNELS,
+                        ).coerceAtLeast(1)
+                    ) {
+                        // The cached data already covers all live channels, so treat it as
+                        // a completed bulk load; refresh after BULK_REFRESH_MS from its save time.
+                        stalkerBulkAttempted = true
+                        stalkerBulkAttemptedAtMs = cached.updatedAtMs
+                        stalkerBulkLoadedAtMs = cached.updatedAtMs.coerceAtLeast(1L)
+                    }
+                }
+            }
+        }
+        mergedChannels?.let { programs ->
+            JarvisLog.i(
+                "EPG cache loaded channels=${programs.size} " +
+                    "programs=${programs.values.sumOf { it.size }}"
+            )
         }
     }
 
@@ -110,14 +199,25 @@ class EpgController(
             generation += 1
             bulkJob?.cancel()
             bulkJob = null
+            stalkerBulkJob?.cancel()
+            stalkerBulkJob = null
+            cacheLoadJob?.cancel()
+            cacheLoadJob = null
+            cacheSaveJob?.cancel()
+            cacheSaveJob = null
             stalkerJobs.values.forEach { it.cancel() }
             stalkerJobs.clear()
             stalkerAttempted.clear()
             stalkerFailures.clear()
             stalkerOrder.clear()
+            stalkerRetryAfterMs.clear()
             lastStalkerRequestChannelId = null
             lastStalkerRequestAtMs = Long.MIN_VALUE
             bulkStarted = false
+            stalkerBulkAttempted = false
+            stalkerBulkAttemptedAtMs = 0L
+            stalkerBulkLoadedAtMs = 0L
+            stalkerBulkDisabled = false
             _state.update { state ->
                 if (state.sourceId == current.sourceId) {
                     state.copy(
@@ -152,12 +252,20 @@ class EpgController(
                 if (target.kind != ChannelKind.LIVE || !target.stalker) return
                 val now = clock()
                 val shouldSkip = synchronized(lock) {
-                    val inFlight = stalkerJobs.containsKey(target.id)
                     val hasPrograms = _state.value.channelPrograms[target.id]
                         ?.any { it.endMs > now } == true
+                    if (!hasPrograms && target.id in stalkerAttempted) {
+                        val retryAt = stalkerRetryAfterMs[target.id] ?: Long.MIN_VALUE
+                        if (now >= retryAt) {
+                            stalkerAttempted.remove(target.id)
+                            stalkerRetryAfterMs.remove(target.id)
+                        }
+                    }
+                    val inFlight = stalkerJobs.containsKey(target.id)
                     val recentDuplicate = lastStalkerRequestChannelId == target.id &&
                         (now - lastStalkerRequestAtMs) in 0L..999L
-                    // Skip in-flight/fresh duplicates; allow retry when previous attempt failed.
+                    // Skip in-flight/fresh duplicates; allow retry when previous attempt failed
+                    // or when the previously loaded programs have expired.
                     val skip = inFlight || hasPrograms || (recentDuplicate && target.id in stalkerAttempted)
                     if (!skip) {
                         lastStalkerRequestChannelId = target.id
@@ -165,6 +273,7 @@ class EpgController(
                     }
                     skip
                 }
+                maybeStartStalkerBulk(current, now)
                 if (shouldSkip) return
                 ensureStalker(current, target)
             }
@@ -261,7 +370,7 @@ class EpgController(
                 loadingChannelIds = emptySet(),
                 updatedAtMs = nowSaved,
             )
-            cache?.save(current.sourceId, channelPrograms, nowSaved)
+            scheduleCacheSave(current.sourceId, channelPrograms, nowSaved)
             JarvisLog.i(
                 "EPG xmltv ready channels=${channelPrograms.size} " +
                     "programs=${channelPrograms.values.sumOf { it.size }}"
@@ -300,6 +409,7 @@ class EpgController(
                 if (oldest != target.id) {
                     stalkerAttempted.remove(oldest)
                     stalkerFailures.remove(oldest)
+                    stalkerRetryAfterMs.remove(oldest)
                     evicted += oldest
                     stalkerJobs.remove(oldest)?.let { evictedJobs += it }
                 }
@@ -358,32 +468,168 @@ class EpgController(
 
     private fun applyStalker(sourceId: String, channelId: String, programs: List<EpgProgram>, gen: Int) {
         var snapshotToSave: Map<String, List<EpgProgram>>? = null
+        var savedAt = 0L
         synchronized(lock) {
             if (active?.sourceId != sourceId || generation != gen) return
             if (channelId !in stalkerOrder && channelId !in stalkerAttempted) return
+            val now = clock()
+            val merged = mergePrograms(
+                existing = _state.value.channelPrograms[channelId].orEmpty(),
+                incoming = programs,
+                now = now,
+            )
+            stalkerRetryAfterMs[channelId] = if (merged.isEmpty()) {
+                now + STALKER_EMPTY_RETRY_MS
+            } else {
+                merged.maxOf { it.endMs } + 1_000L
+            }
             _state.update { state ->
                 if (state.sourceId != sourceId) {
                     state
                 } else {
-                    val next = LinkedHashMap<String, List<EpgProgram>>()
-                    for (id in stalkerOrder) {
-                        val value = if (id == channelId) programs else state.channelPrograms[id]
-                        if (value != null) next[id] = value
-                    }
-                    if (channelId !in next) next[channelId] = programs
+                    // Preserve bulk-loaded channels; only per-channel entries are tracked in
+                    // stalkerOrder and may be evicted by ensureStalker().
+                    val next = LinkedHashMap(state.channelPrograms)
+                    next[channelId] = merged
                     state.copy(
                         channelPrograms = next,
                         loadingChannelIds = state.loadingChannelIds - channelId,
-                        updatedAtMs = clock(),
+                        updatedAtMs = now,
                     )
                 }
             }
             val snapshot = _state.value
-            if (snapshot.sourceId == sourceId && programs.isNotEmpty()) {
+            if (snapshot.sourceId == sourceId && merged.isNotEmpty()) {
                 snapshotToSave = snapshot.channelPrograms
+                savedAt = snapshot.updatedAtMs
             }
         }
-        snapshotToSave?.let { cache?.save(sourceId, it, clock()) }
+        snapshotToSave?.let { scheduleCacheSave(sourceId, it, savedAt) }
+    }
+
+    private fun maybeStartStalkerBulk(current: Active, now: Long) {
+        synchronized(lock) {
+            if (active?.sourceId != current.sourceId || stalkerBulkDisabled) return
+            val refreshDue = when {
+                !stalkerBulkAttempted -> true
+                stalkerBulkLoadedAtMs > 0L -> now - stalkerBulkLoadedAtMs >= BULK_REFRESH_MS
+                else -> now - stalkerBulkAttemptedAtMs >= BULK_FAIL_RETRY_MS
+            }
+            if (!refreshDue || stalkerBulkJob?.isActive == true) return
+            stalkerBulkAttempted = true
+            stalkerBulkAttemptedAtMs = now
+            val gen = generation
+            stalkerBulkJob = scope.launch { loadStalkerBulk(current, gen) }
+        }
+    }
+
+    private suspend fun loadStalkerBulk(current: Active, gen: Int) {
+        var unsupported = false
+        var failed = false
+        try {
+            val source = current.source as? SourceConfig.Stalker ?: return
+            val raw = try {
+                remote.fetchStalkerBulkEpg(
+                    portal = source.portal,
+                    mac = source.mac,
+                    nowMs = clock(),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                failed = true
+                JarvisLog.w("EPG stalker bulk failed type=${error.javaClass.simpleName}")
+                null
+            }
+            if (raw == null) {
+                if (!failed) {
+                    unsupported = true
+                    JarvisLog.i("EPG stalker bulk unavailable; using per-channel EPG")
+                }
+                return
+            }
+            val mapped = LinkedHashMap<String, List<EpgProgram>>()
+            for (channel in current.liveChannels) {
+                val rawId = EpgSourceUrls.stalkerRawChannelId(channel.id)
+                val programs = raw[rawId] ?: continue
+                if (programs.isNotEmpty()) mapped[channel.id] = programs
+            }
+            applyStalkerBulk(current.sourceId, mapped, gen)
+            JarvisLog.i(
+                "EPG stalker bulk mapped channels=${mapped.size} raw=${raw.size}"
+            )
+        } finally {
+            val self = currentCoroutineContext()[Job]
+            synchronized(lock) {
+                if (stalkerBulkJob === self) stalkerBulkJob = null
+                if (active?.sourceId == current.sourceId && generation == gen) {
+                    if (unsupported) {
+                        stalkerBulkDisabled = true
+                    } else if (!failed) {
+                        stalkerBulkLoadedAtMs = clock()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyStalkerBulk(sourceId: String, mapped: Map<String, List<EpgProgram>>, gen: Int) {
+        var snapshotToSave: Map<String, List<EpgProgram>>? = null
+        var savedAt = 0L
+        synchronized(lock) {
+            if (active?.sourceId != sourceId || generation != gen) return
+            val now = clock()
+            _state.update { state ->
+                if (state.sourceId != sourceId) {
+                    state
+                } else {
+                    val next = LinkedHashMap(state.channelPrograms)
+                    for ((channelId, programs) in mapped) {
+                        next[channelId] = mergePrograms(
+                            existing = next[channelId].orEmpty(),
+                            incoming = programs,
+                            now = now,
+                        )
+                    }
+                    state.copy(
+                        channelPrograms = next,
+                        updatedAtMs = now,
+                    )
+                }
+            }
+            val snapshot = _state.value
+            if (snapshot.sourceId == sourceId && snapshot.channelPrograms.isNotEmpty()) {
+                snapshotToSave = snapshot.channelPrograms
+                savedAt = snapshot.updatedAtMs
+            }
+        }
+        snapshotToSave?.let { scheduleCacheSave(sourceId, it, savedAt) }
+    }
+
+    private fun mergePrograms(
+        existing: List<EpgProgram>,
+        incoming: List<EpgProgram>,
+        now: Long,
+    ): List<EpgProgram> =
+        (existing.filter { it.endMs > now } + incoming.filter { it.endMs > now })
+            .associateBy { it.startMs to it.title }
+            .values
+            .sortedBy { it.startMs }
+            .take(STALKER_MAX_PROGRAMS)
+
+    private fun scheduleCacheSave(
+        sourceId: String,
+        programs: Map<String, List<EpgProgram>>,
+        savedAtMs: Long,
+    ) {
+        val disk = cache ?: return
+        synchronized(lock) {
+            cacheSaveJob?.cancel()
+            cacheSaveJob = scope.launch {
+                delay(CACHE_SAVE_DEBOUNCE_MS)
+                disk.save(sourceId, programs, savedAtMs)
+            }
+        }
     }
 
     private fun markStatus(sourceId: String, status: EpgStatus) {
@@ -398,5 +644,11 @@ class EpgController(
     companion object {
         private const val MAX_XMLTV_URLS = 2
         private const val MAX_STALKER_ATTEMPTS = 2
+        private const val BULK_EPG_DETECT_CHANNELS = 1000
+        private const val BULK_REFRESH_MS = 12L * 60L * 60L * 1000L
+        private const val BULK_FAIL_RETRY_MS = 10L * 60L * 1000L
+        private const val STALKER_EMPTY_RETRY_MS = 5L * 60L * 1000L
+        private const val CACHE_SAVE_DEBOUNCE_MS = 750L
+        private const val STALKER_MAX_PROGRAMS = 48
     }
 }

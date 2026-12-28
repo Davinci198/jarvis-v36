@@ -55,7 +55,7 @@
     <string name="player_buffering_stream">BUFFERING STREAM...</string>
     <string name="player_history_title">CHANNEL HISTORY</string>
     <string name="player_history_empty_hint">Recently played channels appear here · ←/→/Back closes</string>
-    <string name="player_history_hint">%1$d recent channels · ↑↓ select · OK play · ↓ = remove · BACK close</string>
+    <string name="player_history_hint">%1$d recent channels · ↑↓ select · OK play · ↑/↓ = actions · BACK close</string>
     <string name="player_history_empty">NO CHANNELS IN HISTORY</string>
     <string name="player_now_playing">▶ NOW</string>
     <string name="player_choose_player">Choose player</string>
