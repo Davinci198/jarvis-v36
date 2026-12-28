@@ -186,6 +186,7 @@ fun SourcesScreen(
                         readingFile = readingFile,
                         onUrlChange = viewModel::onM3uUrlChange,
                         onMacChange = viewModel::onM3uMacChange,
+                        onEpgUrlChange = viewModel::onEpgUrlChange,
                         onSubmit = viewModel::submit,
                         onPickFile = {
                             JarvisLog.i("UI open file picker")
@@ -964,15 +965,20 @@ private fun M3uForm(
     readingFile: Boolean,
     onUrlChange: (String) -> Unit,
     onMacChange: (String) -> Unit,
+    onEpgUrlChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onPickFile: () -> Unit,
     onFieldFocusChanged: (Boolean) -> Unit,
 ) {
     val macInvalid = draft.m3uMac.isNotBlank() && !MAC_REGEX.matches(draft.m3uMac.trim())
+    val epgInvalid = draft.epgUrl.isNotBlank() && !UrlSafety.isHttpUrl(draft.epgUrl.trim())
     val playlistUrlLabel = stringResource(R.string.settings_m3u_playlist_url_label)
     val macOptionalLabel = stringResource(R.string.settings_m3u_mac_optional_label)
     val macInvalidText = stringResource(R.string.settings_mac_invalid)
     val macHint = stringResource(R.string.settings_m3u_mac_hint)
+    val epgLabel = stringResource(R.string.settings_m3u_epg_url_label)
+    val epgHint = stringResource(R.string.settings_m3u_epg_hint)
+    val epgInvalidText = stringResource(R.string.settings_epg_url_invalid)
     val loadUrlLabel = stringResource(R.string.settings_load_url)
     val selectFileLabel = stringResource(R.string.settings_select_local_m3u)
     FormCard {
@@ -998,9 +1004,23 @@ private fun M3uForm(
         } else {
             FormHint(macHint)
         }
+        FieldLabel(epgLabel)
+        HudTextField(
+            value = draft.epgUrl,
+            onValueChange = onEpgUrlChange,
+            placeholder = "https://example.com/epg.xml",
+            keyboardType = KeyboardType.Uri,
+            isError = epgInvalid,
+            onFocusChanged = onFieldFocusChanged,
+        )
+        if (epgInvalid) {
+            ValidationError(epgInvalidText)
+        } else {
+            FormHint(epgHint)
+        }
         LoadButton(
             loading = loading,
-            enabled = draft.formReady && !busy && !macInvalid,
+            enabled = draft.formReady && !busy && !macInvalid && !epgInvalid,
             label = loadUrlLabel,
             onClick = onSubmit,
         )
@@ -1010,7 +1030,7 @@ private fun M3uForm(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp),
-            enabled = draft.formReady && !busy,
+            enabled = draft.formReady && !busy && !epgInvalid,
         ) {
             if (readingFile) {
                 CircularProgressIndicator(

@@ -15,6 +15,7 @@ data class DraftState(
     val mode: SourceMode = SourceMode.M3U_URL,
     val m3uUrl: String = "",
     val m3uMac: String = "",
+    val epgUrl: String = "",
     val host: String = "",
     val username: String = "",
     val password: String = "",

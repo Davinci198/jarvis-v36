@@ -1,5 +1,6 @@
 package com.jarvis.iptv.data.epg
 
+import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.data.remote.encodeUriComponent
 import java.util.Locale
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -9,6 +10,21 @@ object EpgSourceUrls {
 
     fun normalizeTvgId(raw: String?): String? =
         raw?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Builds the EPG URL list with the manual URL first, followed by URLs declared by the
+     * playlist header. Invalid/non-http entries and duplicates are dropped.
+     */
+    fun combineEpgUrls(manual: String?, embedded: List<String>): List<String> {
+        val result = LinkedHashSet<String>()
+        fun add(raw: String?) {
+            val url = raw?.trim().orEmpty()
+            if (url.isNotEmpty() && UrlSafety.isHttpUrl(url)) result += url
+        }
+        add(manual)
+        embedded.forEach { add(it) }
+        return result.toList()
+    }
 
     fun stalkerRawChannelId(channelId: String): String =
         channelId.trim().removePrefix("stalker-live-").trim()

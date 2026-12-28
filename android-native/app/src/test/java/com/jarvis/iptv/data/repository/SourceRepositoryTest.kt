@@ -1007,6 +1007,59 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun loadM3uUrlStoresManualEpgUrlAndRejectsInvalidOne() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+
+        val ok = repo.loadM3uUrl(
+            "http://example.com/list.m3u",
+            null,
+            listName = "Cu EPG",
+            epgUrl = " https://epg.test/manual.xml ",
+        )
+        assertTrue(ok.isSuccess)
+        val source = repo.state.value.source as SourceConfig.M3uUrl
+        assertEquals("https://epg.test/manual.xml", source.epgUrl)
+
+        val bad = repo.loadM3uUrl(
+            "http://example.com/list2.m3u",
+            null,
+            listName = "Fara EPG",
+            epgUrl = "ftp://bad.test/epg.xml",
+        )
+        assertTrue(bad.isFailure)
+        assertTrue(repo.state.value.error.orEmpty().contains("EPG"))
+    }
+
+    @Test
+    fun loadM3uRawCombinesManualAndEmbeddedEpgUrlsAndRejectsInvalidManual() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val content = "#EXTM3U url-tvg=\"https://epg.test/header.xml\"\n$m3uContent"
+
+        val ok = repo.loadM3uRaw(
+            content,
+            listName = "Local",
+            epgUrl = "https://epg.test/manual.xml",
+        )
+        assertTrue(ok.isSuccess)
+        val source = repo.state.value.source as SourceConfig.M3uFile
+        assertEquals(
+            listOf("https://epg.test/manual.xml", "https://epg.test/header.xml"),
+            source.epgUrls,
+        )
+
+        val bad = repo.loadM3uRaw(
+            content,
+            listName = "Local rau",
+            epgUrl = "https://",
+        )
+        assertTrue(bad.isFailure)
+        assertTrue(repo.state.value.error.orEmpty().contains("EPG"))
+    }
+
+    @Test
     fun loadM3uRawStoresEmbeddedEpgUrls() = runTest {
         val storage = FakeStorage()
         val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)

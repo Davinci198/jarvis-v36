@@ -38,6 +38,7 @@ sealed interface SourceConfig {
         val url: String,
         val mac: String? = null,
         override val sourceId: String,
+        val epgUrl: String? = null,
     ) : SourceConfig
 
     @Serializable
@@ -83,6 +84,7 @@ data class FormDraft(
     val mode: SourceMode = SourceMode.M3U_URL,
     val m3uUrl: String = "",
     val m3uMac: String = "",
+    val epgUrl: String = "",
     val host: String = "",
     val username: String = "",
     val password: String = "",
