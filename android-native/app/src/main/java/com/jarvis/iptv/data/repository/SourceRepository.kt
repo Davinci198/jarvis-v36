@@ -23,6 +23,7 @@ import com.jarvis.iptv.data.model.deriveProviderGroups
 import com.jarvis.iptv.data.model.orderedGroupNames
 import com.jarvis.iptv.data.model.seriesEpisodeName
 import com.jarvis.iptv.data.model.withKind
+import com.jarvis.iptv.data.epg.EpgSourceUrls
 import com.jarvis.iptv.data.epg.M3uEpgHeader
 import com.jarvis.iptv.data.remote.M3uParser
 import com.jarvis.iptv.data.remote.M3uRemote
@@ -384,7 +385,12 @@ class SourceRepository(
         if (draftLoaded) cachedDraft = draft
     }
 
-    suspend fun loadM3uUrl(url: String, mac: String?, listName: String? = null): Result<Unit> = persistLoad("m3u_url", listName) {
+    suspend fun loadM3uUrl(
+        url: String,
+        mac: String?,
+        listName: String? = null,
+        epgUrl: String? = null,
+    ): Result<Unit> = persistLoad("m3u_url", listName) {
         val playLink = M3uParser.parseMacPlayLink(url)
         if (playLink != null) {
             JarvisLog.i(
@@ -409,6 +415,7 @@ class SourceRepository(
             )
             return@persistLoad loadStalkerSource(portal, effectiveMac, liveOnly = true)
         }
+        val manualEpgUrl = normalizeManualEpgUrl(epgUrl)
         val content = m3u.fetch(url, effectiveMac)
         val (channels, groups) = parseM3uChannels(
             content,
@@ -419,12 +426,18 @@ class SourceRepository(
             url = url,
             mac = effectiveMac,
             sourceId = newSourceId("local-m3u"),
+            epgUrl = manualEpgUrl,
         )
         LoadedSource(source, channels, groups)
     }
 
-    suspend fun loadM3uRaw(content: String, listName: String? = null): Result<Unit> = persistLoad("m3u_file", listName) {
+    suspend fun loadM3uRaw(
+        content: String,
+        listName: String? = null,
+        epgUrl: String? = null,
+    ): Result<Unit> = persistLoad("m3u_file", listName) {
         JarvisLog.i("REPO loadM3uRaw start chars=${content.length}")
+        val manualEpgUrl = normalizeManualEpgUrl(epgUrl)
         val (channels, groups) = parseM3uChannels(
             content,
             AppMessages.t("The file contains no valid M3U channels (#EXTINF + URL).", "Fișierul nu conține canale M3U valide (#EXTINF + URL)."),
@@ -433,9 +446,23 @@ class SourceRepository(
         val source = SourceConfig.M3uFile(
             url = "local-file",
             sourceId = newSourceId("local-file"),
-            epgUrls = M3uEpgHeader.parse(content),
+            epgUrls = EpgSourceUrls.combineEpgUrls(manualEpgUrl, M3uEpgHeader.parse(content)),
         )
         LoadedSource(source, channels, groups)
+    }
+
+    private fun normalizeManualEpgUrl(raw: String?): String? {
+        val value = raw?.trim().orEmpty()
+        if (value.isEmpty()) return null
+        if (value.length > 2048 || !UrlSafety.isHttpUrl(value)) {
+            throw IllegalArgumentException(
+                AppMessages.t(
+                    "Invalid EPG URL (must start with http:// or https://).",
+                    "URL EPG invalid (trebuie să înceapă cu http:// sau https://).",
+                ),
+            )
+        }
+        return value
     }
 
     suspend fun loadXtream(

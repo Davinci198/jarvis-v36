@@ -303,12 +303,23 @@ class EpgController(
     private suspend fun loadBulk(current: Active, gen: Int) {
         try {
             val urls = when (val source = current.source) {
-                is SourceConfig.M3uUrl -> remote.fetchPlaylistEpgUrls(source.url, source.mac)
+                is SourceConfig.M3uUrl -> {
+                    val headerUrls = try {
+                        remote.fetchPlaylistEpgUrls(source.url, source.mac)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        JarvisLog.w("EPG playlist header failed type=${error.javaClass.simpleName}")
+                        emptyList()
+                    }
+                    EpgSourceUrls.combineEpgUrls(source.epgUrl, headerUrls)
+                }
+
                 is SourceConfig.Xtream -> listOf(
                     EpgSourceUrls.xtreamXmltvUrl(source.host, source.username, source.password)
                 )
 
-                is SourceConfig.M3uFile -> source.epgUrls
+                is SourceConfig.M3uFile -> EpgSourceUrls.combineEpgUrls(null, source.epgUrls)
                 is SourceConfig.Stalker -> emptyList()
             }
             if (urls.isEmpty()) {

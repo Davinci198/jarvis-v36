@@ -490,6 +490,27 @@ class JarvisViewModelTest {
     }
 
     @Test
+    fun manualEpgUrlIsPersistedInDraftAndSourceOnSubmit() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply {
+            content = "#EXTINF:-1 tvg-id=\"one\",One\nhttp://example.com/one"
+        }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.onM3uUrlChange("http://example.com/list.m3u")
+        vm.onEpgUrlChange("https://epg.test/manual.xml")
+        vm.submit()
+        advanceUntilIdle()
+
+        val source = vm.ui.value.source.source as SourceConfig.M3uUrl
+        assertEquals("https://epg.test/manual.xml", source.epgUrl)
+        assertEquals("https://epg.test/manual.xml", storage.savedDrafts.last().epgUrl)
+        assertEquals("https://epg.test/manual.xml", vm.ui.value.draft.epgUrl)
+    }
+
+    @Test
     fun receiveListFromPhoneLoadsLinkAndShowsToast() = runTest {
         val storage = FakeStorage()
         val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one" }

@@ -460,6 +460,30 @@ class EpgControllerTest {
     }
 
     @Test
+    fun m3uUrlManualEpgUrlTakesPriorityOverHeader() = runTest {
+        val remote = FakeRemote().apply {
+            playlistUrls = listOf("http://header.test/guide.xml")
+            xmltvByTvg = mapOf("pro.ro" to listOf(program("Știri")))
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val live = channel("live-1", tvgId = "pro.ro")
+        val source = SourceConfig.M3uUrl(
+            url = "http://list.test/list.m3u",
+            mac = null,
+            sourceId = "src-url",
+            epgUrl = "http://manual.test/guide.xml",
+        )
+
+        controller.prepare(source, listOf(live))
+        controller.request(null)
+        advanceUntilIdle()
+
+        assertEquals("Știri", controller.state.value.programsFor(live).single().title)
+        assertEquals("http://manual.test/guide.xml", remote.lastXmltvUrl)
+        assertEquals(1, remote.xmltvCalls)
+    }
+
+    @Test
     fun m3uFileWithEmbeddedEpgUrlLoadsXmltv() = runTest {
         val remote = FakeRemote().apply {
             xmltvByTvg = mapOf("pro.ro" to listOf(program("Știri")))

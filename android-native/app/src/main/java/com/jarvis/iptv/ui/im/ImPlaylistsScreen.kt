@@ -187,6 +187,7 @@ internal fun ImPlaylistsScreen(
                 onModeChange = viewModel::onModeChange,
                 onM3uUrlChange = viewModel::onM3uUrlChange,
                 onM3uMacChange = viewModel::onM3uMacChange,
+                onEpgUrlChange = viewModel::onEpgUrlChange,
                 onHostChange = viewModel::onHostChange,
                 onUsernameChange = viewModel::onUsernameChange,
                 onPasswordChange = viewModel::onPasswordChange,
@@ -1215,6 +1216,7 @@ private fun AddPlaylistView(
     onModeChange: (SourceMode) -> Unit,
     onM3uUrlChange: (String) -> Unit,
     onM3uMacChange: (String) -> Unit,
+    onEpgUrlChange: (String) -> Unit,
     onHostChange: (String) -> Unit,
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
@@ -1263,6 +1265,7 @@ private fun AddPlaylistView(
                     onModeChange = onModeChange,
                     onM3uUrlChange = onM3uUrlChange,
                     onM3uMacChange = onM3uMacChange,
+                    onEpgUrlChange = onEpgUrlChange,
                     onHostChange = onHostChange,
                     onUsernameChange = onUsernameChange,
                     onPasswordChange = onPasswordChange,
@@ -1289,6 +1292,7 @@ private fun AddPlaylistView(
                 onModeChange = onModeChange,
                 onM3uUrlChange = onM3uUrlChange,
                 onM3uMacChange = onM3uMacChange,
+                onEpgUrlChange = onEpgUrlChange,
                 onHostChange = onHostChange,
                 onUsernameChange = onUsernameChange,
                 onPasswordChange = onPasswordChange,
@@ -1428,6 +1432,7 @@ private fun AddFormPane(
     onModeChange: (SourceMode) -> Unit,
     onM3uUrlChange: (String) -> Unit,
     onM3uMacChange: (String) -> Unit,
+    onEpgUrlChange: (String) -> Unit,
     onHostChange: (String) -> Unit,
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
@@ -1445,8 +1450,9 @@ private fun AddFormPane(
         stringResource(R.string.im_add_playlist_title)
     }
     val macInvalidText = stringResource(R.string.settings_mac_invalid)
+    val epgUrlInvalid = draft.epgUrl.isNotBlank() && !UrlSafety.isHttpUrl(draft.epgUrl.trim())
     val submitEnabled = draft.formReady && !busy && when (draft.mode) {
-        SourceMode.M3U_URL -> !m3uMacInvalid
+        SourceMode.M3U_URL -> !m3uMacInvalid && !epgUrlInvalid
         SourceMode.XTREAM -> true
         SourceMode.STALKER -> !stalkerMacInvalid
     }
@@ -1537,6 +1543,24 @@ private fun AddFormPane(
                             PlaylistHint(macInvalidText, error = true)
                         } else {
                             PlaylistHint(stringResource(R.string.im_playlist_mac_hint))
+                        }
+                    }
+                    item(key = "m3u_epg") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            PlaylistField(
+                                label = stringResource(R.string.im_playlist_field_epg_optional),
+                                value = draft.epgUrl,
+                                onValueChange = onEpgUrlChange,
+                                placeholder = "https://example.com/epg.xml",
+                                keyboardType = KeyboardType.Uri,
+                                isError = epgUrlInvalid,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            if (epgUrlInvalid) {
+                                PlaylistHint(stringResource(R.string.settings_epg_url_invalid), error = true)
+                            } else {
+                                PlaylistHint(stringResource(R.string.im_playlist_epg_hint))
+                            }
                         }
                     }
                     if (showLocalImport) {

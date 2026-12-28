@@ -60,7 +60,7 @@ class JarvisViewModel(
     private val subtitleCache: SubtitleCache? = null,
 ) : ViewModel() {
     private enum class DraftField {
-        MODE, M3U_URL, M3U_MAC, HOST, USERNAME, PASSWORD, PORTAL, MAC, LIST_NAME,
+        MODE, M3U_URL, M3U_MAC, EPG_URL, HOST, USERNAME, PASSWORD, PORTAL, MAC, LIST_NAME,
     }
 
     private val _ui = MutableStateFlow(
@@ -259,6 +259,11 @@ class JarvisViewModel(
         updateDraft { it.copy(m3uMac = v) }
     }
 
+    fun onEpgUrlChange(v: String) {
+        markTouched(DraftField.EPG_URL)
+        updateDraft { it.copy(epgUrl = v.take(2048)) }
+    }
+
     fun onHostChange(v: String) {
         markTouched(DraftField.HOST)
         updateDraft { it.copy(host = v) }
@@ -317,7 +322,12 @@ class JarvisViewModel(
                             showToast(AppMessages.t("Enter the M3U playlist URL.", "Introdu URL-ul playlist-ului M3U."))
                             return@launch
                         }
-                        repo.loadM3uUrl(url, snapshot.m3uMac.trim().ifEmpty { null }, listName)
+                        repo.loadM3uUrl(
+                            url,
+                            snapshot.m3uMac.trim().ifEmpty { null },
+                            listName,
+                            snapshot.epgUrl.trim().ifEmpty { null },
+                        )
                     }
 
                     SourceMode.XTREAM -> {
@@ -376,6 +386,7 @@ class JarvisViewModel(
             mode = mode,
             m3uUrl = if (normalized.hasLink) normalized.link else current.m3uUrl,
             m3uMac = if (normalized.hasLink) "" else current.m3uMac,
+            epgUrl = if (normalized.hasLink) "" else current.epgUrl,
             host = if (normalized.hasLink) current.host else normalized.xtreamHost,
             username = if (normalized.hasLink) current.username else normalized.xtreamUser,
             password = if (normalized.hasLink) current.password else normalized.xtreamPassword,
@@ -416,7 +427,8 @@ class JarvisViewModel(
         JarvisLog.i("UI loadM3uFile chars=${content.length}")
         viewModelScope.launch {
             val listName = _ui.value.draft.listName.trim().ifEmpty { null }
-            val result = repo.loadM3uRaw(content, listName)
+            val epgUrl = _ui.value.draft.epgUrl.trim().ifEmpty { null }
+            val result = repo.loadM3uRaw(content, listName, epgUrl)
             result.onSuccess {
                 syncListNameFromActive()
                 showToast("Playlist loaded")
@@ -1279,6 +1291,7 @@ class JarvisViewModel(
                 mode = stored.mode,
                 m3uUrl = stored.m3uUrl,
                 m3uMac = stored.m3uMac,
+                epgUrl = stored.epgUrl,
                 host = stored.host,
                 username = stored.username,
                 password = stored.password,
@@ -1312,6 +1325,7 @@ class JarvisViewModel(
         if (DraftField.MODE in touchedBeforeHydration) merged = merged.copy(mode = edited.mode)
         if (DraftField.M3U_URL in touchedBeforeHydration) merged = merged.copy(m3uUrl = edited.m3uUrl)
         if (DraftField.M3U_MAC in touchedBeforeHydration) merged = merged.copy(m3uMac = edited.m3uMac)
+        if (DraftField.EPG_URL in touchedBeforeHydration) merged = merged.copy(epgUrl = edited.epgUrl)
         if (DraftField.HOST in touchedBeforeHydration) merged = merged.copy(host = edited.host)
         if (DraftField.USERNAME in touchedBeforeHydration) merged = merged.copy(username = edited.username)
         if (DraftField.PASSWORD in touchedBeforeHydration) merged = merged.copy(password = edited.password)
@@ -1326,6 +1340,7 @@ class JarvisViewModel(
             mode = SourceMode.M3U_URL,
             m3uUrl = source.url,
             m3uMac = source.mac.orEmpty(),
+            epgUrl = source.epgUrl.orEmpty(),
         )
 
         is SourceConfig.Xtream -> DraftState(
@@ -1394,6 +1409,7 @@ class JarvisViewModel(
         mode = mode,
         m3uUrl = m3uUrl,
         m3uMac = m3uMac,
+        epgUrl = epgUrl,
         host = host,
         username = username,
         password = password,

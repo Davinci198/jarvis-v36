@@ -47,6 +47,26 @@ class EpgSourceTest {
     }
 
     @Test
+    fun combineEpgUrlsPrefersManualUrlAndFiltersInvalidDuplicates() {
+        assertEquals(
+            listOf("https://manual.test/epg.xml", "https://header.test/a.xml"),
+            EpgSourceUrls.combineEpgUrls(
+                manual = " https://manual.test/epg.xml ",
+                embedded = listOf(
+                    "ftp://bad.test/a.xml",
+                    "https://header.test/a.xml",
+                    "https://manual.test/epg.xml",
+                ),
+            ),
+        )
+        assertEquals(
+            listOf("https://header.test/a.xml"),
+            EpgSourceUrls.combineEpgUrls(manual = "not-a-url", embedded = listOf("https://header.test/a.xml")),
+        )
+        assertTrue(EpgSourceUrls.combineEpgUrls(manual = null, embedded = emptyList()).isEmpty())
+    }
+
+    @Test
     fun normalizeTvgIdAndStalkerRawId() {
         assertEquals("pro.ro", EpgSourceUrls.normalizeTvgId("  Pro.RO "))
         assertNull(EpgSourceUrls.normalizeTvgId(""))
