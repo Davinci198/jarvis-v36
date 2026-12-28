@@ -66,6 +66,7 @@ data class AppSettings(
     val channelTransition: ChannelTransition = ChannelTransition.BLACK_SCREEN,
     val loadingIndicator: PlayerLoadingIndicator = PlayerLoadingIndicator.BUFFERING_ONLY,
     val programIndicator: ProgramIndicator = ProgramIndicator.DEFAULT,
+    val recentChannelsLimit: Int = RecentChannels.DEFAULT_LIMIT,
     val remoteKeyMap: Map<String, RemoteAction> = emptyMap(),
     val autoRefreshHours: Int = 0,
     val lastPlaylistRefreshAtMs: Long = 0L,

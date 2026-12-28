@@ -3,6 +3,7 @@ package com.jarvis.iptv.ui.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -45,6 +46,9 @@ internal fun HistoryPanel(
     currentChannelId: String?,
     listState: LazyListState,
     onSelect: (Channel) -> Unit,
+    onRemoveSelected: () -> Unit,
+    onClearAll: () -> Unit,
+    footerIndex: Int = -1,
     modifier: Modifier = Modifier,
 ) {
     val uncategorizedLabel = stringResource(R.string.player_uncategorized)
@@ -91,7 +95,8 @@ internal fun HistoryPanel(
         if (channels.isEmpty()) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .padding(24.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -106,7 +111,9 @@ internal fun HistoryPanel(
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
                 contentPadding = PaddingValues(vertical = 6.dp),
             ) {
                 itemsIndexed(channels, key = { index, item -> "$index|${item.id}" }) { index, item ->
@@ -201,6 +208,63 @@ internal fun HistoryPanel(
                     }
                 }
             }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(JarvisColors.border),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                HistoryFooterButton(
+                    label = stringResource(R.string.player_history_remove),
+                    selected = footerIndex == 0,
+                    onClick = onRemoveSelected,
+                    modifier = Modifier.weight(1f),
+                )
+                HistoryFooterButton(
+                    label = stringResource(R.string.player_history_clear_all),
+                    selected = footerIndex == 1,
+                    onClick = onClearAll,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun HistoryFooterButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) JarvisColors.accent.copy(alpha = 0.25f) else Color.Transparent)
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) JarvisColors.accent else JarvisColors.border,
+                shape = RoundedCornerShape(6.dp),
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) JarvisColors.accent else JarvisColors.text,
+            fontFamily = JarvisFontFamily,
+            fontSize = 11.sp,
+            letterSpacing = 0.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

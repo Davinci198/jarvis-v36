@@ -445,4 +445,6 @@
     <string name="im_remote_action_program_info">Info program</string>
     <string name="im_remote_action_back_context">Înapoi / ascunde comenzile</string>
     <string name="im_remote_action_close_player">Ieși din player</string>
+    <string name="im_player_recent_channels">Canale recente</string>
+    <string name="im_player_recent_channels_desc">Numărul maxim de canale live recente afișate în panoul de istoric din player.</string>
 </resources>

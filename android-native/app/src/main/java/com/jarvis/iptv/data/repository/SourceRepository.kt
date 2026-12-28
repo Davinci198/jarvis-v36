@@ -2216,6 +2216,24 @@ class SourceRepository(
         }
     }
 
+    fun removeFromHistory(channelId: String) {
+        val listId = currentListIdState
+        historyAllState = WatchHistory.remove(historyAllState, channelId, listId)
+        val visible = if (listId != null) {
+            historyAllState.filter { it.listId == listId }
+        } else {
+            historyAllState.filter { it.listId == null }
+        }
+        _state.update { it.copy(history = visible) }
+        JarvisLog.i("REPO history remove id=$channelId total=${visible.size}")
+        scope.launch {
+            historyMutex.withLock {
+                runCatching { storage.saveHistory(historyAllState) }
+                    .onFailure { JarvisLog.e("REPO saveHistory failed", it) }
+            }
+        }
+    }
+
     fun playbackPosition(channelId: String): Long =
         PlaybackPositions.positionFor(_state.value.playbackPositions, channelId, currentListIdState)
 

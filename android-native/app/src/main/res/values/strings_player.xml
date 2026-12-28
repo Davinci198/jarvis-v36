@@ -55,7 +55,7 @@
     <string name="player_buffering_stream">BUFFERING STREAM...</string>
     <string name="player_history_title">CHANNEL HISTORY</string>
     <string name="player_history_empty_hint">Recently played channels appear here · ←/→/Back closes</string>
-    <string name="player_history_hint">%1$d recent channels · ↑↓ select · OK play · ←/→/Back closes</string>
+    <string name="player_history_hint">%1$d recent channels · ↑↓ select · OK play · ↓ = remove · BACK close</string>
     <string name="player_history_empty">NO CHANNELS IN HISTORY</string>
     <string name="player_now_playing">▶ NOW</string>
     <string name="player_choose_player">Choose player</string>
@@ -79,4 +79,14 @@
     <string name="player_archive_day_yesterday">Yesterday</string>
     <string name="player_archive_day_ago">%1$d days ago</string>
     <string name="player_archive_play">▶ PLAY</string>
+    <string name="player_history_remove">Remove channel</string>
+    <string name="player_history_clear_all">Clear all</string>
+    <string name="player_sleep">Sleep</string>
+    <string name="player_sleep_active">Sleep %1$dm</string>
+    <string name="player_sleep_title">Sleep timer</string>
+    <string name="player_sleep_hint">The player closes automatically when the timer ends.</string>
+    <string name="player_sleep_active_remaining">Active · %1$s left</string>
+    <string name="player_sleep_off">Off</string>
+    <string name="player_sleep_minutes">%1$d min</string>
+    <string name="player_sleep_warning">Sleep: player closes in %1$d s</string>
 </resources>

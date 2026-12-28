@@ -1,6 +1,7 @@
 package com.jarvis.iptv.data.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WatchHistoryTest {
@@ -94,5 +95,29 @@ class WatchHistoryTest {
         val bEntries = WatchHistory.forList(updated, "B")
         assertEquals(1, bEntries.size)
         assertEquals(2000L, bEntries.first().watchedAt)
+    }
+
+    @Test
+    fun removeDropsSingleChannelFromMatchingListOnly() {
+        val ch = channel("same")
+        val other = channel("other")
+        var history = emptyList<WatchHistoryEntry>()
+        history = WatchHistory.record(history, ch, watchedAt = 1000L, listId = "A")
+        history = WatchHistory.record(history, other, watchedAt = 2000L, listId = "A")
+        history = WatchHistory.record(history, ch, watchedAt = 3000L, listId = "B")
+
+        val removedA = WatchHistory.remove(history, "same", listId = "A")
+        assertEquals(
+            listOf("other" to "A", "same" to "B"),
+            removedA.map { it.channelId to it.listId },
+        )
+        assertEquals(removedA, WatchHistory.remove(removedA, "missing", listId = "A"))
+
+        val removedB = WatchHistory.remove(removedA, "same", listId = "B")
+        assertEquals(listOf("other"), removedB.map { it.channelId })
+
+        val nullList = WatchHistory.record(emptyList(), ch, watchedAt = 1L, listId = null)
+        assertTrue(WatchHistory.remove(nullList, "same", listId = null).isEmpty())
+        assertEquals(1, WatchHistory.remove(nullList, "same", listId = "A").size)
     }
 }
