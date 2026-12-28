@@ -45,6 +45,7 @@ sealed interface SourceConfig {
     data class M3uFile(
         val url: String = "local-file",
         override val sourceId: String,
+        val epgUrls: List<String> = emptyList(),
     ) : SourceConfig
 
     @Serializable

@@ -460,6 +460,28 @@ class EpgControllerTest {
     }
 
     @Test
+    fun m3uFileWithEmbeddedEpgUrlLoadsXmltv() = runTest {
+        val remote = FakeRemote().apply {
+            xmltvByTvg = mapOf("pro.ro" to listOf(program("Știri")))
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val live = channel("live-1", tvgId = "pro.ro")
+        val source = SourceConfig.M3uFile(
+            sourceId = "src-file",
+            epgUrls = listOf("http://epg.test/guide.xml"),
+        )
+
+        controller.prepare(source, listOf(live))
+        controller.request(null)
+        advanceUntilIdle()
+
+        assertEquals("Știri", controller.state.value.programsFor(live).single().title)
+        assertEquals("http://epg.test/guide.xml", remote.lastXmltvUrl)
+        assertEquals(1, remote.xmltvCalls)
+        assertEquals(0, remote.playlistCalls)
+    }
+
+    @Test
     fun cachedEpgLoadsOffPrepareAndAvoidsImmediateStalkerBulkFetch() = runTest {
         val dir = File(System.getProperty("java.io.tmpdir"), "jarvis-epg-ctrl-${System.nanoTime()}")
         dir.mkdirs()
