@@ -221,4 +221,21 @@ class AppSettingsTest {
         assertEquals("pro.ro", retained.epgOverrideFor("src-a", "ch1"))
         assertEquals(null, retained.epgOverrideFor("src-b", "ch2"))
     }
+
+    @Test
+    fun secondaryCacheSlotsArePrunedWithProviders() {
+        val settings = AppSettings(
+            secondaryCacheSelectionManual = true,
+            secondaryCacheSlot1Id = "list-a",
+            secondaryCacheSlot2Id = "list-b",
+        )
+        val withoutA = settings.withoutProvider("list-a", "src-a")
+        assertEquals("", withoutA.secondaryCacheSlot1Id)
+        assertEquals("list-b", withoutA.secondaryCacheSlot2Id)
+        assertTrue(withoutA.secondaryCacheSelectionManual)
+
+        val retained = settings.retainProviders(setOf("list-a"), setOf("src-a"))
+        assertEquals("list-a", retained.secondaryCacheSlot1Id)
+        assertEquals("", retained.secondaryCacheSlot2Id)
+    }
 }

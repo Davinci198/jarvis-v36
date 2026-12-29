@@ -59,6 +59,10 @@ class EpgDiskCache(
         }
     }
 
+    fun clear() {
+        runCatching { if (file.exists()) file.delete() }
+    }
+
     fun save(sourceId: String, programs: Map<String, List<EpgProgram>>, savedAtMs: Long) {
         if (programs.isEmpty()) {
             runCatching { if (file.exists()) file.delete() }

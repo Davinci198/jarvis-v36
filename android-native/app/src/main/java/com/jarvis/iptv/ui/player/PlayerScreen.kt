@@ -124,7 +124,11 @@ import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.PlaybackTarget
+import com.jarvis.iptv.data.model.SeasonEpisodes
+import com.jarvis.iptv.data.model.SeriesEpisode
+import com.jarvis.iptv.data.model.SeriesResume
 import com.jarvis.iptv.data.model.seasonsForEpisodes
+import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.data.settings.ChannelTransition
 import com.jarvis.iptv.data.settings.PlayerClockPosition
 import com.jarvis.iptv.data.settings.PlayerClockTransparency
@@ -146,7 +150,6 @@ import com.jarvis.iptv.data.settings.UserAgentConfig
 import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.channels.ChannelFilters
-import com.jarvis.iptv.ui.channels.ChannelHistory
 import com.jarvis.iptv.ui.channels.TvGlyph
 import com.jarvis.iptv.ui.components.rememberClockMillis
 import com.jarvis.iptv.ui.guide.TvGuideState
@@ -273,6 +276,7 @@ fun PlayerScreen(
     zapTargets: List<PlaybackTarget> = listOf(PlaybackTarget(null, channel)),
     scopeCategoryId: String? = null,
     onOpenChannelMenu: (Channel, String, Boolean) -> Unit = { _, _, _ -> },
+    onExitToRoute: (PlayerExitRoute) -> Unit = { onBack() },
 ) {
     var attempt by remember(channel) { mutableStateOf(0) }
     var streamState by remember(channel) { mutableStateOf<StreamState>(StreamState.Resolving) }
@@ -350,6 +354,7 @@ fun PlayerScreen(
                 streamHeaders = state.headers,
                 onBack = onBack,
                 onOpenChannelMenu = onOpenChannelMenu,
+                onExitToRoute = onExitToRoute,
                 sleepTimerMinutes = sleepTimerMinutes,
                 sleepTimerEndAtMs = sleepTimerEndAtMs,
                 onSleepTimerChange = { minutes ->
@@ -473,6 +478,7 @@ private fun PlayerContent(
     streamHeaders: Map<String, String>,
     onBack: () -> Unit,
     onOpenChannelMenu: (Channel, String, Boolean) -> Unit,
+    onExitToRoute: (PlayerExitRoute) -> Unit,
     sleepTimerMinutes: Int,
     sleepTimerEndAtMs: Long,
     onSleepTimerChange: (Int) -> Unit,
@@ -609,6 +615,9 @@ private fun PlayerContent(
     var historyIndex by remember { mutableIntStateOf(0) }
     var historyFooterIndex by remember { mutableIntStateOf(-1) }
     var historyTopIndex by remember { mutableIntStateOf(-1) }
+    var resolvingHistoryId by remember { mutableStateOf<String?>(null) }
+    var historyNotice by remember { mutableStateOf<String?>(null) }
+    val playerScope = rememberCoroutineScope()
     var sleepTimerDialogOpen by remember { mutableStateOf(false) }
     var showChannelBanner by remember(channel.id) { mutableStateOf(true) }
     var bannerProgramTitle by remember(channel.id) { mutableStateOf<String?>(null) }
@@ -618,18 +627,30 @@ private fun PlayerContent(
     val pickerListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
     val recentChannelsLimit = RecentChannels.normalize(settings.recentChannelsLimit)
-    val historyChannels = remember(
+    val historyItems = remember(
         uiState.source.history,
         uiState.source.channels,
+        uiState.source.playbackPositions,
         hiddenChannelIds,
         recentChannelsLimit,
     ) {
-        ChannelHistory.recentLive(
-            uiState.source.history,
-            uiState.source.channels,
-            limit = recentChannelsLimit,
+        PlayerHistory.build(
+            history = uiState.source.history,
+            channels = uiState.source.channels,
+            positions = uiState.source.playbackPositions,
             hidden = hiddenChannelIds,
+            limit = recentChannelsLimit,
         )
+    }
+    val seriesResumeTarget = remember(seriesParent?.id, uiState.source.history) {
+        seriesParent?.let { SeriesResume.lastWatched(uiState.source.history, it) }
+    }
+    fun seriesEpisodeIndexForSeason(index: Int): Int {
+        val season = seriesSeasons.getOrNull(index) ?: return 0
+        val target = seriesResumeTarget ?: return 0
+        if (season.seasonNumber != target.seasonNumber) return 0
+        return season.episodes.indexOfFirst { it.episodeNumber == target.episodeNumber }
+            .takeIf { it >= 0 } ?: 0
     }
     val pickerLiveChannels = remember(uiState.source.channels, hiddenChannelIds) {
         ChannelFilters.forTab(
@@ -866,14 +887,32 @@ private fun PlayerContent(
                         if (savedPositionMs > 0L) {
                             val target = PlayerSeek.resumePosition(savedPositionMs, duration)
                             if (target > 0L) {
-                                resumePromptMs = target
-                                resumePromptChoice = 0
-                                controlsVisible = false
-                                exoPlayer.pause()
-                                JarvisLog.i(
-                                    "PLAYER resume prompt id=${channel.id} savedMs=$savedPositionMs " +
-                                        "targetMs=$target durationMs=$duration"
-                                )
+                                when (PlayerResume.mode(channel.kind)) {
+                                    PlayerResumeMode.AUTO -> {
+                                        exoPlayer.seekTo(target)
+                                        positionMs = target
+                                        resumeNotice = context.getString(
+                                            R.string.player_resumed_from,
+                                            PlayerSeek.formatTime(target),
+                                        )
+                                        exoPlayer.play()
+                                        JarvisLog.i(
+                                            "PLAYER resume auto id=${channel.id} savedMs=$savedPositionMs " +
+                                                "targetMs=$target durationMs=$duration"
+                                        )
+                                    }
+                                    PlayerResumeMode.PROMPT -> {
+                                        resumePromptMs = target
+                                        resumePromptChoice = 0
+                                        controlsVisible = false
+                                        exoPlayer.pause()
+                                        JarvisLog.i(
+                                            "PLAYER resume prompt id=${channel.id} savedMs=$savedPositionMs " +
+                                                "targetMs=$target durationMs=$duration"
+                                        )
+                                    }
+                                    PlayerResumeMode.NONE -> Unit
+                                }
                             } else {
                                 if (exoPlayer.currentPosition != 0L) exoPlayer.seekTo(0L)
                                 positionMs = 0L
@@ -1013,9 +1052,10 @@ private fun PlayerContent(
                     JarvisLog.i("PLAYER position clear reason=dispose id=${channel.id} positionMs=$pos")
                 } else {
                     PlayerSeek.saveablePosition(pos, duration)?.let { saveable ->
-                        viewModel.savePlaybackPosition(channel.id, saveable)
+                        viewModel.savePlaybackPosition(channel.id, saveable, duration)
                         JarvisLog.i(
-                            "PLAYER position save reason=dispose id=${channel.id} positionMs=$saveable"
+                            "PLAYER position save reason=dispose id=${channel.id} positionMs=$saveable " +
+                                "durationMs=$duration"
                         )
                     }
                 }
@@ -1231,19 +1271,19 @@ private fun PlayerContent(
     LaunchedEffect(channelListOpen, pickerPreview?.id) {
         if (channelListOpen) pickerPreview?.let { viewModel.ensureEpg(it) }
     }
-    LaunchedEffect(historyListOpen, historyIndex, historyChannels.size) {
-        if (historyListOpen && historyChannels.isNotEmpty()) {
-            val target = (historyIndex.coerceIn(0, historyChannels.lastIndex) - 2).coerceAtLeast(0)
+    LaunchedEffect(historyListOpen, historyIndex, historyItems.size) {
+        if (historyListOpen && historyItems.isNotEmpty()) {
+            val target = (historyIndex.coerceIn(0, historyItems.lastIndex) - 2).coerceAtLeast(0)
             historyListState.scrollToItem(target)
         }
     }
-    LaunchedEffect(historyListOpen, historyChannels.size) {
-        if (historyChannels.isEmpty()) {
+    LaunchedEffect(historyListOpen, historyItems.size) {
+        if (historyItems.isEmpty()) {
             historyIndex = 0
             historyFooterIndex = -1
             historyTopIndex = -1
-        } else if (historyIndex > historyChannels.lastIndex) {
-            historyIndex = historyChannels.lastIndex
+        } else if (historyIndex > historyItems.lastIndex) {
+            historyIndex = historyItems.lastIndex
         }
     }
     LaunchedEffect(channel.id) {
@@ -1290,7 +1330,7 @@ private fun PlayerContent(
             return
         }
         val saveable = PlayerSeek.saveablePosition(pos, duration) ?: return
-        viewModel.savePlaybackPosition(channel.id, saveable)
+        viewModel.savePlaybackPosition(channel.id, saveable, duration)
         JarvisLog.i(
             "PLAYER position save reason=$reason id=${channel.id} " +
                 "positionMs=$saveable durationMs=$duration"
@@ -1620,17 +1660,18 @@ private fun PlayerContent(
     }
 
     fun openHistoryList() {
-        if (channel.kind != ChannelKind.LIVE) return
-        val currentIndex = historyChannels.indexOfFirst { it.id == channel.id }
+        val currentIndex = PlayerHistory.indexOf(historyItems, channel)
         historyIndex = if (currentIndex >= 0) currentIndex else 0
         historyFooterIndex = -1
         historyTopIndex = -1
+        resolvingHistoryId = null
+        historyNotice = null
         channelListOpen = false
         controlsVisible = false
         seekHudVisible = false
         historyListOpen = true
         interactionTick += 1
-        JarvisLog.i("PLAYER history open channels=${historyChannels.size} index=$historyIndex")
+        JarvisLog.i("PLAYER history open items=${historyItems.size} index=$historyIndex")
     }
 
     fun closeHistoryList() {
@@ -1638,13 +1679,14 @@ private fun PlayerContent(
         historyListOpen = false
         historyFooterIndex = -1
         historyTopIndex = -1
+        resolvingHistoryId = null
         JarvisLog.i("PLAYER history close")
     }
 
     fun removeSelectedHistoryChannel() {
-        val entry = historyChannels.getOrNull(historyIndex) ?: return
-        JarvisLog.i("PLAYER history remove id=${entry.id}")
-        viewModel.removeFromHistory(entry.id)
+        val item = historyItems.getOrNull(historyIndex) ?: return
+        JarvisLog.i("PLAYER history remove id=${item.entry.channelId}")
+        viewModel.removeFromHistory(item.entry.channelId)
     }
 
     fun selectTarget(target: PlaybackTarget) {
@@ -1668,6 +1710,37 @@ private fun PlayerContent(
             onPreviousTargetChange(currentTarget)
             viewModel.playTarget(target) {
                 if (capturedFrame != null) onTransitionFrame(capturedFrame)
+            }
+        }
+    }
+
+    fun playHistoryItem(item: PlayerHistoryItem) {
+        if (resolvingHistoryId != null) return
+        val listId = item.entry.listId ?: activeProviderListId
+        val resolvedChannel = item.channel
+        if (resolvedChannel != null) {
+            historyNotice = null
+            selectTarget(PlaybackTarget(listId, resolvedChannel))
+            return
+        }
+        if (!item.isResolvable) {
+            historyNotice = context.getString(R.string.player_history_unavailable)
+            return
+        }
+        historyNotice = null
+        resolvingHistoryId = item.entry.channelId
+        JarvisLog.i(
+            "PLAYER history resolve id=${item.entry.channelId} kind=${item.entry.kind} " +
+                "series=${item.entry.seriesId} season=${item.entry.seasonNumber} " +
+                "episode=${item.entry.episodeNumber}"
+        )
+        playerScope.launch {
+            val resolved = viewModel.resolveHistoryEpisode(item.entry)
+            resolvingHistoryId = null
+            if (resolved != null) {
+                selectTarget(PlaybackTarget(listId, resolved))
+            } else {
+                historyNotice = context.getString(R.string.player_history_unavailable)
             }
         }
     }
@@ -1994,7 +2067,7 @@ private fun PlayerContent(
             live = isLive,
             hasChannelsOrEpisodes = (isLive && (pickerTargets.isNotEmpty() || canBrowsePickerGroups)) ||
                 (isSeriesEpisode && seriesSeasons.isNotEmpty()),
-            hasRecent = historyChannels.isNotEmpty(),
+            hasRecent = historyItems.isNotEmpty(),
         )
         when (startMenu) {
             PlayerOsdStartMenu.CHANNEL_LIST -> {
@@ -2060,6 +2133,15 @@ private fun PlayerContent(
                 JarvisLog.i("UI player exit double-back hint id=${channel.id}")
             }
         }
+    }
+
+    fun exitToRoute(target: PlayerExitRoute) {
+        exitConfirmOpen = false
+        lastExitBackAtMs = 0L
+        exitHintVisible = false
+        controlsVisible = false
+        JarvisLog.i("UI player exit route=${target.name} id=${channel.id}")
+        onExitToRoute(target)
     }
 
     fun triggerContextBack() {
@@ -2348,7 +2430,7 @@ private fun PlayerContent(
                                     if (safeSeriesEpisodeIndex > 0) seriesPanelEpisodeIndex = safeSeriesEpisodeIndex - 1
                                 } else if (safeSeriesSeasonIndex > 0) {
                                     seriesPanelSeasonIndex = safeSeriesSeasonIndex - 1
-                                    seriesPanelEpisodeIndex = 0
+                                    seriesPanelEpisodeIndex = seriesEpisodeIndexForSeason(seriesPanelSeasonIndex)
                                 }
                             }
 
@@ -2359,14 +2441,14 @@ private fun PlayerContent(
                                     }
                                 } else if (safeSeriesSeasonIndex < seriesSeasons.lastIndex) {
                                     seriesPanelSeasonIndex = safeSeriesSeasonIndex + 1
-                                    seriesPanelEpisodeIndex = 0
+                                    seriesPanelEpisodeIndex = seriesEpisodeIndexForSeason(seriesPanelSeasonIndex)
                                 }
                             }
 
                             isRight -> {
                                 if (!seriesPanelZoneEpisodes && activeSeasonEpisodes.isNotEmpty()) {
                                     seriesPanelZoneEpisodes = true
-                                    seriesPanelEpisodeIndex = 0
+                                    seriesPanelEpisodeIndex = seriesEpisodeIndexForSeason(safeSeriesSeasonIndex)
                                 }
                             }
 
@@ -2383,7 +2465,7 @@ private fun PlayerContent(
                                     if (!seriesPanelZoneEpisodes) {
                                         if (activeSeasonEpisodes.isNotEmpty()) {
                                             seriesPanelZoneEpisodes = true
-                                            seriesPanelEpisodeIndex = 0
+                                            seriesPanelEpisodeIndex = seriesEpisodeIndexForSeason(safeSeriesSeasonIndex)
                                         }
                                     } else {
                                         activeSeasonEpisodes.getOrNull(safeSeriesEpisodeIndex)?.let { episode ->
@@ -2409,7 +2491,7 @@ private fun PlayerContent(
                             when {
                                 isDown -> {
                                     historyTopIndex = -1
-                                    if (historyChannels.isNotEmpty()) historyIndex = 0
+                                    if (historyItems.isNotEmpty()) historyIndex = 0
                                 }
 
                                 isLeft -> historyTopIndex = 0
@@ -2453,28 +2535,28 @@ private fun PlayerContent(
                         } else {
                             when {
                                 isUp -> {
-                                    if (historyChannels.isNotEmpty()) {
+                                    if (historyItems.isNotEmpty()) {
                                         if (historyIndex == 0) {
                                             historyTopIndex = 0
                                         } else {
                                             historyIndex = PlayerChannels.stepIndex(
                                                 historyIndex,
                                                 -1,
-                                                historyChannels.size,
+                                                historyItems.size,
                                             )
                                         }
                                     }
                                 }
 
                                 isDown -> {
-                                    if (historyChannels.isNotEmpty()) {
-                                        if (historyIndex >= historyChannels.lastIndex) {
+                                    if (historyItems.isNotEmpty()) {
+                                        if (historyIndex >= historyItems.lastIndex) {
                                             historyFooterIndex = 0
                                         } else {
                                             historyIndex = PlayerChannels.stepIndex(
                                                 historyIndex,
                                                 1,
-                                                historyChannels.size,
+                                                historyItems.size,
                                             )
                                         }
                                     }
@@ -2482,8 +2564,8 @@ private fun PlayerContent(
 
                                 isCenterKey -> {
                                     if (native.repeatCount == 0) {
-                                        historyChannels.getOrNull(historyIndex)?.let { entry ->
-                                            selectTarget(PlaybackTarget(activeProviderListId, entry))
+                                        historyItems.getOrNull(historyIndex)?.let { item ->
+                                            playHistoryItem(item)
                                         }
                                     }
                                 }
@@ -2746,49 +2828,12 @@ private fun PlayerContent(
                 modifier = Modifier.fillMaxSize(),
             )
             if (resumePromptMs > 0L && !isInPip) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .widthIn(max = 520.dp)
-                        .fillMaxWidth(0.86f)
-                        .clip(RoundedCornerShape(ImDimens.CardRadius))
-                        .background(ImColors.Dialog)
-                        .border(1.dp, ImColors.Outline, RoundedCornerShape(ImDimens.CardRadius))
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Text(
-                        text = stringResource(
-                            R.string.player_resume_prompt,
-                            PlayerSeek.formatTime(resumePromptMs),
-                        ),
-                        color = ImColors.Text,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        ResumePromptButton(
-                            label = stringResource(R.string.player_resume_continue),
-                            focused = resumePromptChoice == 0,
-                            primary = true,
-                            onClick = { chooseResumeContinue() },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ResumePromptButton(
-                            label = stringResource(R.string.player_resume_start_over),
-                            focused = resumePromptChoice == 1,
-                            primary = false,
-                            onClick = { chooseResumeStartOver() },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
+                PlayerResumePromptOverlay(
+                    resumePromptMs = resumePromptMs,
+                    resumePromptChoice = resumePromptChoice,
+                    onContinue = { chooseResumeContinue() },
+                    onStartOver = { chooseResumeStartOver() },
+                )
             }
             resumeNotice?.takeIf { !seekHudVisible }?.let { notice ->
                 Text(
@@ -2861,399 +2906,63 @@ private fun PlayerContent(
                 )
             }
             if (controlsVisible) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.72f),
-                                0.30f to Color.Transparent,
-                                0.52f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = 0.94f),
-                            )
-                        ),
+                PlayerControlsOverlay(
+                    clockTopReserve = clockTopReserve,
+                    clockBottomReserve = clockBottomReserve,
+                    settings = settings,
+                    channel = channel,
+                    uncategorizedLabel = uncategorizedLabel,
+                    programTitle = programTitle,
+                    epgNext = epgNext,
+                    isFavorite = isFavorite,
+                    isWidePlayer = isWidePlayer,
+                    isSeriesEpisode = isSeriesEpisode,
+                    isResumable = isResumable,
+                    isPlayWhenReady = isPlayWhenReady,
+                    videoBadge = videoBadge,
+                    externalNotice = externalNotice,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    seekBackStepMs = seekBackStepMs,
+                    seekForwardStepMs = seekForwardStepMs,
+                    videoWidth = videoWidth,
+                    videoHeight = videoHeight,
+                    audioTracks = audioTracks,
+                    audioSelection = audioSelection,
+                    activeSubtitleLabel = activeSubtitleLabel,
+                    aspectLabel = aspectMode.label,
+                    playbackSpeed = playbackSpeed,
+                    canZap = zapTargets.size > 1,
+                    previousTarget = previousTarget,
+                    currentTarget = currentTarget,
+                    sleepTimerEndAtMs = sleepTimerEndAtMs,
+                    playFocus = playFocus,
+                    viewModel = viewModel,
+                    onBack = onBack,
+                    onOpenSleepTimer = { sleepTimerDialogOpen = true },
+                    onEnterPip = { enterPip() },
+                    onReload = { reloadStream() },
+                    onOpenMultiScreen = { multiScreenPickerOpen = true },
+                    onOpenChannels = { if (isSeriesEpisode) openSeriesPanel() else openChannelList() },
+                    onOpenHistory = { openHistoryList() },
+                    onOpenGroups = { openPlayerChannelMenu(currentTarget, openCategories = true) },
+                    onSeekBy = { delta -> seekBy(delta) },
+                    onSeekToFraction = { fraction -> seekToFraction(fraction) },
+                    onTogglePlayPause = { togglePlayPause() },
+                    onZapBy = { step -> zapBy(step) },
+                    onOpenVlc = { launchExternal(useVlc = true) },
+                    onOpenOtherPlayer = { launchExternal(useVlc = false) },
+                    onSelectTarget = { target -> selectTarget(target) },
+                    onOpenArchive = { archiveOpen = true },
+                    onNormalScreen = {
+                        isFullscreen = false
+                        controlsVisible = true
+                    },
+                    onCycleAspect = { cycleAspect() },
+                    onCycleSpeed = { cycleSpeed() },
+                    onCycleAudio = { cycleAudioSelection() },
+                    onOpenSubtitles = { subtitleDialogOpen = true },
                 )
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (clockTopReserve && settings.clockPosition.isStart) {
-                        Spacer(Modifier.width(84.dp))
-                    }
-                    HudButton(
-                        label = "←",
-                        onClick = onBack,
-                        compact = true,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = channel.name,
-                            color = ImColors.Text,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
-                            color = ImColors.TextDim,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 11.sp,
-                            letterSpacing = 1.2.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    SleepTimerButton(
-                        endAtMs = sleepTimerEndAtMs,
-                        onClick = { sleepTimerDialogOpen = true },
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    HudButton(
-                        label = if (isFavorite) "★" else "☆",
-                        onClick = { viewModel.toggleFavorite(channel.id) },
-                        accentColor = if (isFavorite) ImColors.Amber else ImColors.Accent,
-                        compact = true,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    HudButton(
-                        label = "PIP",
-                        onClick = { enterPip() },
-                        compact = true,
-                    )
-                    if (clockTopReserve && !settings.clockPosition.isStart) {
-                        Spacer(Modifier.width(84.dp))
-                    }
-                }
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 22.dp)
-                        .padding(bottom = if (clockBottomReserve) 68.dp else 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    externalNotice?.let { notice ->
-                        Text(
-                            text = notice,
-                            color = ImColors.Amber,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 12.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(ImColors.Amber.copy(alpha = 0.12f))
-                                .border(1.dp, ImColors.Amber, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .width(84.dp)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xCC1C2026))
-                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            ImLogo(
-                                logoUrl = channel.logo,
-                                name = channel.name,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(6.dp),
-                                letterSize = 20,
-                            )
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = channel.name.uppercase(),
-                                color = ImColors.TextDim,
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                letterSpacing = 1.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = programTitle,
-                                color = ImColors.Text,
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        videoBadge?.let { badge ->
-                            Spacer(Modifier.width(8.dp))
-                            ImPill(
-                                text = badge,
-                                selected = true,
-                                height = 28.dp,
-                                textSize = 11,
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        if (isWidePlayer) {
-                            PlayerOverlayIconRow(
-                                isFavorite = isFavorite,
-                                isLive = channel.kind == ChannelKind.LIVE,
-                                channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
-                                onReload = { reloadStream() },
-                                onPip = { enterPip() },
-                                onMultiScreen = { multiScreenPickerOpen = true },
-                                onChannels = { if (isSeriesEpisode) openSeriesPanel() else openChannelList() },
-                                onHistory = { openHistoryList() },
-                                onGroups = { openPlayerChannelMenu(currentTarget, openCategories = true) },
-                                onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
-                                showChannels = settings.osdShowChannels,
-                                showHistory = settings.osdShowRecent,
-                                showGroups = settings.osdShowGroups,
-                            )
-                        }
-                    }
-                    PlayerSeekRow(
-                        positionMs = positionMs,
-                        durationMs = durationMs,
-                        backStepMs = seekBackStepMs,
-                        forwardStepMs = seekForwardStepMs,
-                        onSeekBy = { delta -> seekBy(delta) },
-                        onSeekToFraction = { fraction -> seekToFraction(fraction) },
-                        onTogglePlayPause = { togglePlayPause() },
-                    )
-                    if (!isWidePlayer) {
-                        PlayerOverlayIconRow(
-                            isFavorite = isFavorite,
-                            isLive = channel.kind == ChannelKind.LIVE,
-                            channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
-                            onReload = { reloadStream() },
-                            onPip = { enterPip() },
-                            onMultiScreen = { multiScreenPickerOpen = true },
-                            onChannels = { if (isSeriesEpisode) openSeriesPanel() else openChannelList() },
-                            onHistory = { openHistoryList() },
-                            onGroups = { openPlayerChannelMenu(currentTarget, openCategories = true) },
-                            onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
-                            showChannels = settings.osdShowChannels,
-                            showHistory = settings.osdShowRecent,
-                            showGroups = settings.osdShowGroups,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (isWidePlayer) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                val nextTitle = epgNext?.title
-                                if (channel.kind == ChannelKind.LIVE && !nextTitle.isNullOrBlank()) {
-                                    ImPill(
-                                        text = stringResource(R.string.im_player_next, nextTitle),
-                                        leadingIconRes = R.drawable.ic_skip_next,
-                                        height = 34.dp,
-                                        textSize = 12,
-                                    )
-                                }
-                                ImPill(
-                                    text = programTitle,
-                                    leadingIconRes = R.drawable.ic_clock,
-                                    height = 34.dp,
-                                    textSize = 12,
-                                )
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (isResumable) {
-                                    HoldSeekButton(
-                                        label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
-                                        onStep = { seekBy(-seekBackStepMs) },
-                                        compact = true,
-                                    )
-                                }
-                                PlayerIconButton(
-                                    iconRes = R.drawable.ic_skip_prev,
-                                    contentDescription = stringResource(R.string.player_channels),
-                                    onClick = { zapBy(-1) },
-                                    enabled = zapTargets.size > 1,
-                                    size = 46.dp,
-                                )
-                                PlayerPlayButton(
-                                    isPlaying = isPlayWhenReady,
-                                    onClick = { togglePlayPause() },
-                                    modifier = Modifier.focusRequester(playFocus),
-                                )
-                                PlayerIconButton(
-                                    iconRes = R.drawable.ic_skip_next,
-                                    contentDescription = stringResource(R.string.player_channels),
-                                    onClick = { zapBy(1) },
-                                    enabled = zapTargets.size > 1,
-                                    size = 46.dp,
-                                )
-                                if (isResumable) {
-                                    HoldSeekButton(
-                                        label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
-                                        onStep = { seekBy(seekForwardStepMs) },
-                                        compact = true,
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                val resolutionLabel = when {
-                                    videoWidth <= 0 || videoHeight <= 0 -> "—"
-                                    videoHeight >= 1080 -> stringResource(
-                                        R.string.im_player_full_hd,
-                                        videoWidth,
-                                        videoHeight,
-                                    )
-                                    videoHeight >= 720 -> stringResource(
-                                        R.string.im_player_hd,
-                                        videoWidth,
-                                        videoHeight,
-                                    )
-                                    else -> "${videoWidth}x${videoHeight}"
-                                }
-                                ImPill(
-                                    text = resolutionLabel,
-                                    height = 34.dp,
-                                    textSize = 12,
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                ImPill(
-                                    text = stringResource(R.string.im_player_fps),
-                                    height = 34.dp,
-                                    textSize = 12,
-                                )
-                            }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                        ) {
-                            if (isResumable) {
-                                HoldSeekButton(
-                                    label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
-                                    onStep = { seekBy(-seekBackStepMs) },
-                                    compact = true,
-                                )
-                            }
-                            PlayerIconButton(
-                                iconRes = R.drawable.ic_skip_prev,
-                                contentDescription = stringResource(R.string.player_channels),
-                                onClick = { zapBy(-1) },
-                                enabled = zapTargets.size > 1,
-                                size = 46.dp,
-                            )
-                            PlayerPlayButton(
-                                isPlaying = isPlayWhenReady,
-                                onClick = { togglePlayPause() },
-                                modifier = Modifier.focusRequester(playFocus),
-                            )
-                            PlayerIconButton(
-                                iconRes = R.drawable.ic_skip_next,
-                                contentDescription = stringResource(R.string.player_channels),
-                                onClick = { zapBy(1) },
-                                enabled = zapTargets.size > 1,
-                                size = 46.dp,
-                            )
-                            if (isResumable) {
-                                HoldSeekButton(
-                                    label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
-                                    onStep = { seekBy(seekForwardStepMs) },
-                                    compact = true,
-                                )
-                            }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HudButton(
-                            label = "VLC",
-                            onClick = { launchExternal(useVlc = true) },
-                            compact = true,
-                        )
-                        HudButton(
-                            label = stringResource(R.string.player_other_players),
-                            onClick = { launchExternal(useVlc = false) },
-                            compact = true,
-                        )
-                        previousTarget?.let { prev ->
-                            if (!PlayerChannels.sameTarget(prev, currentTarget)) {
-                                HudButton(
-                                    label = stringResource(R.string.player_previous),
-                                    onClick = { selectTarget(prev) },
-                                    compact = true,
-                                )
-                            }
-                        }
-                        if (channel.hasArchive && !channel.isArchivePlayback) {
-                            HudButton(
-                                label = stringResource(R.string.player_archive),
-                                onClick = { archiveOpen = true },
-                                compact = true,
-                            )
-                        }
-                        HudButton(
-                            label = stringResource(R.string.player_normal),
-                            onClick = {
-                                isFullscreen = false
-                                controlsVisible = true
-                            },
-                            compact = true,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        HudButton(
-                            label = stringResource(R.string.player_aspect, aspectMode.label),
-                            onClick = { cycleAspect() },
-                            compact = true,
-                        )
-                        if (channel.kind != ChannelKind.LIVE) {
-                            HudButton(
-                                label = stringResource(R.string.player_speed, formatSpeed(playbackSpeed)),
-                                onClick = { cycleSpeed() },
-                                compact = true,
-                            )
-                        }
-                        if (audioTracks.isNotEmpty()) {
-                            val trackLabel = audioTracks.getOrNull(audioSelection)?.label
-                                ?: stringResource(R.string.player_track_auto)
-                            HudButton(
-                                label = stringResource(R.string.player_audio, trackLabel.take(14)),
-                                onClick = { cycleAudioSelection() },
-                                compact = true,
-                            )
-                        }
-                        HudButton(
-                            label = stringResource(R.string.player_subtitle, activeSubtitleLabel.take(14)),
-                            onClick = { subtitleDialogOpen = true },
-                            compact = true,
-                        )
-                    }
-                }
             }
             val menuOpen = channelListOpen || historyListOpen || seriesPanelOpen
             val showClock = settings.clockVisibility.showsInPlayer(
@@ -3267,379 +2976,128 @@ private fun PlayerContent(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            if (seriesPanelOpen) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(Color.Black.copy(alpha = 0.45f)),
-                )
-                ImSeriesSidePane(
-                    series = seriesParent,
-                    seasons = seriesSeasons,
-                    episodes = activeSeasonEpisodes,
-                    seasonIndex = safeSeriesSeasonIndex,
-                    episodeIndex = safeSeriesEpisodeIndex,
-                    loading = false,
-                    error = null,
-                    seasonsFocused = !seriesPanelZoneEpisodes,
-                    episodesFocused = seriesPanelZoneEpisodes,
-                    onRetry = {},
-                    onSeasonTap = { index ->
-                        seriesPanelSeasonIndex = index
-                        seriesPanelEpisodeIndex = 0
-                        seriesPanelZoneEpisodes = false
-                    },
-                    onEpisodeTap = { index ->
-                        activeSeasonEpisodes.getOrNull(index)?.let { episode ->
-                            selectTarget(PlaybackTarget(activeProviderListId, episode.channel))
-                        }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .fillMaxWidth(if (isWidePlayer) 0.6f else 0.92f)
-                        .widthIn(max = 460.dp)
-                        .padding(12.dp),
-                )
-            }
-            if (channelListOpen) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(Color.Black.copy(alpha = 0.55f)),
-                )
-                ChannelPickerPanel(
-                    targets = pickerTargets,
-                    selectedIndex = pickerIndex,
-                    currentTarget = currentTarget,
-                    listState = pickerListState,
-                    seasonNumber = channel.seasonNumber.takeIf { isSeriesEpisode },
-                    programs = pickerPrograms,
-                    programsLoading = uiState.epg.isLoadingFor(pickerPreview),
-                    programsFocused = pickerEpgFocused,
-                    selectedProgramIndex = pickerProgramIndex,
-                    programsEnabled = channel.kind == ChannelKind.LIVE,
-                    onProgramTap = { idx ->
-                        pickerProgramIndex = idx
-                        pickerEpgFocused = true
-                        interactionTick += 1
-                    },
-                    groups = if (canBrowsePickerGroups) pickerGroupIds else emptyList(),
-                    groupCounts = pickerGroupCounts,
-                    categoryLabels = pickerCategoryLabels,
-                    activeGroup = activePickerGroup,
-                    groupsOpen = pickerGroupsOpen,
-                    focusedGroupIndex = pickerGroupIndex,
-                    onSelect = { selectTarget(it) },
-                    onChannelLongPress = { openPlayerChannelMenu(it) },
-                    modifier = Modifier.align(Alignment.CenterStart),
-                )
-            }
-            if (historyListOpen) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(Color.Black.copy(alpha = 0.55f)),
-                )
-                HistoryPanel(
-                    channels = historyChannels,
-                    selectedIndex = historyIndex,
-                    currentChannelId = channel.id,
-                    listState = historyListState,
-                    onSelect = { selectTarget(PlaybackTarget(activeProviderListId, it)) },
-                    onRemoveSelected = { removeSelectedHistoryChannel() },
-                    onClearAll = {
-                        JarvisLog.i("PLAYER history clear")
-                        viewModel.clearHistory()
-                        historyFooterIndex = -1
-                        historyTopIndex = -1
-                    },
-                    footerIndex = historyFooterIndex,
-                    topActionIndex = historyTopIndex,
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
-            }
+            PlayerFullscreenPanels(
+                seriesPanelOpen = seriesPanelOpen,
+                seriesParent = seriesParent,
+                seriesSeasons = seriesSeasons,
+                activeSeasonEpisodes = activeSeasonEpisodes,
+                safeSeriesSeasonIndex = safeSeriesSeasonIndex,
+                safeSeriesEpisodeIndex = safeSeriesEpisodeIndex,
+                seriesPanelZoneEpisodes = seriesPanelZoneEpisodes,
+                isWidePlayer = isWidePlayer,
+                onSeasonTap = { index ->
+                    seriesPanelSeasonIndex = index
+                    seriesPanelEpisodeIndex = seriesEpisodeIndexForSeason(index)
+                    seriesPanelZoneEpisodes = false
+                },
+                onEpisodeTap = { index ->
+                    activeSeasonEpisodes.getOrNull(index)?.let { episode ->
+                        selectTarget(PlaybackTarget(activeProviderListId, episode.channel))
+                    }
+                },
+                channelListOpen = channelListOpen,
+                pickerTargets = pickerTargets,
+                pickerIndex = pickerIndex,
+                currentTarget = currentTarget,
+                pickerListState = pickerListState,
+                channel = channel,
+                isSeriesEpisode = isSeriesEpisode,
+                pickerPrograms = pickerPrograms,
+                pickerProgramsLoading = uiState.epg.isLoadingFor(pickerPreview),
+                pickerEpgFocused = pickerEpgFocused,
+                pickerProgramIndex = pickerProgramIndex,
+                canBrowsePickerGroups = canBrowsePickerGroups,
+                pickerGroupIds = pickerGroupIds,
+                pickerGroupCounts = pickerGroupCounts,
+                pickerCategoryLabels = pickerCategoryLabels,
+                activePickerGroup = activePickerGroup,
+                pickerGroupsOpen = pickerGroupsOpen,
+                pickerGroupIndex = pickerGroupIndex,
+                onProgramTap = { idx ->
+                    pickerProgramIndex = idx
+                    pickerEpgFocused = true
+                    interactionTick += 1
+                },
+                onSelectTarget = { selectTarget(it) },
+                onChannelLongPress = { openPlayerChannelMenu(it) },
+                historyListOpen = historyListOpen,
+                historyItems = historyItems,
+                historyIndex = historyIndex,
+                historyListState = historyListState,
+                resolvingHistoryId = resolvingHistoryId,
+                historyNotice = historyNotice,
+                onHistorySelect = { playHistoryItem(it) },
+                onHistoryRemove = { removeSelectedHistoryChannel() },
+                onHistoryClear = {
+                    JarvisLog.i("PLAYER history clear")
+                    viewModel.clearHistory()
+                    historyFooterIndex = -1
+                    historyTopIndex = -1
+                },
+                historyFooterIndex = historyFooterIndex,
+                historyTopIndex = historyTopIndex,
+            )
             }
         } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ImColors.Panel)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    HudButton(
-                        label = "←",
-                        onClick = onBack,
-                        compact = true,
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = channel.name,
-                            color = ImColors.Accent,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 15.sp,
-                            letterSpacing = 1.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
-                            color = ImColors.TextDim,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 10.sp,
-                            letterSpacing = 1.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    if (settings.clockVisibility != PlayerClockVisibility.DISABLED) {
-                        PlayerClockPill(transparency = settings.clockTransparency)
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    SleepTimerButton(
-                        endAtMs = sleepTimerEndAtMs,
-                        onClick = { sleepTimerDialogOpen = true },
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    HudButton(
-                        label = if (isFavorite) "★ FAV" else "☆ FAV",
-                        onClick = { viewModel.toggleFavorite(channel.id) },
-                        accentColor = if (isFavorite) ImColors.Amber else ImColors.Accent,
-                        compact = true,
-                    )
-                    if (channel.kind == ChannelKind.LIVE) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        PlayerIconButton(
-                            iconRes = R.drawable.ic_multiscreen,
-                            contentDescription = stringResource(R.string.player_multi_screen),
-                            onClick = { multiScreenPickerOpen = true },
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    HudButton(
-                        label = "PIP",
-                        onClick = { enterPip() },
-                        compact = true,
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .background(Color.Black),
-                ) {
-                    PlayerVideoSurface(
-                        exoPlayer = exoPlayer,
-                        aspectMode = aspectMode,
-                        subtitleScalePercent = settings.subtitleScalePercent,
-                        subtitleColor = settings.subtitleColor,
-                        subtitleOutline = settings.subtitleOutline,
-                        subtitleBackground = settings.subtitleBackground,
-                        subtitlePosition = settings.subtitlePosition,
-                        loadingIndicator = settings.loadingIndicator,
-                        frameGrabber = frameGrabber,
-                        useTextureView = settings.channelTransition.requiresTextureView(),
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    transitionFrame?.let { frame ->
-                        Image(
-                            bitmap = frame.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .then(swipeModifier),
-                    )
-                    PlayerStatusOverlay(
-                        playbackError = playbackError,
-                        isBuffering = isBuffering,
-                        reconnectMessage = reconnectMessage,
-                        loadingIndicator = settings.loadingIndicator,
-                        isPlayWhenReady = isPlayWhenReady,
-                        playbackEnded = engineStatus == "ENDED",
-                        resumePromptVisible = resumePromptMs > 0L,
-                        onOpenVlc = { launchExternal(useVlc = true) },
-                        onChooseExternalPlayer = { launchExternal(useVlc = false) },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    ExternalSubtitleOverlay(
-                        exoPlayer = exoPlayer,
-                        cues = externalSubtitleCues,
-                        active = externalSubtitleActive,
-                        delayMs = subtitleDelayMs,
-                        scalePercent = settings.subtitleScalePercent,
-                        textColor = settings.subtitleColor,
-                        outline = settings.subtitleOutline,
-                        background = settings.subtitleBackground,
-                        position = settings.subtitlePosition,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    PlayerGestureNotice(
-                        notice = gestureNotice,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    HudRow(
-                        label = stringResource(R.string.player_engine),
-                        value = when (engineStatus) {
-                            "BUFFERING" -> stringResource(R.string.player_engine_buffering)
-                            "READY" -> stringResource(R.string.player_engine_ready)
-                            "ENDED" -> stringResource(R.string.player_engine_ended)
-                            "ERROR" -> stringResource(R.string.player_engine_error)
-                            "IDLE" -> stringResource(R.string.player_engine_idle)
-                            "INIT" -> stringResource(R.string.player_engine_init)
-                            else -> stringResource(R.string.player_engine_unknown)
-                        },
-                    )
-                    HudRow(label = stringResource(R.string.player_kind_label), value = channel.kind.name.uppercase())
-                    HudRow(label = "URL", value = PlayerUrls.maskStreamUrl(streamUrl))
-                }
-
-                externalNotice?.let { notice ->
-                    Text(
-                        text = notice,
-                        color = ImColors.Amber,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 10.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .border(1.dp, ImColors.Amber, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (isResumable) {
-                        PlayerSeekRow(
-                            positionMs = positionMs,
-                            durationMs = durationMs,
-                            backStepMs = seekBackStepMs,
-                            forwardStepMs = seekForwardStepMs,
-                            onSeekBy = { delta -> seekBy(delta) },
-                            onSeekToFraction = { fraction -> seekToFraction(fraction) },
-                            onTogglePlayPause = { togglePlayPause() },
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (isResumable) {
-                            HoldSeekButton(
-                                label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
-                                onStep = { seekBy(-seekBackStepMs) },
-                                compact = true,
-                            )
-                        }
-                        HudButton(
-                            label = if (isPlayWhenReady) stringResource(R.string.player_pause) else stringResource(R.string.player_play),
-                            onClick = { togglePlayPause() },
-                            modifier = Modifier.focusRequester(playFocus),
-                            primary = true,
-                        )
-                        if (isResumable) {
-                            HoldSeekButton(
-                                label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
-                                onStep = { seekBy(seekForwardStepMs) },
-                                compact = true,
-                            )
-                        }
-                        HudButton(
-                            label = stringResource(R.string.player_reload),
-                            onClick = { reloadStream() },
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HudButton(
-                            label = "VLC",
-                            onClick = { launchExternal(useVlc = true) },
-                        )
-                        HudButton(
-                            label = stringResource(R.string.player_other_players),
-                            onClick = { launchExternal(useVlc = false) },
-                        )
-                        previousTarget?.let { prev ->
-                            if (!PlayerChannels.sameTarget(prev, currentTarget)) {
-                                HudButton(
-                                    label = stringResource(R.string.player_previous),
-                                    onClick = { selectTarget(prev) },
-                                    compact = true,
-                                )
-                            }
-                        }
-                        if (channel.hasArchive && !channel.isArchivePlayback) {
-                            HudButton(
-                                label = stringResource(R.string.player_archive),
-                                onClick = { archiveOpen = true },
-                                compact = true,
-                            )
-                        }
-                        HudButton(
-                            label = stringResource(R.string.player_fullscreen),
-                            onClick = {
-                                isFullscreen = true
-                                controlsVisible = true
-                                interactionTick += 1
-                            },
-                            compact = true,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        HudButton(
-                            label = stringResource(R.string.player_aspect, aspectMode.label),
-                            onClick = { cycleAspect() },
-                            compact = true,
-                        )
-                        if (channel.kind != ChannelKind.LIVE) {
-                            HudButton(
-                                label = stringResource(R.string.player_speed, formatSpeed(playbackSpeed)),
-                                onClick = { cycleSpeed() },
-                                compact = true,
-                            )
-                        }
-                        if (audioTracks.isNotEmpty()) {
-                            val trackLabel = audioTracks.getOrNull(audioSelection)?.label
-                                ?: stringResource(R.string.player_track_auto)
-                            HudButton(
-                                label = stringResource(R.string.player_audio, trackLabel.take(14)),
-                                onClick = { cycleAudioSelection() },
-                                compact = true,
-                            )
-                        }
-                        HudButton(
-                            label = stringResource(R.string.player_subtitle, activeSubtitleLabel.take(14)),
-                            onClick = { subtitleDialogOpen = true },
-                            compact = true,
-                        )
-                    }
-                }
-            }
+            PlayerEmbeddedLayout(
+                channel = channel,
+                uncategorizedLabel = uncategorizedLabel,
+                settings = settings,
+                isFavorite = isFavorite,
+                viewModel = viewModel,
+                sleepTimerEndAtMs = sleepTimerEndAtMs,
+                exoPlayer = exoPlayer,
+                aspectMode = aspectMode,
+                frameGrabber = frameGrabber,
+                transitionFrame = transitionFrame,
+                swipeModifier = swipeModifier,
+                playbackError = playbackError,
+                isBuffering = isBuffering,
+                reconnectMessage = reconnectMessage,
+                isPlayWhenReady = isPlayWhenReady,
+                engineStatus = engineStatus,
+                resumePromptMs = resumePromptMs,
+                externalSubtitleCues = externalSubtitleCues,
+                externalSubtitleActive = externalSubtitleActive,
+                subtitleDelayMs = subtitleDelayMs,
+                gestureNotice = gestureNotice,
+                externalNotice = externalNotice,
+                streamUrl = streamUrl,
+                isResumable = isResumable,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                seekBackStepMs = seekBackStepMs,
+                seekForwardStepMs = seekForwardStepMs,
+                playFocus = playFocus,
+                previousTarget = previousTarget,
+                currentTarget = currentTarget,
+                aspectLabel = aspectMode.label,
+                playbackSpeed = playbackSpeed,
+                audioTracks = audioTracks,
+                audioSelection = audioSelection,
+                activeSubtitleLabel = activeSubtitleLabel,
+                onBack = onBack,
+                onOpenSleepTimer = { sleepTimerDialogOpen = true },
+                onOpenMultiScreen = { multiScreenPickerOpen = true },
+                onEnterPip = { enterPip() },
+                onOpenVlc = { launchExternal(useVlc = true) },
+                onOpenOtherPlayer = { launchExternal(useVlc = false) },
+                onSeekBy = { delta -> seekBy(delta) },
+                onSeekToFraction = { fraction -> seekToFraction(fraction) },
+                onTogglePlayPause = { togglePlayPause() },
+                onReload = { reloadStream() },
+                onSelectTarget = { target -> selectTarget(target) },
+                onOpenArchive = { archiveOpen = true },
+                onFullscreen = {
+                    isFullscreen = true
+                    controlsVisible = true
+                    interactionTick += 1
+                },
+                onCycleAspect = { cycleAspect() },
+                onCycleSpeed = { cycleSpeed() },
+                onCycleAudio = { cycleAudioSelection() },
+                onOpenSubtitles = { subtitleDialogOpen = true },
+            )
         }
         if (!isInPip && sleepTimerEndAtMs > 0L) {
             SleepTimerWarning(
@@ -3688,6 +3146,15 @@ private fun PlayerContent(
                 lastExitBackAtMs = 0L
             },
             onStay = { exitConfirmOpen = false },
+            onHistory = {
+                exitConfirmOpen = false
+                lastExitBackAtMs = 0L
+                exitHintVisible = false
+                openHistoryList()
+            },
+            onOpenLive = { exitToRoute(PlayerExitRoute.LIVE) },
+            onOpenMovies = { exitToRoute(PlayerExitRoute.MOVIES) },
+            onOpenSeries = { exitToRoute(PlayerExitRoute.SERIES) },
             onExit = {
                 exitConfirmOpen = false
                 lastExitBackAtMs = 0L
@@ -3760,31 +3227,995 @@ private fun PlayerContent(
             )
         }
         if (multiScreenPickerOpen && !isInPip) {
+            val primaryProviderName = uiState.source.savedLists
+                .firstOrNull { it.id == uiState.activeListId }?.name
             val multiScreenCandidates = remember(
                 uiState.source.channels,
                 uiState.source.hiddenChannelIds,
                 uiState.source.hiddenGroups.live,
                 uiState.source.favorites,
+                uiState.secondaryProviderChannels,
+                uiState.activeListId,
+                primaryProviderName,
                 channel.id,
             ) {
-                MultiScreenModels.liveCandidates(
-                    channels = uiState.source.channels,
-                    currentChannelId = channel.id,
-                    hiddenChannelIds = uiState.source.hiddenChannelIds,
-                    hiddenLiveGroups = uiState.source.hiddenGroups.live.toSet(),
-                    favorites = uiState.source.favorites,
+                MultiScreenModels.liveCandidatesAcrossProviders(
+                    primaryListId = uiState.activeListId,
+                    primaryProviderName = primaryProviderName,
+                    primaryChannels = uiState.source.channels,
+                    primaryHiddenChannelIds = uiState.source.hiddenChannelIds,
+                    primaryHiddenLiveGroups = uiState.source.hiddenGroups.live.toSet(),
+                    primaryFavorites = uiState.source.favorites,
+                    currentChannel = channel,
+                    secondaryProviders = uiState.secondaryProviderChannels,
                 )
             }
             MultiScreenPickerDialog(
                 candidates = multiScreenCandidates,
-                favorites = uiState.source.favorites,
-                onSelect = { target ->
+                categories = uiState.resolvedCategories,
+                onSelect = { candidate ->
                     multiScreenPickerOpen = false
-                    viewModel.startMultiScreen(target)
+                    viewModel.startMultiScreen(candidate.toTarget())
                 },
                 onDismiss = { multiScreenPickerOpen = false },
             )
         }
+    }
+}
+
+@Composable
+private fun BoxScope.PlayerControlsOverlay(
+    clockTopReserve: Boolean,
+    clockBottomReserve: Boolean,
+    settings: AppSettings,
+    channel: Channel,
+    uncategorizedLabel: String,
+    programTitle: String,
+    epgNext: EpgProgram?,
+    isFavorite: Boolean,
+    isWidePlayer: Boolean,
+    isSeriesEpisode: Boolean,
+    isResumable: Boolean,
+    isPlayWhenReady: Boolean,
+    videoBadge: String?,
+    externalNotice: String?,
+    positionMs: Long,
+    durationMs: Long,
+    seekBackStepMs: Long,
+    seekForwardStepMs: Long,
+    videoWidth: Int,
+    videoHeight: Int,
+    audioTracks: List<TrackChoice>,
+    audioSelection: Int,
+    activeSubtitleLabel: String,
+    aspectLabel: String,
+    playbackSpeed: Float,
+    canZap: Boolean,
+    previousTarget: PlaybackTarget?,
+    currentTarget: PlaybackTarget,
+    sleepTimerEndAtMs: Long,
+    playFocus: FocusRequester,
+    viewModel: JarvisViewModel,
+    onBack: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onEnterPip: () -> Unit,
+    onReload: () -> Unit,
+    onOpenMultiScreen: () -> Unit,
+    onOpenChannels: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenGroups: () -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onSeekToFraction: (Float) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onZapBy: (Int) -> Unit,
+    onOpenVlc: () -> Unit,
+    onOpenOtherPlayer: () -> Unit,
+    onSelectTarget: (PlaybackTarget) -> Unit,
+    onOpenArchive: () -> Unit,
+    onNormalScreen: () -> Unit,
+    onCycleAspect: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onCycleAudio: () -> Unit,
+    onOpenSubtitles: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .matchParentSize()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.72f),
+                    0.30f to Color.Transparent,
+                    0.52f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.94f),
+                )
+            ),
+    )
+    Row(
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (clockTopReserve && settings.clockPosition.isStart) {
+            Spacer(Modifier.width(84.dp))
+        }
+        HudButton(
+            label = "←",
+            onClick = onBack,
+            compact = true,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = channel.name,
+                color = ImColors.Text,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
+                color = ImColors.TextDim,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 11.sp,
+                letterSpacing = 1.2.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        SleepTimerButton(
+            endAtMs = sleepTimerEndAtMs,
+            onClick = onOpenSleepTimer,
+        )
+        Spacer(Modifier.width(8.dp))
+        HudButton(
+            label = if (isFavorite) "★" else "☆",
+            onClick = { viewModel.toggleFavorite(channel.id) },
+            accentColor = if (isFavorite) ImColors.Amber else ImColors.Accent,
+            compact = true,
+        )
+        Spacer(Modifier.width(8.dp))
+        HudButton(
+            label = "PIP",
+            onClick = onEnterPip,
+            compact = true,
+        )
+        if (clockTopReserve && !settings.clockPosition.isStart) {
+            Spacer(Modifier.width(84.dp))
+        }
+    }
+    Column(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .padding(horizontal = 22.dp)
+            .padding(bottom = if (clockBottomReserve) 68.dp else 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        externalNotice?.let { notice ->
+            Text(
+                text = notice,
+                color = ImColors.Amber,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ImColors.Amber.copy(alpha = 0.12f))
+                    .border(1.dp, ImColors.Amber, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .width(84.dp)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xCC1C2026))
+                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                ImLogo(
+                    logoUrl = channel.logo,
+                    name = channel.name,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(6.dp),
+                    letterSize = 20,
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = channel.name.uppercase(),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = programTitle,
+                    color = ImColors.Text,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            videoBadge?.let { badge ->
+                Spacer(Modifier.width(8.dp))
+                ImPill(
+                    text = badge,
+                    selected = true,
+                    height = 28.dp,
+                    textSize = 11,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            if (isWidePlayer) {
+                PlayerOverlayIconRow(
+                    isFavorite = isFavorite,
+                    isLive = channel.kind == ChannelKind.LIVE,
+                    channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
+                    onReload = onReload,
+                    onPip = onEnterPip,
+                    onMultiScreen = onOpenMultiScreen,
+                    onChannels = onOpenChannels,
+                    onHistory = onOpenHistory,
+                    onGroups = onOpenGroups,
+                    onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
+                    showChannels = settings.osdShowChannels,
+                    showHistory = settings.osdShowRecent,
+                    showGroups = settings.osdShowGroups,
+                )
+            }
+        }
+        PlayerSeekRow(
+            positionMs = positionMs,
+            durationMs = durationMs,
+            backStepMs = seekBackStepMs,
+            forwardStepMs = seekForwardStepMs,
+            onSeekBy = onSeekBy,
+            onSeekToFraction = onSeekToFraction,
+            onTogglePlayPause = onTogglePlayPause,
+        )
+        if (!isWidePlayer) {
+            PlayerOverlayIconRow(
+                isFavorite = isFavorite,
+                isLive = channel.kind == ChannelKind.LIVE,
+                channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
+                onReload = onReload,
+                onPip = onEnterPip,
+                onMultiScreen = onOpenMultiScreen,
+                onChannels = onOpenChannels,
+                onHistory = onOpenHistory,
+                onGroups = onOpenGroups,
+                onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
+                showChannels = settings.osdShowChannels,
+                showHistory = settings.osdShowRecent,
+                showGroups = settings.osdShowGroups,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (isWidePlayer) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val nextTitle = epgNext?.title
+                    if (channel.kind == ChannelKind.LIVE && !nextTitle.isNullOrBlank()) {
+                        ImPill(
+                            text = stringResource(R.string.im_player_next, nextTitle),
+                            leadingIconRes = R.drawable.ic_skip_next,
+                            height = 34.dp,
+                            textSize = 12,
+                        )
+                    }
+                    ImPill(
+                        text = programTitle,
+                        leadingIconRes = R.drawable.ic_clock,
+                        height = 34.dp,
+                        textSize = 12,
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isResumable) {
+                        HoldSeekButton(
+                            label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
+                            onStep = { onSeekBy(-seekBackStepMs) },
+                            compact = true,
+                        )
+                    }
+                    PlayerIconButton(
+                        iconRes = R.drawable.ic_skip_prev,
+                        contentDescription = stringResource(R.string.player_channels),
+                        onClick = { onZapBy(-1) },
+                        enabled = canZap,
+                        size = 46.dp,
+                    )
+                    PlayerPlayButton(
+                        isPlaying = isPlayWhenReady,
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier.focusRequester(playFocus),
+                    )
+                    PlayerIconButton(
+                        iconRes = R.drawable.ic_skip_next,
+                        contentDescription = stringResource(R.string.player_channels),
+                        onClick = { onZapBy(1) },
+                        enabled = canZap,
+                        size = 46.dp,
+                    )
+                    if (isResumable) {
+                        HoldSeekButton(
+                            label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
+                            onStep = { onSeekBy(seekForwardStepMs) },
+                            compact = true,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val resolutionLabel = when {
+                        videoWidth <= 0 || videoHeight <= 0 -> "—"
+                        videoHeight >= 1080 -> stringResource(
+                            R.string.im_player_full_hd,
+                            videoWidth,
+                            videoHeight,
+                        )
+                        videoHeight >= 720 -> stringResource(
+                            R.string.im_player_hd,
+                            videoWidth,
+                            videoHeight,
+                        )
+                        else -> "${videoWidth}x${videoHeight}"
+                    }
+                    ImPill(
+                        text = resolutionLabel,
+                        height = 34.dp,
+                        textSize = 12,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    ImPill(
+                        text = stringResource(R.string.im_player_fps),
+                        height = 34.dp,
+                        textSize = 12,
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                if (isResumable) {
+                    HoldSeekButton(
+                        label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
+                        onStep = { onSeekBy(-seekBackStepMs) },
+                        compact = true,
+                    )
+                }
+                PlayerIconButton(
+                    iconRes = R.drawable.ic_skip_prev,
+                    contentDescription = stringResource(R.string.player_channels),
+                    onClick = { onZapBy(-1) },
+                    enabled = canZap,
+                    size = 46.dp,
+                )
+                PlayerPlayButton(
+                    isPlaying = isPlayWhenReady,
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.focusRequester(playFocus),
+                )
+                PlayerIconButton(
+                    iconRes = R.drawable.ic_skip_next,
+                    contentDescription = stringResource(R.string.player_channels),
+                    onClick = { onZapBy(1) },
+                    enabled = canZap,
+                    size = 46.dp,
+                )
+                if (isResumable) {
+                    HoldSeekButton(
+                        label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
+                        onStep = { onSeekBy(seekForwardStepMs) },
+                        compact = true,
+                    )
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HudButton(
+                label = "VLC",
+                onClick = onOpenVlc,
+                compact = true,
+            )
+            HudButton(
+                label = stringResource(R.string.player_other_players),
+                onClick = onOpenOtherPlayer,
+                compact = true,
+            )
+            previousTarget?.let { prev ->
+                if (!PlayerChannels.sameTarget(prev, currentTarget)) {
+                    HudButton(
+                        label = stringResource(R.string.player_previous),
+                        onClick = { onSelectTarget(prev) },
+                        compact = true,
+                    )
+                }
+            }
+            if (channel.hasArchive && !channel.isArchivePlayback) {
+                HudButton(
+                    label = stringResource(R.string.player_archive),
+                    onClick = onOpenArchive,
+                    compact = true,
+                )
+            }
+            HudButton(
+                label = stringResource(R.string.player_normal),
+                onClick = onNormalScreen,
+                compact = true,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HudButton(
+                label = stringResource(R.string.player_aspect, aspectLabel),
+                onClick = onCycleAspect,
+                compact = true,
+            )
+            if (channel.kind != ChannelKind.LIVE) {
+                HudButton(
+                    label = stringResource(R.string.player_speed, formatSpeed(playbackSpeed)),
+                    onClick = onCycleSpeed,
+                    compact = true,
+                )
+            }
+            if (audioTracks.isNotEmpty()) {
+                val trackLabel = audioTracks.getOrNull(audioSelection)?.label
+                    ?: stringResource(R.string.player_track_auto)
+                HudButton(
+                    label = stringResource(R.string.player_audio, trackLabel.take(14)),
+                    onClick = onCycleAudio,
+                    compact = true,
+                )
+            }
+            HudButton(
+                label = stringResource(R.string.player_subtitle, activeSubtitleLabel.take(14)),
+                onClick = onOpenSubtitles,
+                compact = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerEmbeddedLayout(
+    channel: Channel,
+    uncategorizedLabel: String,
+    settings: AppSettings,
+    isFavorite: Boolean,
+    viewModel: JarvisViewModel,
+    sleepTimerEndAtMs: Long,
+    exoPlayer: ExoPlayer,
+    aspectMode: VideoAspect,
+    frameGrabber: PlayerFrameGrabber,
+    transitionFrame: Bitmap?,
+    swipeModifier: Modifier,
+    playbackError: String?,
+    isBuffering: Boolean,
+    reconnectMessage: String?,
+    isPlayWhenReady: Boolean,
+    engineStatus: String,
+    resumePromptMs: Long,
+    externalSubtitleCues: List<SubtitleCue>,
+    externalSubtitleActive: Boolean,
+    subtitleDelayMs: Long,
+    gestureNotice: String?,
+    externalNotice: String?,
+    streamUrl: String,
+    isResumable: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    seekBackStepMs: Long,
+    seekForwardStepMs: Long,
+    playFocus: FocusRequester,
+    previousTarget: PlaybackTarget?,
+    currentTarget: PlaybackTarget,
+    aspectLabel: String,
+    playbackSpeed: Float,
+    audioTracks: List<TrackChoice>,
+    audioSelection: Int,
+    activeSubtitleLabel: String,
+    onBack: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onOpenMultiScreen: () -> Unit,
+    onEnterPip: () -> Unit,
+    onOpenVlc: () -> Unit,
+    onOpenOtherPlayer: () -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onSeekToFraction: (Float) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onReload: () -> Unit,
+    onSelectTarget: (PlaybackTarget) -> Unit,
+    onOpenArchive: () -> Unit,
+    onFullscreen: () -> Unit,
+    onCycleAspect: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onCycleAudio: () -> Unit,
+    onOpenSubtitles: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(ImColors.Panel)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HudButton(
+                label = "←",
+                onClick = onBack,
+                compact = true,
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = channel.name,
+                    color = ImColors.Accent,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 15.sp,
+                    letterSpacing = 1.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            if (settings.clockVisibility != PlayerClockVisibility.DISABLED) {
+                PlayerClockPill(transparency = settings.clockTransparency)
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+            SleepTimerButton(
+                endAtMs = sleepTimerEndAtMs,
+                onClick = onOpenSleepTimer,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            HudButton(
+                label = if (isFavorite) "★ FAV" else "☆ FAV",
+                onClick = { viewModel.toggleFavorite(channel.id) },
+                accentColor = if (isFavorite) ImColors.Amber else ImColors.Accent,
+                compact = true,
+            )
+            if (channel.kind == ChannelKind.LIVE) {
+                Spacer(modifier = Modifier.width(8.dp))
+                PlayerIconButton(
+                    iconRes = R.drawable.ic_multiscreen,
+                    contentDescription = stringResource(R.string.player_multi_screen),
+                    onClick = onOpenMultiScreen,
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            HudButton(
+                label = "PIP",
+                onClick = onEnterPip,
+                compact = true,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(Color.Black),
+        ) {
+            PlayerVideoSurface(
+                exoPlayer = exoPlayer,
+                aspectMode = aspectMode,
+                subtitleScalePercent = settings.subtitleScalePercent,
+                subtitleColor = settings.subtitleColor,
+                subtitleOutline = settings.subtitleOutline,
+                subtitleBackground = settings.subtitleBackground,
+                subtitlePosition = settings.subtitlePosition,
+                loadingIndicator = settings.loadingIndicator,
+                frameGrabber = frameGrabber,
+                useTextureView = settings.channelTransition.requiresTextureView(),
+                modifier = Modifier.fillMaxSize(),
+            )
+            transitionFrame?.let { frame ->
+                Image(
+                    bitmap = frame.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .then(swipeModifier),
+            )
+            PlayerStatusOverlay(
+                playbackError = playbackError,
+                isBuffering = isBuffering,
+                reconnectMessage = reconnectMessage,
+                loadingIndicator = settings.loadingIndicator,
+                isPlayWhenReady = isPlayWhenReady,
+                playbackEnded = engineStatus == "ENDED",
+                resumePromptVisible = resumePromptMs > 0L,
+                onOpenVlc = onOpenVlc,
+                onChooseExternalPlayer = onOpenOtherPlayer,
+                modifier = Modifier.fillMaxSize(),
+            )
+            ExternalSubtitleOverlay(
+                exoPlayer = exoPlayer,
+                cues = externalSubtitleCues,
+                active = externalSubtitleActive,
+                delayMs = subtitleDelayMs,
+                scalePercent = settings.subtitleScalePercent,
+                textColor = settings.subtitleColor,
+                outline = settings.subtitleOutline,
+                background = settings.subtitleBackground,
+                position = settings.subtitlePosition,
+                modifier = Modifier.fillMaxSize(),
+            )
+            PlayerGestureNotice(
+                notice = gestureNotice,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            HudRow(
+                label = stringResource(R.string.player_engine),
+                value = when (engineStatus) {
+                    "BUFFERING" -> stringResource(R.string.player_engine_buffering)
+                    "READY" -> stringResource(R.string.player_engine_ready)
+                    "ENDED" -> stringResource(R.string.player_engine_ended)
+                    "ERROR" -> stringResource(R.string.player_engine_error)
+                    "IDLE" -> stringResource(R.string.player_engine_idle)
+                    "INIT" -> stringResource(R.string.player_engine_init)
+                    else -> stringResource(R.string.player_engine_unknown)
+                },
+            )
+            HudRow(label = stringResource(R.string.player_kind_label), value = channel.kind.name.uppercase())
+            HudRow(label = "URL", value = PlayerUrls.maskStreamUrl(streamUrl))
+        }
+
+        externalNotice?.let { notice ->
+            Text(
+                text = notice,
+                color = ImColors.Amber,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 10.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .border(1.dp, ImColors.Amber, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (isResumable) {
+                PlayerSeekRow(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    backStepMs = seekBackStepMs,
+                    forwardStepMs = seekForwardStepMs,
+                    onSeekBy = onSeekBy,
+                    onSeekToFraction = onSeekToFraction,
+                    onTogglePlayPause = onTogglePlayPause,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isResumable) {
+                    HoldSeekButton(
+                        label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
+                        onStep = { onSeekBy(-seekBackStepMs) },
+                        compact = true,
+                    )
+                }
+                HudButton(
+                    label = if (isPlayWhenReady) stringResource(R.string.player_pause) else stringResource(R.string.player_play),
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.focusRequester(playFocus),
+                    primary = true,
+                )
+                if (isResumable) {
+                    HoldSeekButton(
+                        label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
+                        onStep = { onSeekBy(seekForwardStepMs) },
+                        compact = true,
+                    )
+                }
+                HudButton(
+                    label = stringResource(R.string.player_reload),
+                    onClick = onReload,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HudButton(
+                    label = "VLC",
+                    onClick = onOpenVlc,
+                )
+                HudButton(
+                    label = stringResource(R.string.player_other_players),
+                    onClick = onOpenOtherPlayer,
+                )
+                previousTarget?.let { prev ->
+                    if (!PlayerChannels.sameTarget(prev, currentTarget)) {
+                        HudButton(
+                            label = stringResource(R.string.player_previous),
+                            onClick = { onSelectTarget(prev) },
+                            compact = true,
+                        )
+                    }
+                }
+                if (channel.hasArchive && !channel.isArchivePlayback) {
+                    HudButton(
+                        label = stringResource(R.string.player_archive),
+                        onClick = onOpenArchive,
+                        compact = true,
+                    )
+                }
+                HudButton(
+                    label = stringResource(R.string.player_fullscreen),
+                    onClick = onFullscreen,
+                    compact = true,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HudButton(
+                    label = stringResource(R.string.player_aspect, aspectLabel),
+                    onClick = onCycleAspect,
+                    compact = true,
+                )
+                if (channel.kind != ChannelKind.LIVE) {
+                    HudButton(
+                        label = stringResource(R.string.player_speed, formatSpeed(playbackSpeed)),
+                        onClick = onCycleSpeed,
+                        compact = true,
+                    )
+                }
+                if (audioTracks.isNotEmpty()) {
+                    val trackLabel = audioTracks.getOrNull(audioSelection)?.label
+                        ?: stringResource(R.string.player_track_auto)
+                    HudButton(
+                        label = stringResource(R.string.player_audio, trackLabel.take(14)),
+                        onClick = onCycleAudio,
+                        compact = true,
+                    )
+                }
+                HudButton(
+                    label = stringResource(R.string.player_subtitle, activeSubtitleLabel.take(14)),
+                    onClick = onOpenSubtitles,
+                    compact = true,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.PlayerResumePromptOverlay(
+    resumePromptMs: Long,
+    resumePromptChoice: Int,
+    onContinue: () -> Unit,
+    onStartOver: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .align(Alignment.Center)
+            .widthIn(max = 520.dp)
+            .fillMaxWidth(0.86f)
+            .clip(RoundedCornerShape(ImDimens.CardRadius))
+            .background(ImColors.Dialog)
+            .border(1.dp, ImColors.Outline, RoundedCornerShape(ImDimens.CardRadius))
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(
+            text = stringResource(
+                R.string.player_resume_prompt,
+                PlayerSeek.formatTime(resumePromptMs),
+            ),
+            color = ImColors.Text,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            ResumePromptButton(
+                label = stringResource(R.string.player_resume_continue),
+                focused = resumePromptChoice == 0,
+                primary = true,
+                onClick = onContinue,
+                modifier = Modifier.weight(1f),
+            )
+            ResumePromptButton(
+                label = stringResource(R.string.player_resume_start_over),
+                focused = resumePromptChoice == 1,
+                primary = false,
+                onClick = onStartOver,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.PlayerFullscreenPanels(
+    seriesPanelOpen: Boolean,
+    seriesParent: Channel?,
+    seriesSeasons: List<SeasonEpisodes>,
+    activeSeasonEpisodes: List<SeriesEpisode>,
+    safeSeriesSeasonIndex: Int,
+    safeSeriesEpisodeIndex: Int,
+    seriesPanelZoneEpisodes: Boolean,
+    isWidePlayer: Boolean,
+    onSeasonTap: (Int) -> Unit,
+    onEpisodeTap: (Int) -> Unit,
+    channelListOpen: Boolean,
+    pickerTargets: List<PlaybackTarget>,
+    pickerIndex: Int,
+    currentTarget: PlaybackTarget?,
+    pickerListState: LazyListState,
+    channel: Channel,
+    isSeriesEpisode: Boolean,
+    pickerPrograms: List<EpgProgram>,
+    pickerProgramsLoading: Boolean,
+    pickerEpgFocused: Boolean,
+    pickerProgramIndex: Int,
+    canBrowsePickerGroups: Boolean,
+    pickerGroupIds: List<String>,
+    pickerGroupCounts: Map<String, Int>,
+    pickerCategoryLabels: Map<String, String>,
+    activePickerGroup: String?,
+    pickerGroupsOpen: Boolean,
+    pickerGroupIndex: Int,
+    onProgramTap: (Int) -> Unit,
+    onSelectTarget: (PlaybackTarget) -> Unit,
+    onChannelLongPress: (PlaybackTarget) -> Unit,
+    historyListOpen: Boolean,
+    historyItems: List<PlayerHistoryItem>,
+    historyIndex: Int,
+    historyListState: LazyListState,
+    resolvingHistoryId: String?,
+    historyNotice: String?,
+    onHistorySelect: (PlayerHistoryItem) -> Unit,
+    onHistoryRemove: () -> Unit,
+    onHistoryClear: () -> Unit,
+    historyFooterIndex: Int,
+    historyTopIndex: Int,
+) {
+    if (seriesPanelOpen) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(Color.Black.copy(alpha = 0.45f)),
+        )
+        ImSeriesSidePane(
+            series = seriesParent,
+            seasons = seriesSeasons,
+            episodes = activeSeasonEpisodes,
+            seasonIndex = safeSeriesSeasonIndex,
+            episodeIndex = safeSeriesEpisodeIndex,
+            loading = false,
+            error = null,
+            seasonsFocused = !seriesPanelZoneEpisodes,
+            episodesFocused = seriesPanelZoneEpisodes,
+            onRetry = {},
+            onSeasonTap = onSeasonTap,
+            onEpisodeTap = onEpisodeTap,
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .fillMaxWidth(if (isWidePlayer) 0.6f else 0.92f)
+                .widthIn(max = 460.dp)
+                .padding(12.dp),
+        )
+    }
+    if (channelListOpen) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(Color.Black.copy(alpha = 0.55f)),
+        )
+        ChannelPickerPanel(
+            targets = pickerTargets,
+            selectedIndex = pickerIndex,
+            currentTarget = currentTarget,
+            listState = pickerListState,
+            seasonNumber = channel.seasonNumber.takeIf { isSeriesEpisode },
+            programs = pickerPrograms,
+            programsLoading = pickerProgramsLoading,
+            programsFocused = pickerEpgFocused,
+            selectedProgramIndex = pickerProgramIndex,
+            programsEnabled = channel.kind == ChannelKind.LIVE,
+            onProgramTap = onProgramTap,
+            groups = if (canBrowsePickerGroups) pickerGroupIds else emptyList(),
+            groupCounts = pickerGroupCounts,
+            categoryLabels = pickerCategoryLabels,
+            activeGroup = activePickerGroup,
+            groupsOpen = pickerGroupsOpen,
+            focusedGroupIndex = pickerGroupIndex,
+            onSelect = onSelectTarget,
+            onChannelLongPress = onChannelLongPress,
+            modifier = Modifier.align(Alignment.CenterStart),
+        )
+    }
+    if (historyListOpen) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(Color.Black.copy(alpha = 0.55f)),
+        )
+        HistoryPanel(
+            items = historyItems,
+            selectedIndex = historyIndex,
+            currentChannelId = channel.id,
+            listState = historyListState,
+            resolvingId = resolvingHistoryId,
+            notice = historyNotice,
+            onSelect = onHistorySelect,
+            onRemoveSelected = onHistoryRemove,
+            onClearAll = onHistoryClear,
+            footerIndex = historyFooterIndex,
+            topActionIndex = historyTopIndex,
+            modifier = Modifier.align(Alignment.CenterEnd),
+        )
     }
 }
 
@@ -5358,7 +5789,7 @@ private fun PlayerOverlayIconRow(
                 onClick = onChannels,
             )
         }
-        if (isLive && showHistory) {
+        if (showHistory) {
             PlayerIconButton(
                 iconRes = R.drawable.ic_history,
                 contentDescription = stringResource(R.string.im_menu_history),

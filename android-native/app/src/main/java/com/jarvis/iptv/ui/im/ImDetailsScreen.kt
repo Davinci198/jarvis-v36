@@ -61,6 +61,8 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.SeasonEpisodes
 import com.jarvis.iptv.data.model.SeriesEpisode
+import com.jarvis.iptv.data.model.SeriesResume
+import com.jarvis.iptv.data.model.SeriesResumeTarget
 import com.jarvis.iptv.data.model.resolveSelectedSeason
 import com.jarvis.iptv.data.model.seasonsForEpisodes
 import com.jarvis.iptv.data.omdb.OmdbMetadata
@@ -426,6 +428,7 @@ internal fun ImSeriesDetailScreen(
     modifier: Modifier = Modifier,
     hiddenChannelIds: Set<String> = emptySet(),
     loadMetadata: suspend (Channel) -> OmdbMetadata? = { null },
+    resumeTarget: SeriesResumeTarget? = null,
 ) {
     val rootFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
@@ -443,6 +446,7 @@ internal fun ImSeriesDetailScreen(
     var seasonIndex by rememberSaveable(series.id) { mutableIntStateOf(0) }
     var zone by rememberSaveable(series.id) { mutableStateOf(SeriesZone.ACTIONS) }
     var actionIndex by rememberSaveable(series.id) { mutableIntStateOf(1) }
+    var resumeApplied by remember(series.id) { mutableStateOf(false) }
 
     LaunchedEffect(series.id) {
         metadata = try {
@@ -481,20 +485,23 @@ internal fun ImSeriesDetailScreen(
     val activeEpisodes = activeSeasonObj?.episodes.orEmpty()
     val multiSeason = seasons.size > 1
     val playableDirect = isPlayable(series)
-    val firstEpisode = activeEpisodes.firstOrNull()
-        ?: episodes.minWithOrNull(compareBy({ it.seasonNumber }, { it.episodeNumber }))
-    val canWatchFirst = firstEpisode != null || playableDirect
+    val watchEpisode = activeEpisodes.getOrNull(
+        episodeIndex.coerceIn(0, (activeEpisodes.size - 1).coerceAtLeast(0)),
+    ) ?: episodes.minWithOrNull(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+    val canWatchFirst = watchEpisode != null || playableDirect
     val actionCount = 3
     val episodesReady = state is EpisodesState.Ready
 
-    LaunchedEffect(activeSeason) {
-        episodeIndex = 0
-        seasonIndex = seasons.indexOfFirst { it.seasonNumber == activeSeason }.coerceAtLeast(0)
-        if (multiSeason && zone == SeriesZone.ACTIONS) zone = SeriesZone.EPISODES
-    }
-    LaunchedEffect(state) {
+    LaunchedEffect(state, resumeTarget) {
         when (state) {
             is EpisodesState.Ready -> {
+                if (!resumeApplied) {
+                    resumeApplied = true
+                    val selection = SeriesResume.selection(seasons, resumeTarget)
+                    selectedSeasonRaw = seasons.getOrNull(selection.seasonIndex)?.seasonNumber ?: 0
+                    seasonIndex = selection.seasonIndex
+                    episodeIndex = selection.episodeIndex
+                }
                 zone = SeriesZone.EPISODES
                 withFrameNanos { }
                 runCatching { rootFocus.requestFocus() }
@@ -506,6 +513,24 @@ internal fun ImSeriesDetailScreen(
                 runCatching { rootFocus.requestFocus() }
             }
         }
+    }
+
+    fun selectSeriesSeason(seasonNumber: Int) {
+        selectedSeasonRaw = seasonNumber
+        val season = seasons.firstOrNull { it.seasonNumber == seasonNumber }
+        val target = resumeTarget
+        episodeIndex = if (
+            target != null &&
+            season != null &&
+            season.seasonNumber == target.seasonNumber
+        ) {
+            season.episodes.indexOfFirst { it.episodeNumber == target.episodeNumber }
+                .takeIf { it >= 0 } ?: 0
+        } else {
+            0
+        }
+        seasonIndex = seasons.indexOfFirst { it.seasonNumber == seasonNumber }.coerceAtLeast(0)
+        zone = SeriesZone.EPISODES
     }
     LaunchedEffect(episodeIndex, activeEpisodes.size) {
         if (activeEpisodes.isNotEmpty()) {
@@ -533,7 +558,7 @@ internal fun ImSeriesDetailScreen(
     }
 
     fun playFirst() {
-        val ep = firstEpisode
+        val ep = watchEpisode
         if (ep != null) onPlay(ep.channel) else if (playableDirect) onPlay(series)
     }
 
@@ -570,11 +595,7 @@ internal fun ImSeriesDetailScreen(
                             SeriesZone.ACTIONS -> activateAction(actionIndex)
                             SeriesZone.SEASONS -> {
                                 val season = seasons.getOrNull(seasonIndex)
-                                if (season != null) {
-                                    selectedSeasonRaw = season.seasonNumber
-                                    episodeIndex = 0
-                                    zone = SeriesZone.EPISODES
-                                }
+                                if (season != null) selectSeriesSeason(season.seasonNumber)
                             }
                             SeriesZone.EPISODES -> {
                                 activeEpisodes.getOrNull(episodeIndex)?.let { onPlay(it.channel) }
@@ -714,11 +735,11 @@ internal fun ImSeriesDetailScreen(
                         Spacer(Modifier.height(8.dp))
                         SeriesActionsRow(
                             canWatch = canWatchFirst,
-                            watchLabel = if (firstEpisode != null) {
+                            watchLabel = if (watchEpisode != null) {
                                 stringResource(
                                     R.string.im_series_watch_first,
-                                    firstEpisode.seasonNumber,
-                                    firstEpisode.episodeNumber,
+                                    watchEpisode.seasonNumber,
+                                    watchEpisode.episodeNumber,
                                 )
                             } else {
                                 stringResource(R.string.im_watch_now)
@@ -764,9 +785,7 @@ internal fun ImSeriesDetailScreen(
                                         selected = season.seasonNumber == activeSeason,
                                         onClick = {
                                             rootFocus.requestFocus()
-                                            selectedSeasonRaw = season.seasonNumber
-                                            episodeIndex = 0
-                                            zone = SeriesZone.EPISODES
+                                            selectSeriesSeason(season.seasonNumber)
                                         },
                                     )
                                 }
@@ -907,11 +926,11 @@ internal fun ImSeriesDetailScreen(
                     Spacer(Modifier.height(10.dp))
                     SeriesActionsRow(
                         canWatch = canWatchFirst,
-                        watchLabel = if (firstEpisode != null) {
+                        watchLabel = if (watchEpisode != null) {
                             stringResource(
                                 R.string.im_series_watch_first,
-                                firstEpisode.seasonNumber,
-                                firstEpisode.episodeNumber,
+                                watchEpisode.seasonNumber,
+                                watchEpisode.episodeNumber,
                             )
                         } else stringResource(R.string.im_watch_now),
                         favorite = favorite,
@@ -962,9 +981,7 @@ internal fun ImSeriesDetailScreen(
                                             focused = zone == SeriesZone.SEASONS && index == seasonIndex,
                                             onClick = {
                                                 rootFocus.requestFocus()
-                                                selectedSeasonRaw = season.seasonNumber
-                                                episodeIndex = 0
-                                                zone = SeriesZone.EPISODES
+                                                selectSeriesSeason(season.seasonNumber)
                                             },
                                         )
                                     }

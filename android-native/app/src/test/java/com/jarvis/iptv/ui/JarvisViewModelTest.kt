@@ -32,6 +32,7 @@ import com.jarvis.iptv.data.remote.XtreamEpisode
 import com.jarvis.iptv.data.remote.XtreamLoadResult
 import com.jarvis.iptv.data.remote.XtreamRemote
 import com.jarvis.iptv.data.repository.SourceRepository
+import com.jarvis.iptv.ui.player.MultiScreenPane
 import com.jarvis.iptv.data.storage.PersistedData
 import com.jarvis.iptv.data.storage.SourceStorage
 import com.jarvis.iptv.data.storage.StoredChannels
@@ -1146,6 +1147,125 @@ class JarvisViewModelTest {
         advanceUntilIdle()
         assertFalse(startedMissing)
         assertEquals("list-a", repo.state.value.currentListId)
+    }
+
+    @Test
+    fun startMultiScreenUsesCachedSecondaryProviderWithoutSwitchingActiveList() = runTest {
+        val (vm, repo, chans) = categoryViewModelFixture()
+        val (chanA, chanB) = chans
+        vm.playChannel(chanA)
+        val secondaryCache = vm.ui.value.secondaryProviderChannels.single()
+        assertEquals("list-b", secondaryCache.listId)
+        assertEquals("Beta", secondaryCache.providerName)
+        assertEquals(listOf("b-1"), secondaryCache.channels.map { it.id })
+
+        val target = PlaybackTarget(secondaryCache.listId, chanB)
+        vm.startMultiScreen(target)
+        advanceUntilIdle()
+
+        assertEquals("list-a", repo.state.value.currentListId)
+        assertEquals("list-a", vm.ui.value.activeListId)
+        assertEquals("a-1", vm.ui.value.activeChannel?.id)
+        assertEquals("list-b", vm.ui.value.multiScreenTarget?.listId)
+        assertEquals("b-1", vm.ui.value.multiScreenTarget?.channel?.id)
+        assertEquals(listOf("list-a"), repo.state.value.history.map { it.listId })
+
+        vm.stopMultiScreen()
+        assertNull(vm.ui.value.multiScreenTarget)
+    }
+
+    @Test
+    fun secondaryCacheSlotsAreManualAndControlSecondaryProviders() = runTest {
+        val (vm, _, _) = categoryViewModelFixture(includeInactive = true)
+        assertEquals(
+            listOf("list-b", "list-c"),
+            vm.ui.value.secondaryProviderChannels.map { it.listId },
+        )
+
+        vm.setSecondaryCacheSlot(1, "list-b")
+        advanceUntilIdle()
+        assertTrue(vm.ui.value.settings.secondaryCacheSelectionManual)
+        assertEquals("", vm.ui.value.settings.secondaryCacheSlot1Id)
+        assertEquals("list-b", vm.ui.value.settings.secondaryCacheSlot2Id)
+        assertEquals(
+            listOf("list-b"),
+            vm.ui.value.secondaryProviderChannels.map { it.listId },
+        )
+
+        vm.setSecondaryCacheSlot(0, "list-c")
+        advanceUntilIdle()
+        assertEquals("list-c", vm.ui.value.settings.secondaryCacheSlot1Id)
+        assertEquals("list-b", vm.ui.value.settings.secondaryCacheSlot2Id)
+        assertEquals(
+            listOf("list-c", "list-b"),
+            vm.ui.value.secondaryProviderChannels.map { it.listId },
+        )
+
+        vm.resetSecondaryCacheSelection()
+        advanceUntilIdle()
+        assertFalse(vm.ui.value.settings.secondaryCacheSelectionManual)
+        assertEquals("", vm.ui.value.settings.secondaryCacheSlot1Id)
+        assertEquals("", vm.ui.value.settings.secondaryCacheSlot2Id)
+        assertEquals(
+            listOf("list-b", "list-c"),
+            vm.ui.value.secondaryProviderChannels.map { it.listId },
+        )
+    }
+
+    @Test
+    fun stepMultiScreenChannelZapsActivePaneWithinItsProvider() = runTest {
+        val sourceA = SourceConfig.M3uUrl(url = "http://example.com/a.m3u", sourceId = "src-a")
+        val sourceB = SourceConfig.M3uUrl(url = "http://example.com/b.m3u", sourceId = "src-b")
+        val listA = SavedList("list-a", "Alpha", sourceA, channelCount = 2)
+        val listB = SavedList("list-b", "Beta", sourceB, channelCount = 2)
+        val a1 = Channel(id = "a-1", name = "A1", url = "http://x/a1", kind = ChannelKind.LIVE)
+        val a2 = Channel(id = "a-2", name = "A2", url = "http://x/a2", kind = ChannelKind.LIVE)
+        val b1 = Channel(id = "b-1", name = "B1", url = "http://x/b1", kind = ChannelKind.LIVE)
+        val b2 = Channel(id = "b-2", name = "B2", url = "http://x/b2", kind = ChannelKind.LIVE)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceA,
+                channels = listOf(a1, a2),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(listA, listB),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-a",
+            ),
+        )
+        storage.listFiles["list-b"] = StoredChannels(listOf(b1, b2), ProviderGroups())
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.playChannel(a1)
+        vm.startMultiScreen(PlaybackTarget("list-b", b1))
+        advanceUntilIdle()
+        assertEquals("a-1", vm.ui.value.activeChannel?.id)
+        assertEquals("b-1", vm.ui.value.multiScreenTarget?.channel?.id)
+
+        vm.stepMultiScreenChannel(MultiScreenPane.PRIMARY, 1)
+        assertEquals("a-2", vm.ui.value.activeChannel?.id)
+        assertEquals("b-1", vm.ui.value.multiScreenTarget?.channel?.id)
+
+        vm.stepMultiScreenChannel(MultiScreenPane.SECONDARY, 1)
+        assertEquals("b-2", vm.ui.value.multiScreenTarget?.channel?.id)
+        assertEquals("list-b", vm.ui.value.multiScreenTarget?.listId)
+        assertEquals("list-a", repo.state.value.currentListId)
+        advanceUntilIdle()
+        assertTrue(repo.state.value.history.any { it.channelId == "a-2" && it.listId == "list-a" })
+        assertTrue(storage.data.history.any { it.channelId == "b-2" && it.listId == "list-b" })
+    }
+
+    @Test
+    fun selectPrimaryCacheListSwitchesActiveProvider() = runTest {
+        val (vm, repo, _) = categoryViewModelFixture(includeInactive = true)
+        vm.selectPrimaryCacheList("list-b")
+        advanceUntilIdle()
+        assertEquals("list-b", repo.state.value.currentListId)
+        assertEquals("list-b", vm.ui.value.activeListId)
+        assertEquals("Alpha", vm.ui.value.secondaryProviderChannels.first().providerName)
+        assertEquals("list-a", vm.ui.value.secondaryProviderChannels.first().listId)
     }
 
     @Test

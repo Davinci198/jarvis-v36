@@ -8,6 +8,7 @@ data class PlaybackPositionEntry(
     val positionMs: Long,
     val updatedAt: Long,
     val listId: String? = null,
+    val durationMs: Long = 0L,
 )
 
 object PlaybackPositions {
@@ -19,12 +20,18 @@ object PlaybackPositions {
         positionMs: Long,
         updatedAt: Long,
         listId: String? = null,
+        durationMs: Long = 0L,
     ): List<PlaybackPositionEntry> {
+        val previousDuration = existing
+            .firstOrNull { it.channelId == channelId && it.listId == listId }
+            ?.durationMs
+            ?: 0L
         val entry = PlaybackPositionEntry(
             channelId = channelId,
             positionMs = positionMs,
             updatedAt = updatedAt,
             listId = listId,
+            durationMs = if (durationMs > 0L) durationMs else previousDuration,
         )
         return (listOf(entry) + existing.filterNot { it.channelId == channelId && it.listId == listId })
             .take(MAX_ENTRIES)
@@ -36,6 +43,12 @@ object PlaybackPositions {
         listId: String? = null,
     ): Long =
         existing.firstOrNull { it.channelId == channelId && it.listId == listId }?.positionMs ?: 0L
+
+    fun entryFor(
+        existing: List<PlaybackPositionEntry>,
+        channelId: String,
+    ): PlaybackPositionEntry? =
+        existing.firstOrNull { it.channelId == channelId }
 
     fun clear(
         existing: List<PlaybackPositionEntry>,

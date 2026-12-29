@@ -1,5 +1,6 @@
 package com.jarvis.iptv.ui.player
 
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.ViewGroup
 import androidx.compose.foundation.background
@@ -7,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -74,6 +77,9 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.PlaybackTarget
+import com.jarvis.iptv.data.model.ResolvedCustomCategory
 import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.im.ImColors
@@ -81,7 +87,17 @@ import com.jarvis.iptv.ui.im.ImDimens
 import com.jarvis.iptv.ui.im.ImNativeButton
 import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
+
+private const val MULTI_MAX_RECONNECT_ATTEMPTS = 3
+private const val MULTI_STALL_RECONNECT_MS = 20_000L
+private const val MULTI_FREEZE_CHECK_MS = 2_000L
+private const val MULTI_FREEZE_RECONNECT_MS = 10_000L
+private const val MULTI_RECONNECT_DELAY_MS = 3000L
+
+private fun canReconnect(channel: Channel, autoReconnect: Boolean): Boolean =
+    autoReconnect && channel.kind == ChannelKind.LIVE && !channel.isArchivePlayback
 
 private sealed interface MultiStreamState {
     data object Resolving : MultiStreamState
@@ -139,10 +155,12 @@ private fun rememberPaneEngine(
 @Composable
 fun MultiScreenScreen(
     viewModel: JarvisViewModel,
-    primary: Channel,
-    secondary: Channel,
+    primaryTarget: PlaybackTarget,
+    secondaryTarget: PlaybackTarget,
     onBack: () -> Unit,
 ) {
+    val primary = primaryTarget.channel
+    val secondary = secondaryTarget.channel
     val context = LocalContext.current
     val localView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -151,80 +169,196 @@ fun MultiScreenScreen(
     val activity = remember(context) { context.findActivity() }
     val rootFocus = remember { FocusRequester() }
 
-    var activePane by remember(primary.id, secondary.id) {
-        mutableStateOf(MultiScreenPane.PRIMARY)
-    }
+    var activePane by remember { mutableStateOf(MultiScreenPane.PRIMARY) }
     var layout by remember { mutableStateOf(MultiScreenLayout.SPLIT) }
-    var primaryAttempt by remember(primary.id) { mutableIntStateOf(0) }
-    var secondaryAttempt by remember(secondary.id) { mutableIntStateOf(0) }
-    var primaryStream by remember(primary.id) {
+    var primaryAttempt by remember(primaryTarget.key) { mutableIntStateOf(0) }
+    var secondaryAttempt by remember(secondaryTarget.key) { mutableIntStateOf(0) }
+    var primaryStream by remember(primaryTarget.key) {
         mutableStateOf<MultiStreamState>(MultiStreamState.Resolving)
     }
-    var secondaryStream by remember(secondary.id) {
+    var secondaryStream by remember(secondaryTarget.key) {
         mutableStateOf<MultiStreamState>(MultiStreamState.Resolving)
     }
-    var primaryPlaybackError by remember(primary.id) { mutableStateOf<String?>(null) }
-    var secondaryPlaybackError by remember(secondary.id) { mutableStateOf<String?>(null) }
+    var primaryPlaybackError by remember(primaryTarget.key) { mutableStateOf<String?>(null) }
+    var secondaryPlaybackError by remember(secondaryTarget.key) { mutableStateOf<String?>(null) }
+    var primaryReconnectAttempt by remember(primaryTarget.key) { mutableIntStateOf(0) }
+    var secondaryReconnectAttempt by remember(secondaryTarget.key) { mutableIntStateOf(0) }
+    var primaryReconnectRequest by remember(primaryTarget.key) { mutableIntStateOf(0) }
+    var secondaryReconnectRequest by remember(secondaryTarget.key) { mutableIntStateOf(0) }
+    var primaryReconnectMessage by remember(primaryTarget.key) { mutableStateOf<String?>(null) }
+    var secondaryReconnectMessage by remember(secondaryTarget.key) { mutableStateOf<String?>(null) }
+    var primaryBuffering by remember(primaryTarget.key) { mutableStateOf(false) }
+    var secondaryBuffering by remember(secondaryTarget.key) { mutableStateOf(false) }
+    val latestSettings by rememberUpdatedState(settings)
 
     val fallbackMessage = stringResource(R.string.player_stream_unavailable_fallback)
 
-    LaunchedEffect(primary.id, primaryAttempt) {
+    fun schedulePrimaryReconnect(reason: String, failMessage: String): Boolean {
+        if (canReconnect(primary, latestSettings.autoReconnect) &&
+            primaryReconnectAttempt < MULTI_MAX_RECONNECT_ATTEMPTS
+        ) {
+            primaryReconnectAttempt += 1
+            primaryReconnectMessage = context.getString(
+                R.string.player_reconnecting,
+                primaryReconnectAttempt,
+                MULTI_MAX_RECONNECT_ATTEMPTS,
+            )
+            primaryPlaybackError = null
+            primaryReconnectRequest += 1
+            JarvisLog.i(
+                "MULTI reconnect schedule pane=primary attempt=$primaryReconnectAttempt " +
+                    "reason=$reason id=${primary.id}"
+            )
+            return true
+        }
+        primaryReconnectMessage = null
+        primaryPlaybackError = failMessage
+        viewModel.reportPlaybackFailure(primary, failMessage)
+        if (canReconnect(primary, latestSettings.autoReconnect)) {
+            JarvisLog.w("MULTI reconnect exhausted pane=primary reason=$reason id=${primary.id}")
+        }
+        return false
+    }
+
+    fun scheduleSecondaryReconnect(reason: String, failMessage: String): Boolean {
+        if (canReconnect(secondary, latestSettings.autoReconnect) &&
+            secondaryReconnectAttempt < MULTI_MAX_RECONNECT_ATTEMPTS
+        ) {
+            secondaryReconnectAttempt += 1
+            secondaryReconnectMessage = context.getString(
+                R.string.player_reconnecting,
+                secondaryReconnectAttempt,
+                MULTI_MAX_RECONNECT_ATTEMPTS,
+            )
+            secondaryPlaybackError = null
+            secondaryReconnectRequest += 1
+            JarvisLog.i(
+                "MULTI reconnect schedule pane=secondary attempt=$secondaryReconnectAttempt " +
+                    "reason=$reason id=${secondary.id}"
+            )
+            return true
+        }
+        secondaryReconnectMessage = null
+        secondaryPlaybackError = failMessage
+        viewModel.reportPlaybackFailure(secondary, failMessage)
+        if (canReconnect(secondary, latestSettings.autoReconnect)) {
+            JarvisLog.w("MULTI reconnect exhausted pane=secondary reason=$reason id=${secondary.id}")
+        }
+        return false
+    }
+
+    LaunchedEffect(primaryTarget.key, primaryAttempt) {
         primaryStream = MultiStreamState.Resolving
         primaryStream = try {
-            val url = viewModel.resolveStream(primary)
-            val headers = viewModel.streamHeaders(primary)
+            val url = viewModel.resolveStream(primary, primaryTarget.listId)
+            val headers = viewModel.streamHeaders(primary, primaryTarget.listId)
             JarvisLog.i(
-                "MULTI resolve ok pane=primary id=${primary.id} url=${PlayerUrls.maskStreamUrl(url)} " +
-                    "headers=${headers.keys.sorted()}"
+                "MULTI resolve ok pane=primary id=${primary.id} list=${primaryTarget.listId ?: "current"} " +
+                    "attempt=${primaryAttempt} url=${PlayerUrls.maskStreamUrl(url)} headers=${headers.keys.sorted()}"
             )
             MultiStreamState.Ready(url, headers)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            JarvisLog.e("MULTI resolve failed pane=primary id=${primary.id}", error)
-            MultiStreamState.Error(error.message ?: fallbackMessage)
+            val message = error.message ?: fallbackMessage
+            JarvisLog.e(
+                "MULTI resolve failed pane=primary id=${primary.id} list=${primaryTarget.listId ?: "current"} " +
+                    "attempt=${primaryAttempt}",
+                error,
+            )
+            if (schedulePrimaryReconnect("resolve", message)) {
+                MultiStreamState.Resolving
+            } else {
+                MultiStreamState.Error(message)
+            }
         }
     }
 
-    LaunchedEffect(secondary.id, secondaryAttempt) {
+    LaunchedEffect(secondaryTarget.key, secondaryAttempt) {
         secondaryStream = MultiStreamState.Resolving
         secondaryStream = try {
-            val url = viewModel.resolveStream(secondary)
-            val headers = viewModel.streamHeaders(secondary)
+            val url = viewModel.resolveStream(secondary, secondaryTarget.listId)
+            val headers = viewModel.streamHeaders(secondary, secondaryTarget.listId)
             JarvisLog.i(
-                "MULTI resolve ok pane=secondary id=${secondary.id} url=${PlayerUrls.maskStreamUrl(url)} " +
-                    "headers=${headers.keys.sorted()}"
+                "MULTI resolve ok pane=secondary id=${secondary.id} list=${secondaryTarget.listId ?: "current"} " +
+                    "attempt=${secondaryAttempt} url=${PlayerUrls.maskStreamUrl(url)} headers=${headers.keys.sorted()}"
             )
             MultiStreamState.Ready(url, headers)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            JarvisLog.e("MULTI resolve failed pane=secondary id=${secondary.id}", error)
-            MultiStreamState.Error(error.message ?: fallbackMessage)
+            val message = error.message ?: fallbackMessage
+            JarvisLog.e(
+                "MULTI resolve failed pane=secondary id=${secondary.id} list=${secondaryTarget.listId ?: "current"} " +
+                    "attempt=${secondaryAttempt}",
+                error,
+            )
+            if (scheduleSecondaryReconnect("resolve", message)) {
+                MultiStreamState.Resolving
+            } else {
+                MultiStreamState.Error(message)
+            }
+        }
+    }
+
+    LaunchedEffect(primaryReconnectRequest) {
+        if (primaryReconnectRequest > 0) {
+            delay(MULTI_RECONNECT_DELAY_MS)
+            JarvisLog.i(
+                "MULTI reconnect attempt pane=primary attempt=$primaryReconnectAttempt id=${primary.id}"
+            )
+            primaryAttempt += 1
+        }
+    }
+
+    LaunchedEffect(secondaryReconnectRequest) {
+        if (secondaryReconnectRequest > 0) {
+            delay(MULTI_RECONNECT_DELAY_MS)
+            JarvisLog.i(
+                "MULTI reconnect attempt pane=secondary attempt=$secondaryReconnectAttempt id=${secondary.id}"
+            )
+            secondaryAttempt += 1
         }
     }
 
     val primaryEngine = rememberPaneEngine(primaryStream, settings, context)
     val secondaryEngine = rememberPaneEngine(secondaryStream, settings, context)
 
-    LaunchedEffect(primaryEngine) { primaryPlaybackError = null }
-    LaunchedEffect(secondaryEngine) { secondaryPlaybackError = null }
+    LaunchedEffect(primaryEngine) {
+        if (primaryEngine != null) primaryPlaybackError = null
+        if (primaryEngine == null) primaryBuffering = false
+    }
+    LaunchedEffect(secondaryEngine) {
+        if (secondaryEngine != null) secondaryPlaybackError = null
+        if (secondaryEngine == null) secondaryBuffering = false
+    }
 
     DisposableEffect(primaryEngine) {
         val player = primaryEngine?.player
         if (player == null) {
             onDispose { }
         } else {
+            primaryBuffering = player.playbackState == Player.STATE_BUFFERING
             val listener = object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    primaryBuffering = playbackState == Player.STATE_BUFFERING
+                    if (playbackState == Player.STATE_READY) {
+                        primaryPlaybackError = null
+                        primaryReconnectAttempt = 0
+                        primaryReconnectMessage = null
+                    }
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     JarvisLog.e(
                         "MULTI playback error pane=primary id=${primary.id} code=${error.errorCodeName}",
                         error,
                     )
-                    primaryPlaybackError = context.getString(
+                    val errorText = context.getString(
                         R.string.player_playback_error,
                         error.errorCodeName,
                     )
+                    schedulePrimaryReconnect("error", errorText)
                 }
             }
             player.addListener(listener)
@@ -237,20 +371,157 @@ fun MultiScreenScreen(
         if (player == null) {
             onDispose { }
         } else {
+            secondaryBuffering = player.playbackState == Player.STATE_BUFFERING
             val listener = object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    secondaryBuffering = playbackState == Player.STATE_BUFFERING
+                    if (playbackState == Player.STATE_READY) {
+                        secondaryPlaybackError = null
+                        secondaryReconnectAttempt = 0
+                        secondaryReconnectMessage = null
+                    }
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     JarvisLog.e(
                         "MULTI playback error pane=secondary id=${secondary.id} code=${error.errorCodeName}",
                         error,
                     )
-                    secondaryPlaybackError = context.getString(
+                    val errorText = context.getString(
                         R.string.player_playback_error,
                         error.errorCodeName,
                     )
+                    scheduleSecondaryReconnect("error", errorText)
                 }
             }
             player.addListener(listener)
             onDispose { player.removeListener(listener) }
+        }
+    }
+
+    LaunchedEffect(
+        primaryBuffering,
+        primaryReconnectRequest,
+        primaryEngine,
+        primaryTarget.key,
+    ) {
+        if (!primaryBuffering ||
+            !latestSettings.autoReconnect ||
+            !canReconnect(primary, autoReconnect = true)
+        ) {
+            return@LaunchedEffect
+        }
+        delay(MULTI_STALL_RECONNECT_MS)
+        if (
+            primaryBuffering &&
+            primaryEngine?.player?.playbackState == Player.STATE_BUFFERING &&
+            primaryPlaybackError == null
+        ) {
+            schedulePrimaryReconnect(
+                reason = "stall",
+                failMessage = context.getString(R.string.player_multi_error),
+            )
+        }
+    }
+
+    LaunchedEffect(
+        secondaryBuffering,
+        secondaryReconnectRequest,
+        secondaryEngine,
+        secondaryTarget.key,
+    ) {
+        if (!secondaryBuffering ||
+            !latestSettings.autoReconnect ||
+            !canReconnect(secondary, autoReconnect = true)
+        ) {
+            return@LaunchedEffect
+        }
+        delay(MULTI_STALL_RECONNECT_MS)
+        if (
+            secondaryBuffering &&
+            secondaryEngine?.player?.playbackState == Player.STATE_BUFFERING &&
+            secondaryPlaybackError == null
+        ) {
+            scheduleSecondaryReconnect(
+                reason = "stall",
+                failMessage = context.getString(R.string.player_multi_error),
+            )
+        }
+    }
+
+    LaunchedEffect(primaryEngine, primaryTarget.key) {
+        val player = primaryEngine?.player ?: return@LaunchedEffect
+        if (!canReconnect(primary, autoReconnect = true)) return@LaunchedEffect
+        var lastPosition = player.currentPosition
+        var lastProgressAt = SystemClock.elapsedRealtime()
+        while (true) {
+            delay(MULTI_FREEZE_CHECK_MS)
+            val now = SystemClock.elapsedRealtime()
+            if (!player.playWhenReady || player.playbackState != Player.STATE_READY) {
+                lastPosition = player.currentPosition
+                lastProgressAt = now
+                continue
+            }
+            if (!latestSettings.autoReconnect) {
+                lastPosition = player.currentPosition
+                lastProgressAt = now
+                continue
+            }
+            val position = player.currentPosition
+            if (position != lastPosition) {
+                lastPosition = position
+                lastProgressAt = now
+                continue
+            }
+            if (now - lastProgressAt >= MULTI_FREEZE_RECONNECT_MS &&
+                primaryReconnectMessage == null &&
+                primaryPlaybackError == null
+            ) {
+                JarvisLog.w("MULTI freeze detected pane=primary id=${primary.id} pos=$position")
+                schedulePrimaryReconnect(
+                    reason = "freeze",
+                    failMessage = context.getString(R.string.player_multi_error),
+                )
+                lastProgressAt = now
+            }
+        }
+    }
+
+    LaunchedEffect(secondaryEngine, secondaryTarget.key) {
+        val player = secondaryEngine?.player ?: return@LaunchedEffect
+        if (!canReconnect(secondary, autoReconnect = true)) return@LaunchedEffect
+        var lastPosition = player.currentPosition
+        var lastProgressAt = SystemClock.elapsedRealtime()
+        while (true) {
+            delay(MULTI_FREEZE_CHECK_MS)
+            val now = SystemClock.elapsedRealtime()
+            if (!player.playWhenReady || player.playbackState != Player.STATE_READY) {
+                lastPosition = player.currentPosition
+                lastProgressAt = now
+                continue
+            }
+            if (!latestSettings.autoReconnect) {
+                lastPosition = player.currentPosition
+                lastProgressAt = now
+                continue
+            }
+            val position = player.currentPosition
+            if (position != lastPosition) {
+                lastPosition = position
+                lastProgressAt = now
+                continue
+            }
+            if (now - lastProgressAt >= MULTI_FREEZE_RECONNECT_MS &&
+                secondaryReconnectMessage == null &&
+                secondaryPlaybackError == null
+            ) {
+                JarvisLog.w("MULTI freeze detected pane=secondary id=${secondary.id} pos=$position")
+                scheduleSecondaryReconnect(
+                    reason = "freeze",
+                    failMessage = context.getString(R.string.player_multi_error),
+                )
+                lastProgressAt = now
+            }
         }
     }
 
@@ -298,6 +569,19 @@ fun MultiScreenScreen(
         runCatching { rootFocus.requestFocus() }
     }
 
+    val retryPrimary = {
+        primaryPlaybackError = null
+        primaryReconnectMessage = null
+        primaryReconnectAttempt = 0
+        primaryAttempt += 1
+    }
+    val retrySecondary = {
+        secondaryPlaybackError = null
+        secondaryReconnectMessage = null
+        secondaryReconnectAttempt = 0
+        secondaryAttempt += 1
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -316,6 +600,18 @@ fun MultiScreenScreen(
                         if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) onBack()
                         true
                     }
+                    key == KeyEvent.KEYCODE_DPAD_UP && action == KeyEvent.ACTION_DOWN -> {
+                        if (native.repeatCount == 0) {
+                            viewModel.stepMultiScreenChannel(activePane, -1)
+                        }
+                        true
+                    }
+                    key == KeyEvent.KEYCODE_DPAD_DOWN && action == KeyEvent.ACTION_DOWN -> {
+                        if (native.repeatCount == 0) {
+                            viewModel.stepMultiScreenChannel(activePane, 1)
+                        }
+                        true
+                    }
                     key == KeyEvent.KEYCODE_MENU -> {
                         if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
                             layout = MultiScreenModels.nextLayout(layout)
@@ -331,11 +627,9 @@ fun MultiScreenScreen(
                             }
                             if (isCenter && activeFailed) {
                                 if (activePane == MultiScreenPane.PRIMARY) {
-                                    primaryPlaybackError = null
-                                    primaryAttempt += 1
+                                    retryPrimary()
                                 } else {
-                                    secondaryPlaybackError = null
-                                    secondaryAttempt += 1
+                                    retrySecondary()
                                 }
                             } else {
                                 activePane = MultiScreenModels.togglePane(activePane)
@@ -402,10 +696,8 @@ fun MultiScreenScreen(
                                     player = primaryEngine?.player,
                                     active = activePane == MultiScreenPane.PRIMARY,
                                     onSelect = { activePane = MultiScreenPane.PRIMARY },
-                                    onRetry = {
-                                        primaryPlaybackError = null
-                                        primaryAttempt += 1
-                                    },
+                                    onRetry = { retryPrimary() },
+                                    reconnectMessage = primaryReconnectMessage,
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight(),
@@ -418,10 +710,8 @@ fun MultiScreenScreen(
                                     player = secondaryEngine?.player,
                                     active = activePane == MultiScreenPane.SECONDARY,
                                     onSelect = { activePane = MultiScreenPane.SECONDARY },
-                                    onRetry = {
-                                        secondaryPlaybackError = null
-                                        secondaryAttempt += 1
-                                    },
+                                    onRetry = { retrySecondary() },
+                                    reconnectMessage = secondaryReconnectMessage,
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight(),
@@ -437,10 +727,8 @@ fun MultiScreenScreen(
                                     player = primaryEngine?.player,
                                     active = activePane == MultiScreenPane.PRIMARY,
                                     onSelect = { activePane = MultiScreenPane.PRIMARY },
-                                    onRetry = {
-                                        primaryPlaybackError = null
-                                        primaryAttempt += 1
-                                    },
+                                    onRetry = { retryPrimary() },
+                                    reconnectMessage = primaryReconnectMessage,
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth(),
@@ -453,10 +741,8 @@ fun MultiScreenScreen(
                                     player = secondaryEngine?.player,
                                     active = activePane == MultiScreenPane.SECONDARY,
                                     onSelect = { activePane = MultiScreenPane.SECONDARY },
-                                    onRetry = {
-                                        secondaryPlaybackError = null
-                                        secondaryAttempt += 1
-                                    },
+                                    onRetry = { retrySecondary() },
+                                    reconnectMessage = secondaryReconnectMessage,
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth(),
@@ -475,10 +761,8 @@ fun MultiScreenScreen(
                                 player = primaryEngine?.player,
                                 active = activePane == MultiScreenPane.PRIMARY,
                                 onSelect = { activePane = MultiScreenPane.PRIMARY },
-                                onRetry = {
-                                    primaryPlaybackError = null
-                                    primaryAttempt += 1
-                                },
+                                onRetry = { retryPrimary() },
+                                reconnectMessage = primaryReconnectMessage,
                                 modifier = Modifier.fillMaxSize(),
                             )
                             MultiPaneView(
@@ -489,10 +773,8 @@ fun MultiScreenScreen(
                                 player = secondaryEngine?.player,
                                 active = activePane == MultiScreenPane.SECONDARY,
                                 onSelect = { activePane = MultiScreenPane.SECONDARY },
-                                onRetry = {
-                                    secondaryPlaybackError = null
-                                    secondaryAttempt += 1
-                                },
+                                onRetry = { retrySecondary() },
+                                reconnectMessage = secondaryReconnectMessage,
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(top = 12.dp, end = 12.dp)
@@ -524,6 +806,7 @@ private fun MultiPaneView(
     channel: Channel,
     streamState: MultiStreamState,
     playbackError: String?,
+    reconnectMessage: String? = null,
     player: ExoPlayer?,
     active: Boolean,
     onSelect: () -> Unit,
@@ -612,6 +895,22 @@ private fun MultiPaneView(
                     .pointerInput(Unit) {
                         detectTapGestures { currentOnSelect() }
                     },
+            )
+        }
+
+        if (!reconnectMessage.isNullOrBlank()) {
+            Text(
+                text = reconnectMessage,
+                color = ImColors.Text,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xCC000000))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
 
@@ -786,25 +1085,45 @@ private fun MultiScreenHud(
 
 @Composable
 internal fun MultiScreenPickerDialog(
-    candidates: List<Channel>,
-    favorites: Set<String>,
-    onSelect: (Channel) -> Unit,
+    candidates: List<MultiScreenCandidate>,
+    categories: List<ResolvedCustomCategory> = emptyList(),
+    onSelect: (MultiScreenCandidate) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var focusIndex by remember(candidates) { mutableIntStateOf(0) }
+    val groups = remember(candidates, categories) {
+        MultiScreenModels.pickerGroups(candidates, categories)
+    }
+    var groupIndex by remember(groups) { mutableIntStateOf(0) }
+    val safeGroupIndex = groupIndex.coerceIn(0, (groups.size - 1).coerceAtLeast(0))
+    val activeGroup = groups.getOrNull(safeGroupIndex)
+    val visibleCandidates = activeGroup?.candidates.orEmpty()
+    var focusIndex by remember(activeGroup?.id, visibleCandidates.size) { mutableIntStateOf(0) }
     var centerDownSeen by remember { mutableStateOf(false) }
     val rootFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
+    val providerScroll = rememberScrollState()
+    val providerLabel = stringResource(R.string.player_multi_picker_groups)
+    val favoritesLabel = stringResource(R.string.im_menu_favorites)
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
         runCatching { rootFocus.requestFocus() }
     }
-    LaunchedEffect(focusIndex, candidates.size) {
-        if (candidates.isNotEmpty()) {
-            runCatching {
-                listState.animateScrollToItem(focusIndex.coerceIn(0, candidates.lastIndex))
-            }
+    LaunchedEffect(activeGroup?.id, visibleCandidates.size) {
+        focusIndex = 0
+        runCatching { listState.scrollToItem(0) }
+    }
+    LaunchedEffect(activeGroup?.id, focusIndex, visibleCandidates.size) {
+        if (visibleCandidates.isNotEmpty()) {
+            val safeFocus = focusIndex.coerceIn(0, visibleCandidates.lastIndex)
+            val target = (safeFocus - 1).coerceAtLeast(0)
+            runCatching { listState.scrollToItem(target) }
+        }
+    }
+    LaunchedEffect(groupIndex, groups.size) {
+        if (groups.size > 1) {
+            val target = (providerScroll.maxValue * safeGroupIndex) / (groups.size - 1)
+            runCatching { providerScroll.animateScrollTo(target) }
         }
     }
 
@@ -836,7 +1155,7 @@ internal fun MultiScreenPickerDialog(
                                 val activate = centerDownSeen && native.repeatCount == 0
                                 centerDownSeen = false
                                 if (activate) {
-                                    candidates.getOrNull(focusIndex)?.let(onSelect)
+                                    visibleCandidates.getOrNull(focusIndex)?.let(onSelect)
                                 }
                             }
                             true
@@ -846,7 +1165,19 @@ internal fun MultiScreenPickerDialog(
                             true
                         }
                         key == KeyEvent.KEYCODE_DPAD_DOWN && action == KeyEvent.ACTION_DOWN -> {
-                            if (focusIndex < candidates.lastIndex) focusIndex += 1
+                            if (focusIndex < visibleCandidates.lastIndex) focusIndex += 1
+                            true
+                        }
+                        key == KeyEvent.KEYCODE_DPAD_LEFT && action == KeyEvent.ACTION_DOWN -> {
+                            if (groups.size > 1) {
+                                groupIndex = (safeGroupIndex - 1 + groups.size) % groups.size
+                            }
+                            true
+                        }
+                        key == KeyEvent.KEYCODE_DPAD_RIGHT && action == KeyEvent.ACTION_DOWN -> {
+                            if (groups.size > 1) {
+                                groupIndex = (safeGroupIndex + 1) % groups.size
+                            }
                             true
                         }
                         (key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE) &&
@@ -893,15 +1224,80 @@ internal fun MultiScreenPickerDialog(
                         modifier = Modifier.padding(vertical = 18.dp),
                     )
                 } else {
+                    Text(
+                        text = providerLabel,
+                        color = ImColors.TextDim,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(providerScroll),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        groups.forEachIndexed { index, group ->
+                            val selected = index == safeGroupIndex
+                            val label = when (group.kind) {
+                                MultiScreenPickerGroupKind.CATEGORY ->
+                                    group.categoryName?.trim()?.takeIf { it.isNotEmpty() } ?: "★"
+                                MultiScreenPickerGroupKind.FAVORITES -> favoritesLabel
+                                MultiScreenPickerGroupKind.PROVIDER ->
+                                    group.providerName?.trim()?.takeIf { it.isNotEmpty() }
+                                        ?: stringResource(R.string.player_multi_picker_provider_fallback, index + 1)
+                            }
+                            Text(
+                                text = label,
+                                color = if (selected) ImColors.Text else ImColors.TextDim,
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (selected) ImColors.Accent.copy(alpha = 0.55f) else ImColors.Card,
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selected) ImColors.Accent else ImColors.Outline.copy(alpha = 0.5f),
+                                        RoundedCornerShape(50),
+                                    )
+                                    .clickable {
+                                        groupIndex = index
+                                        focusIndex = 0
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    if (visibleCandidates.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.player_multi_picker_empty_group),
+                            color = ImColors.TextDim,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 18.dp),
+                        )
+                    } else {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 360.dp),
+                            .heightIn(max = 320.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        itemsIndexed(candidates, key = { _, channel -> channel.id }) { index, channel ->
+                        itemsIndexed(visibleCandidates, key = { _, candidate -> candidate.key }) { index, candidate ->
                             val selected = index == focusIndex
+                            val channel = candidate.channel
+                            val subtitle = listOfNotNull(
+                                channel.group?.trim()?.takeIf { it.isNotEmpty() },
+                                candidate.providerName?.trim()?.takeIf { it.isNotEmpty() },
+                            ).joinToString(" · ")
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -914,11 +1310,11 @@ internal fun MultiScreenPickerDialog(
                                         if (selected) ImColors.Accent else ImColors.Outline.copy(alpha = 0.5f),
                                         RoundedCornerShape(10.dp),
                                     )
-                                    .clickable { onSelect(channel) }
+                                    .clickable { onSelect(candidate) }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (channel.id in favorites) {
+                                if (candidate.favorite) {
                                     Text(
                                         text = "★",
                                         color = ImColors.Amber,
@@ -935,9 +1331,9 @@ internal fun MultiScreenPickerDialog(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    channel.group?.takeIf { it.isNotBlank() }?.let { group ->
+                                    if (subtitle.isNotEmpty()) {
                                         Text(
-                                            text = group,
+                                            text = subtitle,
                                             color = ImColors.TextDim,
                                             fontFamily = FontFamily.SansSerif,
                                             fontSize = 11.sp,
@@ -948,6 +1344,7 @@ internal fun MultiScreenPickerDialog(
                                 }
                             }
                         }
+                    }
                     }
                 }
                 Spacer(Modifier.height(10.dp))

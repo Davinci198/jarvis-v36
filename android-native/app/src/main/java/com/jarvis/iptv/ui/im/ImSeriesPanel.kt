@@ -51,6 +51,8 @@ import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.SeasonEpisodes
 import com.jarvis.iptv.data.model.SeriesEpisode
+import com.jarvis.iptv.data.model.SeriesResume
+import com.jarvis.iptv.data.model.SeriesResumeTarget
 import com.jarvis.iptv.data.model.seasonsForEpisodes
 import com.jarvis.iptv.util.JarvisLog
 
@@ -67,6 +69,7 @@ internal fun ImSeriesSeasonsPanel(
     onPlay: (Channel) -> Unit,
     onDismiss: () -> Unit,
     hiddenChannelIds: Set<String> = emptySet(),
+    resumeTarget: SeriesResumeTarget? = null,
     modifier: Modifier = Modifier,
 ) {
     val rootFocus = remember { FocusRequester() }
@@ -89,10 +92,12 @@ internal fun ImSeriesSeasonsPanel(
     var episodes by remember(series.id) { mutableStateOf<List<SeriesEpisode>?>(null) }
     var error by remember(series.id) { mutableStateOf<String?>(null) }
     var attempt by remember(series.id) { mutableIntStateOf(0) }
+    var resumeApplied by remember(series.id) { mutableStateOf(false) }
 
     LaunchedEffect(series.id, attempt) {
         episodes = null
         error = null
+        resumeApplied = false
         val result = loadEpisodes(series)
         result.fold(
             onSuccess = { loaded -> episodes = loaded },
@@ -109,9 +114,16 @@ internal fun ImSeriesSeasonsPanel(
     val activeEpisodes = activeSeason?.episodes.orEmpty()
     val safeEpisodeIndex = episodeIndex.coerceIn(0, (activeEpisodes.size - 1).coerceAtLeast(0))
 
-    LaunchedEffect(seasons.size) {
-        seasonIndex = seasonIndex.coerceIn(0, (seasons.size - 1).coerceAtLeast(0))
-        episodeIndex = 0
+    LaunchedEffect(seasons, episodes, resumeTarget) {
+        if (episodes != null && !resumeApplied) {
+            resumeApplied = true
+            val selection = SeriesResume.selection(seasons, resumeTarget)
+            seasonIndex = selection.seasonIndex
+            episodeIndex = selection.episodeIndex
+            if (resumeTarget != null && seasons.isNotEmpty()) {
+                zone = SeriesPanelZone.EPISODES
+            }
+        }
     }
     LaunchedEffect(zone, safeSeasonIndex, safeEpisodeIndex, activeEpisodes.size) {
         if (zone == SeriesPanelZone.SEASONS && seasons.isNotEmpty()) {
@@ -126,9 +138,17 @@ internal fun ImSeriesSeasonsPanel(
         runCatching { rootFocus.requestFocus() }
     }
 
+    fun episodeIndexForSeason(index: Int): Int {
+        val season = seasons.getOrNull(index) ?: return 0
+        val target = resumeTarget ?: return 0
+        if (season.seasonNumber != target.seasonNumber) return 0
+        return season.episodes.indexOfFirst { it.episodeNumber == target.episodeNumber }
+            .takeIf { it >= 0 } ?: 0
+    }
+
     fun selectSeason(index: Int) {
         seasonIndex = index.coerceIn(0, (seasons.size - 1).coerceAtLeast(0))
-        episodeIndex = 0
+        episodeIndex = episodeIndexForSeason(seasonIndex)
     }
 
     Box(
@@ -163,7 +183,7 @@ internal fun ImSeriesSeasonsPanel(
                                 when {
                                     activeEpisodes.isNotEmpty() -> {
                                         zone = SeriesPanelZone.EPISODES
-                                        episodeIndex = 0
+                                        episodeIndex = episodeIndexForSeason(safeSeasonIndex)
                                     }
                                     error != null -> attempt += 1
                                 }
@@ -193,7 +213,7 @@ internal fun ImSeriesSeasonsPanel(
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
                             if (activeEpisodes.isNotEmpty()) {
                                 zone = SeriesPanelZone.EPISODES
-                                episodeIndex = 0
+                                episodeIndex = episodeIndexForSeason(safeSeasonIndex)
                             }
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> {

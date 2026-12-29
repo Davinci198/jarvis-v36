@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -53,6 +54,10 @@ internal fun BoxScope.PlayerExitOverlays(
     onHintTimeout: () -> Unit,
     onStay: () -> Unit,
     onExit: () -> Unit,
+    onHistory: () -> Unit = {},
+    onOpenLive: () -> Unit = {},
+    onOpenMovies: () -> Unit = {},
+    onOpenSeries: () -> Unit = {},
 ) {
     LaunchedEffect(hintTick) {
         if (hintTick <= 0) return@LaunchedEffect
@@ -79,7 +84,14 @@ internal fun BoxScope.PlayerExitOverlays(
         }
     }
     if (confirmOpen) {
-        PlayerExitConfirmDialog(onStay = onStay, onExit = onExit)
+        PlayerExitConfirmDialog(
+            onStay = onStay,
+            onExit = onExit,
+            onHistory = onHistory,
+            onOpenLive = onOpenLive,
+            onOpenMovies = onOpenMovies,
+            onOpenSeries = onOpenSeries,
+        )
     }
 }
 
@@ -88,6 +100,10 @@ internal fun BoxScope.PlayerExitOverlays(
 internal fun PlayerExitConfirmDialog(
     onStay: () -> Unit,
     onExit: () -> Unit,
+    onHistory: () -> Unit = {},
+    onOpenLive: () -> Unit = {},
+    onOpenMovies: () -> Unit = {},
+    onOpenSeries: () -> Unit = {},
 ) {
     var focusIndex by remember { mutableIntStateOf(0) }
     var centerDownSeen by remember { mutableStateOf(false) }
@@ -96,13 +112,24 @@ internal fun PlayerExitConfirmDialog(
         withFrameNanos { }
         runCatching { rootFocus.requestFocus() }
     }
-    val labels = listOf(
-        stringResource(R.string.player_exit_stay),
-        stringResource(R.string.player_exit_leave),
+    val labels = mapOf(
+        PlayerExitAction.STAY to stringResource(R.string.player_exit_stay),
+        PlayerExitAction.HISTORY to stringResource(R.string.player_exit_history),
+        PlayerExitAction.LIVE to stringResource(R.string.player_exit_live),
+        PlayerExitAction.MOVIES to stringResource(R.string.player_exit_movies),
+        PlayerExitAction.SERIES to stringResource(R.string.player_exit_series),
+        PlayerExitAction.EXIT to stringResource(R.string.player_exit_leave),
     )
 
-    fun activate(index: Int) {
-        if (index == 1) onExit() else onStay()
+    fun activate(action: PlayerExitAction) {
+        when (action) {
+            PlayerExitAction.STAY -> onStay()
+            PlayerExitAction.HISTORY -> onHistory()
+            PlayerExitAction.LIVE -> onOpenLive()
+            PlayerExitAction.MOVIES -> onOpenMovies()
+            PlayerExitAction.SERIES -> onOpenSeries()
+            PlayerExitAction.EXIT -> onExit()
+        }
     }
 
     Dialog(
@@ -136,14 +163,31 @@ internal fun PlayerExitConfirmDialog(
                             } else if (action == KeyEvent.ACTION_UP) {
                                 val activateNow = centerDownSeen && native.repeatCount == 0
                                 centerDownSeen = false
-                                if (activateNow) activate(focusIndex)
+                                if (activateNow) {
+                                    PlayerExitActions.ordered.getOrNull(
+                                        focusIndex.coerceIn(0, PlayerExitActions.ordered.lastIndex),
+                                    )?.let { action -> activate(action) }
+                                }
                             }
                             true
                         }
 
-                        (isLeft || isUp || isRight || isDown) && action == KeyEvent.ACTION_DOWN -> {
+                        (isLeft || isRight) && action == KeyEvent.ACTION_DOWN -> {
                             if (native.repeatCount == 0) {
-                                focusIndex = if (focusIndex == 0) 1 else 0
+                                focusIndex = PlayerExitActions.moveHorizontal(
+                                    focusIndex,
+                                    if (isRight) 1 else -1,
+                                )
+                            }
+                            true
+                        }
+
+                        (isUp || isDown) && action == KeyEvent.ACTION_DOWN -> {
+                            if (native.repeatCount == 0) {
+                                focusIndex = PlayerExitActions.moveVertical(
+                                    focusIndex,
+                                    if (isDown) 1 else -1,
+                                )
                             }
                             true
                         }
@@ -160,7 +204,7 @@ internal fun PlayerExitConfirmDialog(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 420.dp)
+                    .widthIn(max = 460.dp)
                     .fillMaxWidth(0.9f)
                     .clip(RoundedCornerShape(ImDimens.CardRadius))
                     .background(ImColors.Menu)
@@ -182,37 +226,45 @@ internal fun PlayerExitConfirmDialog(
                     fontSize = 12.sp,
                 )
                 Spacer(Modifier.height(10.dp))
-                labels.forEachIndexed { index, label ->
-                    val focused = index == focusIndex
+                PlayerExitActions.ordered.chunked(PlayerExitActions.COLUMNS).forEach { row ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(ImDimens.CardRadius))
-                            .background(if (focused) ImColors.Accent else ImColors.ButtonIdle)
-                            .then(
-                                if (focused) {
-                                    Modifier.border(
-                                        1.5.dp,
-                                        ImColors.Text,
-                                        RoundedCornerShape(ImDimens.CardRadius),
-                                    )
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .clickable { activate(index) }
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = label,
-                            color = ImColors.Text,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 15.sp,
-                            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-                        )
+                        row.forEach { action ->
+                            val index = PlayerExitActions.indexOf(action)
+                            val focused = index == focusIndex
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(ImDimens.CardRadius))
+                                    .background(if (focused) ImColors.Accent else ImColors.ButtonIdle)
+                                    .then(
+                                        if (focused) {
+                                            Modifier.border(
+                                                1.5.dp,
+                                                ImColors.Text,
+                                                RoundedCornerShape(ImDimens.CardRadius),
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .clickable { activate(action) }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = labels.getValue(action),
+                                    color = ImColors.Text,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                 }
             }

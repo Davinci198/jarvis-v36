@@ -3,6 +3,7 @@ package com.jarvis.iptv.ui
 import com.jarvis.iptv.data.epg.EpgState
 import com.jarvis.iptv.data.model.ActiveProviderChannels
 import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.PlaybackTarget
 import com.jarvis.iptv.data.model.ResolvedCustomCategory
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceMode
@@ -59,10 +60,11 @@ data class JarvisUiState(
     val epg: EpgState = EpgState(),
     val omdb: OmdbUiState = OmdbUiState(),
     val activeChannel: Channel? = null,
-    val multiScreenChannel: Channel? = null,
+    val multiScreenTarget: PlaybackTarget? = null,
     val activeListId: String? = null,
     val resolvedCategories: List<ResolvedCustomCategory> = emptyList(),
     val activeProviderChannels: List<ActiveProviderChannels> = emptyList(),
+    val secondaryProviderChannels: List<ActiveProviderChannels> = emptyList(),
     val activeSeries: Channel? = null,
     val activeSeriesEpisodes: List<SeriesEpisode> = emptyList(),
     val update: UpdateState = UpdateState(),

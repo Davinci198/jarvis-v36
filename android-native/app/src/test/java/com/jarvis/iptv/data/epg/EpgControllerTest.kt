@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -394,6 +395,69 @@ class EpgControllerTest {
         advanceUntilIdle()
         assertEquals(1, remote.stalkerBulkCalls)
         assertEquals(shortCallsAfterFirst, remote.stalkerCalls)
+    }
+
+    @Test
+    fun stalkerNullRequestStartsBulkEpg() = runTest {
+        val remote = FakeRemote().apply {
+            stalkerBulkByChannel = mapOf(
+                "42" to listOf(program("Bulk News", start = 9_000L, end = 12_000L)),
+            )
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val live = channel("stalker-live-42", stalker = true)
+        val source = SourceConfig.Stalker("http://portal.test/c/", "AA:BB:CC:DD:EE:FF", "src-s")
+
+        controller.prepare(source, listOf(live))
+        controller.request(null)
+        advanceUntilIdle()
+
+        assertEquals(1, remote.stalkerBulkCalls)
+        assertEquals("Bulk News", controller.state.value.programsFor(live).single().title)
+        assertEquals(EpgStatus.READY, controller.state.value.status)
+        assertEquals(0, remote.stalkerCalls)
+    }
+
+    @Test
+    fun stalkerRefreshFetchesBulkAndReplacesDiskCache() = runTest {
+        val dir = File(System.getProperty("java.io.tmpdir"), "jarvis-epg-refresh-${System.nanoTime()}")
+        dir.mkdirs()
+        val file = File(dir, "epg-cache.json")
+        val wallNow = System.currentTimeMillis()
+        val cache = EpgDiskCache(file)
+        val live = channel("stalker-live-42", stalker = true)
+        val source = SourceConfig.Stalker("http://portal.test/c/", "AA:BB:CC:DD:EE:FF", "src-refresh")
+        cache.save(
+            source.sourceId,
+            mapOf(
+                live.id to listOf(
+                    program("Old Show", start = wallNow - 1_000L, end = wallNow + 600_000L),
+                ),
+            ),
+            savedAtMs = wallNow,
+        )
+        val remote = FakeRemote().apply {
+            stalkerBulkByChannel = mapOf(
+                "42" to listOf(
+                    program("Fresh Show", start = wallNow - 1_000L, end = wallNow + 600_000L),
+                ),
+            )
+        }
+        val controller = EpgController(remote = remote, scope = this, cache = cache)
+
+        controller.prepare(source, listOf(live))
+        advanceUntilIdle()
+        assertEquals("Old Show", controller.state.value.programsFor(live).single().title)
+
+        val job = controller.refresh()
+        assertNotNull(job)
+        advanceUntilIdle()
+
+        assertEquals(1, remote.stalkerBulkCalls)
+        assertEquals("Fresh Show", controller.state.value.programsFor(live).single().title)
+        assertEquals(EpgStatus.READY, controller.state.value.status)
+        assertEquals("Fresh Show", cache.load(source.sourceId)?.programsFor(live)?.single()?.title)
+        file.parentFile?.deleteRecursively()
     }
 
     @Test

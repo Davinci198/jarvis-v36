@@ -28,8 +28,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -112,6 +114,8 @@ internal fun ImPlaylistsScreen(
     val scope = rememberCoroutineScope()
     var view by rememberSaveable { mutableIntStateOf(VIEW_MANAGER) }
     var modifyListId by rememberSaveable { mutableStateOf<String?>(null) }
+    var primaryCachePickerOpen by rememberSaveable { mutableStateOf(false) }
+    var secondaryCacheSlotPicker by rememberSaveable { mutableStateOf<Int?>(null) }
     var fileToast by remember { mutableStateOf<String?>(null) }
     var readingFile by remember { mutableStateOf(false) }
     var phoneReceiveOpen by rememberSaveable { mutableStateOf(false) }
@@ -209,6 +213,12 @@ internal fun ImPlaylistsScreen(
                 onDelete = viewModel::deleteSavedList,
                 onMove = viewModel::moveSavedList,
                 onPurge = viewModel::clearSource,
+                onCache = { id ->
+                    scope.launch { viewModel.cacheSavedList(id) }
+                },
+                onPickPrimaryCache = { primaryCachePickerOpen = true },
+                onPickSecondaryCache = { slot -> secondaryCacheSlotPicker = slot },
+                onResetSecondaryCache = viewModel::resetSecondaryCacheSelection,
                 onAdd = { view = VIEW_ADD },
             )
         }
@@ -266,6 +276,242 @@ internal fun ImPlaylistsScreen(
             error = error,
         )
     }
+    if (primaryCachePickerOpen) {
+        val activeProviders = ui.source.savedLists.filter { it.id in ui.source.activeListIds }
+        CacheListPickerDialog(
+            title = stringResource(R.string.im_cache_picker_primary_title),
+            emptyText = stringResource(R.string.im_cache_picker_empty),
+            lists = activeProviders,
+            selectedId = ui.activeListId,
+            currentListId = ui.activeListId,
+            activeListIds = ui.source.activeListIds,
+            onDismiss = { primaryCachePickerOpen = false },
+            onSelect = { id ->
+                primaryCachePickerOpen = false
+                viewModel.selectPrimaryCacheList(id)
+            },
+        )
+    }
+    secondaryCacheSlotPicker?.let { slot ->
+        val activeIds = ui.source.activeListIds
+        val currentId = ui.activeListId
+        val manual = ui.settings.secondaryCacheSelectionManual
+        val selectedId = if (manual) {
+            if (slot == 0) ui.settings.secondaryCacheSlot1Id else ui.settings.secondaryCacheSlot2Id
+        } else {
+            ui.secondaryProviderChannels.getOrNull(slot)?.listId.orEmpty()
+        }
+        val candidates = ui.source.savedLists
+            .filter { it.id != currentId }
+            .sortedByDescending { it.id in activeIds }
+        CacheListPickerDialog(
+            title = stringResource(R.string.im_cache_picker_secondary_title, slot + 1),
+            emptyText = stringResource(R.string.im_cache_picker_secondary_empty),
+            lists = candidates,
+            selectedId = selectedId.takeIf { it.isNotEmpty() },
+            currentListId = currentId,
+            activeListIds = activeIds,
+            autoLabel = stringResource(R.string.im_cache_picker_auto),
+            autoSelected = !manual,
+            onAuto = {
+                secondaryCacheSlotPicker = null
+                viewModel.resetSecondaryCacheSelection()
+            },
+            onDismiss = { secondaryCacheSlotPicker = null },
+            onSelect = { id ->
+                secondaryCacheSlotPicker = null
+                viewModel.setSecondaryCacheSlot(slot, id)
+            },
+        )
+    }
+}
+
+@Composable
+private fun CacheListPickerDialog(
+    title: String,
+    emptyText: String,
+    lists: List<SavedList>,
+    selectedId: String?,
+    currentListId: String?,
+    activeListIds: Set<String>,
+    autoLabel: String? = null,
+    autoSelected: Boolean = false,
+    onAuto: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    ImTheme {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ImColors.Scrim),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 300.dp, max = 440.dp)
+                        .fillMaxWidth(0.9f)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(ImColors.Card)
+                        .border(1.dp, ImColors.Outline, RoundedCornerShape(20.dp))
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = title,
+                        color = ImColors.Text,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (autoLabel != null && onAuto != null) {
+                        CachePickerRow(
+                            title = autoLabel,
+                            subtitle = null,
+                            selected = autoSelected,
+                            active = false,
+                            current = false,
+                            onClick = onAuto,
+                        )
+                    }
+                    if (lists.isEmpty() && autoLabel == null) {
+                        Text(
+                            text = emptyText,
+                            color = ImColors.TextDim,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 13.sp,
+                        )
+                    } else if (lists.isNotEmpty()) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(lists, key = { it.id }) { list ->
+                                CachePickerRow(
+                                    title = list.name,
+                                    subtitle = listOfNotNull(
+                                        if (list.channelCount > 0) {
+                                            stringResource(R.string.settings_channel_count, list.channelCount)
+                                        } else {
+                                            null
+                                        },
+                                        sourceKindLabel(list.source),
+                                    ).joinToString(" · "),
+                                    selected = list.id == selectedId,
+                                    active = list.id in activeListIds,
+                                    current = list.id == currentListId,
+                                    onClick = { onSelect(list.id) },
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        PlaylistPillButton(
+                            label = stringResource(R.string.im_playlists_cancel),
+                            onClick = onDismiss,
+                            height = 40.dp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CachePickerRow(
+    title: String,
+    subtitle: String?,
+    selected: Boolean,
+    active: Boolean,
+    current: Boolean,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val highlight = focused || selected
+    val shape = RoundedCornerShape(14.dp)
+    val fg = if (highlight) PlaylistFocusText else ImColors.Text
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (highlight) PlaylistFocusBg else ImColors.Card)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = when {
+                    focused -> PlaylistCyan
+                    selected -> PlaylistCyan
+                    else -> ImColors.Outline.copy(alpha = 0.6f)
+                },
+                shape = shape,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    color = fg,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (active) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.im_list_active),
+                        color = if (highlight) Color.White else PlaylistFocusText,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (highlight) PlaylistFocusText else PlaylistCyan)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+                if (current) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.im_cache_picker_current),
+                        color = fg.copy(alpha = 0.8f),
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = fg.copy(alpha = 0.75f),
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -281,6 +527,10 @@ private fun PlaylistManagerView(
     onDelete: (String) -> Unit,
     onMove: (String, Int) -> Unit,
     onPurge: () -> Unit,
+    onCache: (String) -> Unit,
+    onPickPrimaryCache: () -> Unit,
+    onPickSecondaryCache: (Int) -> Unit,
+    onResetSecondaryCache: () -> Unit,
     onAdd: () -> Unit,
 ) {
     val source = ui.source
@@ -312,34 +562,38 @@ private fun PlaylistManagerView(
                 Column(
                     modifier = Modifier
                         .weight(0.40f)
-                        .fillMaxHeight(),
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         PlaylistBigIcon(iconRes = R.drawable.ic_playlist)
-                        Spacer(Modifier.height(24.dp))
+                        Spacer(Modifier.width(14.dp))
                         Text(
                             text = stringResource(R.string.im_playlist_manager_desc),
                             color = Color(0xE6FFFFFF),
                             fontFamily = FontFamily.SansSerif,
-                            fontSize = 16.sp,
-                            lineHeight = 22.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.widthIn(max = 300.dp),
+                            fontSize = 15.sp,
+                            lineHeight = 20.sp,
+                            modifier = Modifier.weight(1f),
                         )
                     }
-                    PlaylistCacheCard(
+                    PlaylistCachePanel(
                         ui = ui,
                         busy = busy,
                         onPurge = onPurge,
+                        onPickPrimary = onPickPrimaryCache,
+                        onPickSecondary = onPickSecondaryCache,
+                        onResetSecondary = onResetSecondaryCache,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Spacer(Modifier.height(8.dp))
                 }
                 PlaylistPaneDivider(modifier = Modifier.padding(horizontal = 20.dp))
                 ManagerListPane(
@@ -355,10 +609,14 @@ private fun PlaylistManagerView(
                     onDeactivate = onDeactivate,
                     onModify = onModify,
                     onDelete = onDelete,
+                    onCache = onCache,
                     onMove = onMove,
                     onAdd = onAdd,
                     showCacheCard = false,
                     onPurge = onPurge,
+                    onPickPrimaryCache = onPickPrimaryCache,
+                    onPickSecondaryCache = onPickSecondaryCache,
+                    onResetSecondaryCache = onResetSecondaryCache,
                     modifier = Modifier
                         .weight(0.60f)
                         .fillMaxHeight(),
@@ -421,10 +679,14 @@ private fun PlaylistManagerView(
                 onDeactivate = onDeactivate,
                 onModify = onModify,
                 onDelete = onDelete,
+                onCache = onCache,
                 onMove = onMove,
                 onAdd = onAdd,
                 showCacheCard = true,
                 onPurge = onPurge,
+                onPickPrimaryCache = onPickPrimaryCache,
+                onPickSecondaryCache = onPickSecondaryCache,
+                onResetSecondaryCache = onResetSecondaryCache,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 16.dp),
@@ -489,10 +751,14 @@ private fun ManagerListPane(
     onDeactivate: (String) -> Unit,
     onModify: (SavedList) -> Unit,
     onDelete: (String) -> Unit,
+    onCache: (String) -> Unit,
     onMove: (String, Int) -> Unit,
     onAdd: () -> Unit,
     showCacheCard: Boolean,
     onPurge: () -> Unit,
+    onPickPrimaryCache: () -> Unit,
+    onPickSecondaryCache: (Int) -> Unit,
+    onResetSecondaryCache: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val source = ui.source
@@ -581,12 +847,15 @@ private fun ManagerListPane(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 8.dp),
         ) {
-            if (!reordering && showCacheCard && activeSource != null) {
+            if (!reordering && showCacheCard) {
                 item(key = "cache") {
-                    PlaylistCacheCard(
+                    PlaylistCachePanel(
                         ui = ui,
                         busy = busy,
                         onPurge = onPurge,
+                        onPickPrimary = onPickPrimaryCache,
+                        onPickSecondary = onPickSecondaryCache,
+                        onResetSecondary = onResetSecondaryCache,
                     )
                 }
             }
@@ -605,6 +874,7 @@ private fun ManagerListPane(
                         onClick = null,
                         onToggleActive = null,
                         onModify = null,
+                        onCache = null,
                         onDelete = null,
                         busy = busy,
                     )
@@ -664,6 +934,7 @@ private fun ManagerListPane(
                         onClick = { onToggleExpand(list.id) },
                         onToggleActive = if (isActive) ({ onDeactivate(list.id) }) else ({ onActivate(list.id) }),
                         onModify = { onModify(list) },
+                        onCache = { onCache(list.id) },
                         onDelete = { onDelete(list.id) },
                         busy = busy,
                     )
@@ -787,6 +1058,7 @@ private fun PlaylistRow(
     onClick: (() -> Unit)?,
     onToggleActive: (() -> Unit)?,
     onModify: (() -> Unit)?,
+    onCache: (() -> Unit)?,
     onDelete: (() -> Unit)?,
     busy: Boolean,
 ) {
@@ -885,13 +1157,13 @@ private fun PlaylistRow(
                 )
             }
         }
-        if (expanded && (onToggleActive != null || onModify != null || onDelete != null)) {
+        if (expanded && (onToggleActive != null || onModify != null || onCache != null || onDelete != null)) {
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (onToggleActive != null) {
                     PlaylistPillButton(
@@ -899,7 +1171,7 @@ private fun PlaylistRow(
                         onClick = onToggleActive,
                         enabled = !busy,
                         height = 40.dp,
-                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -909,7 +1181,17 @@ private fun PlaylistRow(
                         onClick = onModify,
                         enabled = !busy,
                         height = 40.dp,
-                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (onCache != null) {
+                    PlaylistPillButton(
+                        label = stringResource(R.string.im_cache_action),
+                        onClick = onCache,
+                        enabled = !busy,
+                        height = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 2.dp),
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -919,7 +1201,7 @@ private fun PlaylistRow(
                         onClick = onDelete,
                         enabled = !busy,
                         height = 40.dp,
-                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -1073,10 +1355,135 @@ private fun PlaylistMoveButton(
 }
 
 @Composable
+private fun PlaylistCachePanel(
+    ui: JarvisUiState,
+    busy: Boolean,
+    onPurge: () -> Unit,
+    onPickPrimary: () -> Unit,
+    onPickSecondary: (Int) -> Unit,
+    onResetSecondary: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val settings = ui.settings
+    val manual = settings.secondaryCacheSelectionManual
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PlaylistCacheCard(
+            ui = ui,
+            busy = busy,
+            onPurge = onPurge,
+            onPickPrimary = onPickPrimary,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        for (slot in 0 until 2) {
+            val selectedId = if (manual) {
+                if (slot == 0) settings.secondaryCacheSlot1Id else settings.secondaryCacheSlot2Id
+            } else {
+                ui.secondaryProviderChannels.getOrNull(slot)?.listId.orEmpty()
+            }
+            val selectedList = ui.source.savedLists.firstOrNull { it.id == selectedId }
+            val snapshot = ui.secondaryProviderChannels.firstOrNull { it.listId == selectedId }
+            val title = when {
+                selectedList != null -> selectedList.name
+                selectedId.isNotEmpty() -> selectedId
+                manual -> stringResource(R.string.im_cache_none)
+                else -> stringResource(R.string.im_cache_auto)
+            }
+            val subtitle = when {
+                snapshot != null -> stringResource(
+                    R.string.im_cache_provider_stats,
+                    snapshot.channels.size,
+                    snapshot.channels.count { it.kind == ChannelKind.LIVE },
+                )
+                selectedId.isNotEmpty() -> stringResource(R.string.im_cache_missing)
+                else -> null
+            }
+            PlaylistSecondaryCacheCard(
+                slot = slot + 1,
+                title = title,
+                subtitle = subtitle,
+                busy = busy,
+                onPick = { onPickSecondary(slot) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (manual) {
+            PlaylistPillButton(
+                label = stringResource(R.string.im_cache_reset_auto),
+                onClick = onResetSecondary,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+                height = 36.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistSecondaryCacheCard(
+    slot: Int,
+    title: String,
+    subtitle: String?,
+    busy: Boolean,
+    onPick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(Color(0x24FFFFFF))
+            .border(1.dp, Color(0x59FFFFFF), shape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.im_cache_secondary, slot),
+            color = Color(0xB3FFFFFF),
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 1.sp,
+        )
+        Text(
+            text = title,
+            color = Color.White,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                text = subtitle,
+                color = Color(0xCCFFFFFF),
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        PlaylistPillButton(
+            label = stringResource(R.string.im_cache_select),
+            onClick = onPick,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+            height = 38.dp,
+            contentPadding = PaddingValues(horizontal = 8.dp),
+        )
+    }
+}
+
+@Composable
 private fun PlaylistCacheCard(
     ui: JarvisUiState,
     busy: Boolean,
     onPurge: () -> Unit,
+    onPickPrimary: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val source = ui.source
@@ -1090,6 +1497,7 @@ private fun PlaylistCacheCard(
     val seriesCount = remember(source.channels) {
         source.channels.count { it.kind == ChannelKind.SERIES }
     }
+    val primaryName = source.savedLists.firstOrNull { it.id == ui.activeListId }?.name
     val shape = RoundedCornerShape(20.dp)
 
     Column(
@@ -1102,7 +1510,7 @@ private fun PlaylistCacheCard(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = stringResource(R.string.im_playlists_active_source),
+            text = stringResource(R.string.im_cache_primary),
             color = Color(0xB3FFFFFF),
             fontFamily = FontFamily.SansSerif,
             fontSize = 10.sp,
@@ -1119,7 +1527,7 @@ private fun PlaylistCacheCard(
             )
         } else {
             Text(
-                text = sourceLabel(config),
+                text = primaryName?.takeIf { it.isNotBlank() } ?: sourceLabel(config),
                 color = Color.White,
                 fontFamily = FontFamily.SansSerif,
                 fontSize = 15.sp,
@@ -1160,14 +1568,27 @@ private fun PlaylistCacheCard(
                     modifier = Modifier.weight(1f),
                 )
             }
-            PlaylistPillButton(
-                label = stringResource(R.string.im_purge_cache),
-                onClick = onPurge,
-                enabled = !busy,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                height = 40.dp,
-                contentPadding = PaddingValues(horizontal = 10.dp),
-            )
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PlaylistPillButton(
+                    label = stringResource(R.string.im_cache_select),
+                    onClick = onPickPrimary,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                )
+                PlaylistPillButton(
+                    label = stringResource(R.string.im_purge_cache),
+                    onClick = onPurge,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                    height = 38.dp,
+                    contentPadding = PaddingValues(horizontal = 6.dp),
+                )
+            }
         }
     }
 }

@@ -80,6 +80,9 @@ object SettingsTransferCodec {
         lastEpgRefreshAtMs = 0L,
         parentalLockEnabled = false,
         parentalPinHash = null,
+        secondaryCacheSelectionManual = false,
+        secondaryCacheSlot1Id = "",
+        secondaryCacheSlot2Id = "",
         subtitleTextColor = SubtitleStyleSettings.normalizeColorKey(settings.subtitleTextColor),
         subtitleOutline = settings.subtitleOutline,
         subtitleBackground = settings.subtitleBackground,
@@ -122,6 +125,9 @@ object SettingsTransferCodec {
             lastEpgRefreshAtMs = 0L,
             parentalLockEnabled = false,
             parentalPinHash = null,
+            secondaryCacheSelectionManual = false,
+            secondaryCacheSlot1Id = "",
+            secondaryCacheSlot2Id = "",
         )
     }
 }

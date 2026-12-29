@@ -62,4 +62,6 @@ data class ActiveProviderChannels(
     val providerName: String,
     val channels: List<Channel>,
     val hiddenChannelIds: Set<String> = emptySet(),
+    val hiddenLiveGroups: Set<String> = emptySet(),
+    val favorites: Set<String> = emptySet(),
 )
