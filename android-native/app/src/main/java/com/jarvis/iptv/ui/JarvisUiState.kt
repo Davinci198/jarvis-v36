@@ -47,6 +47,12 @@ data class OmdbUiState(
     val status: OmdbConnectResult? = null,
 )
 
+data class PlaybackFailure(
+    val channelName: String,
+    val reason: String,
+    val timestampMs: Long,
+)
+
 data class JarvisUiState(
     val source: SourceState = SourceState(),
     val draft: DraftState = DraftState(),
@@ -68,4 +74,6 @@ data class JarvisUiState(
     val activeProfileId: String = ProfileManager.DEFAULT_PROFILE_ID,
     val phoneRemote: PhoneRemoteSession? = null,
     val phoneRemoteStarting: Boolean = false,
+    val lastPlaybackError: PlaybackFailure? = null,
+    val playRequestNonce: Long = 0L,
 )

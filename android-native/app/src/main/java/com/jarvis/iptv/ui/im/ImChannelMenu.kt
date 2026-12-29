@@ -64,6 +64,7 @@ enum class ImChannelMenuStage { MENU, CATEGORIES }
 
 private enum class ChannelMenuAction {
     TOGGLE_FAVORITE,
+    ADD_SHORTCUT,
     HIDE,
     REMOVE_FROM_CATEGORY,
     OPEN_CATEGORIES,
@@ -87,6 +88,7 @@ internal fun ImChannelMenuDialog(
     stage: ImChannelMenuStage,
     onStageChange: (ImChannelMenuStage) -> Unit,
     onToggleFavorite: () -> Unit,
+    onAddShortcut: () -> Unit,
     onHide: () -> Unit,
     onToggleCategory: (String) -> Unit,
     onCreateCategory: () -> Unit,
@@ -104,6 +106,7 @@ internal fun ImChannelMenuDialog(
     val favoriteLabel = stringResource(
         if (isFavorite) R.string.im_remove_from_favorites else R.string.im_add_to_favorites,
     )
+    val addShortcutLabel = stringResource(R.string.im_channel_add_shortcut)
     val hideLabel = stringResource(R.string.im_channel_hide)
     val removeFromCategoryLabel = stringResource(R.string.im_channel_remove_category)
     val categoriesLabel = stringResource(R.string.im_channel_categories)
@@ -124,6 +127,11 @@ internal fun ImChannelMenuDialog(
                     iconRes = R.drawable.ic_close_menu,
                 )
             }
+            list += ChannelMenuRow(
+                action = ChannelMenuAction.ADD_SHORTCUT,
+                label = addShortcutLabel,
+                iconRes = R.drawable.ic_live_tv,
+            )
             if (target.categoryId != null) {
                 list += ChannelMenuRow(
                     action = ChannelMenuAction.REMOVE_FROM_CATEGORY,
@@ -196,6 +204,7 @@ internal fun ImChannelMenuDialog(
     fun runAction(row: ChannelMenuRow) {
         when (row.action) {
             ChannelMenuAction.TOGGLE_FAVORITE -> onToggleFavorite()
+            ChannelMenuAction.ADD_SHORTCUT -> onAddShortcut()
             ChannelMenuAction.HIDE -> onHide()
             ChannelMenuAction.REMOVE_FROM_CATEGORY -> onRemoveFromCategory()
             ChannelMenuAction.OPEN_CATEGORIES -> onStageChange(ImChannelMenuStage.CATEGORIES)

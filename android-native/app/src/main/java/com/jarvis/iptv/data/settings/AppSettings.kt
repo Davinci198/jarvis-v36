@@ -85,6 +85,7 @@ data class AppSettings(
     val parentalLockEnabled: Boolean = false,
     val parentalPinHash: String? = null,
     val reminders: List<EpgReminder> = emptyList(),
+    val autoSwitchOnReminder: Boolean = false,
     val groupSelections: Map<String, GroupSelection> = emptyMap(),
     val lastPlaylistRefreshByList: Map<String, Long> = emptyMap(),
     val lastEpgRefreshBySource: Map<String, Long> = emptyMap(),

@@ -1012,6 +1012,7 @@ private fun PlayerContent(
                     )
                 } else {
                     playbackError = errorText
+                    viewModel.reportPlaybackFailure(channel, errorText)
                 }
             }
         }

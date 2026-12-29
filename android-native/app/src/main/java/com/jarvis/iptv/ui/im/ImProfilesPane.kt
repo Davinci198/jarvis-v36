@@ -32,6 +32,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -39,6 +41,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.profiles.AppProfile
 import com.jarvis.iptv.data.profiles.ProfileManager
+import com.jarvis.iptv.data.settings.ParentalControl
 import com.jarvis.iptv.ui.JarvisUiState
 import com.jarvis.iptv.ui.JarvisViewModel
 
@@ -58,6 +61,7 @@ internal fun ImProfilesPane(
         ?: ProfileManager.defaultProfile()
     var nameDialog by remember { mutableStateOf<ProfileNameDialogState?>(null) }
     var deleteTarget by remember { mutableStateOf<AppProfile?>(null) }
+    var pinRequest by remember { mutableStateOf<ProfilePinRequest?>(null) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -107,6 +111,25 @@ internal fun ImProfilesPane(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 ImNativeButton(
+                    label = stringResource(
+                        if (activeProfile.pinHash != null) {
+                            R.string.im_profiles_remove_pin
+                        } else {
+                            R.string.im_profiles_set_pin
+                        },
+                    ),
+                    onClick = {
+                        pinRequest = if (activeProfile.pinHash != null) {
+                            ProfilePinRequest.RemovePin(activeProfile)
+                        } else {
+                            ProfilePinRequest.SetPin(activeProfile)
+                        }
+                    },
+                    height = 42.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                ImNativeButton(
                     label = stringResource(R.string.im_profiles_delete),
                     onClick = { deleteTarget = activeProfile },
                     enabled = activeProfile.id != ProfileManager.DEFAULT_PROFILE_ID,
@@ -118,14 +141,21 @@ internal fun ImProfilesPane(
         }
         items(profiles, key = { "profile_${it.id}" }) { profile ->
             val active = profile.id == ui.activeProfileId
+            val lock = if (profile.pinHash != null) " 🔒" else ""
             ImNativeButton(
                 label = if (active) {
-                    "${profileLabel(profile)}  ✓"
+                    "${profileLabel(profile)}$lock  ✓"
                 } else {
-                    profileLabel(profile)
+                    "${profileLabel(profile)}$lock"
                 },
                 onClick = {
-                    if (!active) viewModel.switchProfile(profile.id)
+                    if (!active) {
+                        if (profile.pinHash != null) {
+                            pinRequest = ProfilePinRequest.SwitchProfile(profile)
+                        } else {
+                            viewModel.switchProfileWithPin(profile.id, "")
+                        }
+                    }
                 },
                 selected = active,
                 height = 48.dp,
@@ -161,6 +191,60 @@ internal fun ImProfilesPane(
             onDismiss = { deleteTarget = null },
         )
     }
+
+    when (val request = pinRequest) {
+        is ProfilePinRequest.SetPin -> ProfilePinDialog(
+            title = stringResource(R.string.im_profiles_set_pin_title),
+            hint = stringResource(R.string.im_profiles_set_pin_hint, profileLabel(request.profile)),
+            confirmLabel = stringResource(R.string.im_profiles_save),
+            errorMessage = stringResource(R.string.im_profiles_pin_invalid),
+            onPin = { pin ->
+                val saved = viewModel.setProfilePin(request.profile.id, pin)
+                if (saved) pinRequest = null
+                saved
+            },
+            onDismiss = { pinRequest = null },
+        )
+
+        is ProfilePinRequest.RemovePin -> ProfilePinDialog(
+            title = stringResource(R.string.im_profiles_remove_pin_title),
+            hint = stringResource(R.string.im_profiles_remove_pin_hint, profileLabel(request.profile)),
+            confirmLabel = stringResource(R.string.im_profiles_remove_pin_confirm),
+            errorMessage = stringResource(R.string.im_profiles_pin_wrong),
+            onPin = { pin ->
+                val verified = viewModel.verifyProfilePin(request.profile.id, pin)
+                if (verified) {
+                    val cleared = viewModel.setProfilePin(request.profile.id, null)
+                    if (cleared) pinRequest = null
+                    cleared
+                } else {
+                    false
+                }
+            },
+            onDismiss = { pinRequest = null },
+        )
+
+        is ProfilePinRequest.SwitchProfile -> ProfilePinDialog(
+            title = stringResource(R.string.im_profiles_pin_title),
+            hint = stringResource(R.string.im_profiles_pin_enter_hint, profileLabel(request.profile)),
+            confirmLabel = stringResource(R.string.im_profiles_pin_continue),
+            errorMessage = stringResource(R.string.im_profiles_pin_wrong),
+            onPin = { pin ->
+                val switched = viewModel.switchProfileWithPin(request.profile.id, pin)
+                if (switched) pinRequest = null
+                switched
+            },
+            onDismiss = { pinRequest = null },
+        )
+
+        null -> Unit
+    }
+}
+
+private sealed interface ProfilePinRequest {
+    data class SetPin(val profile: AppProfile) : ProfilePinRequest
+    data class RemovePin(val profile: AppProfile) : ProfilePinRequest
+    data class SwitchProfile(val profile: AppProfile) : ProfilePinRequest
 }
 
 private data class ProfileNameDialogState(
@@ -318,6 +402,116 @@ private fun DeleteProfileDialog(
                         label = stringResource(R.string.im_profiles_delete),
                         onClick = onConfirm,
                         primary = true,
+                        height = 42.dp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ImNativeButton(
+                        label = stringResource(R.string.im_profiles_cancel),
+                        onClick = onDismiss,
+                        height = 42.dp,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfilePinDialog(
+    title: String,
+    hint: String,
+    confirmLabel: String,
+    errorMessage: String,
+    onPin: (String) -> Boolean,
+    onDismiss: () -> Unit,
+) {
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val fieldFocus = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { fieldFocus.requestFocus() }
+    }
+
+    fun submit() {
+        if (pin.length != ParentalControl.PIN_LENGTH) return
+        if (!onPin(pin)) {
+            error = errorMessage
+            pin = ""
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ImColors.Scrim)
+                .imTap(onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 440.dp)
+                    .fillMaxWidth(0.92f)
+                    .clip(RoundedCornerShape(ImDimens.CardRadius))
+                    .background(ImColors.Menu)
+                    .border(1.dp, ImColors.Outline, RoundedCornerShape(ImDimens.CardRadius))
+                    .imTap { }
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = ImColors.Text,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = hint,
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                )
+                ImTextField(
+                    value = pin,
+                    onValueChange = { raw ->
+                        pin = raw.filter { it.isDigit() }.take(ParentalControl.PIN_LENGTH)
+                        if (error != null) error = null
+                    },
+                    placeholder = stringResource(R.string.im_profiles_pin_placeholder),
+                    modifier = Modifier.focusRequester(fieldFocus),
+                    isError = error != null,
+                    keyboardType = KeyboardType.Number,
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        color = ImColors.Danger,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ImNativeButton(
+                        label = confirmLabel,
+                        onClick = { submit() },
+                        primary = true,
+                        enabled = pin.length == ParentalControl.PIN_LENGTH,
                         height = 42.dp,
                         modifier = Modifier.weight(1f),
                     )

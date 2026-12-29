@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jarvis.iptv.data.epg.EpgReminderScheduler
 import com.jarvis.iptv.data.remote.PhoneRemoteAction
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.im.ImApp
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
         }
         val viewModel = ViewModelProvider(this, factory)[JarvisViewModel::class.java]
         attachedViewModel = viewModel
+        handleLaunchIntent(intent, viewModel)
         val audioManager = getSystemService(AudioManager::class.java)
         viewModel.setPhoneRemoteHandler { action ->
             runOnUiThread { handlePhoneRemoteAction(action, audioManager) }
@@ -80,6 +82,37 @@ class MainActivity : ComponentActivity() {
             }
         }
         JarvisLog.i("APP MainActivity content set")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val viewModel = attachedViewModel
+        if (viewModel != null) {
+            handleLaunchIntent(intent, viewModel)
+        }
+    }
+
+    private fun handleLaunchIntent(intent: Intent?, viewModel: JarvisViewModel) {
+        if (intent == null) return
+        when (intent.action) {
+            EpgReminderScheduler.ACTION_OPEN_REMINDER -> {
+                val channelId = intent.getStringExtra(EpgReminderScheduler.EXTRA_CHANNEL_ID)
+                val listId = intent.getStringExtra(EpgReminderScheduler.EXTRA_LIST_ID)
+                if (!channelId.isNullOrBlank()) {
+                    JarvisLog.i("APP open reminder channel id=$channelId list=${listId ?: "-"}")
+                    viewModel.openReminderChannel(channelId, listId)
+                }
+            }
+
+            Intent.ACTION_VIEW -> {
+                val data = intent.dataString
+                if (!data.isNullOrBlank()) {
+                    JarvisLog.i("APP deep link received")
+                    viewModel.openDeepLink(data)
+                }
+            }
+        }
     }
 
     override fun onStart() {

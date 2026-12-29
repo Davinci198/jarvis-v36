@@ -3,6 +3,7 @@ package com.jarvis.iptv.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jarvis.iptv.data.backup.BackupCodec
+import com.jarvis.iptv.data.deeplink.JarvisDeepLink
 import com.jarvis.iptv.data.epg.EpgController
 import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.epg.EpgState
@@ -84,6 +85,10 @@ class JarvisViewModel(
     private var providerChannelsJob: Job? = null
     private var providerChannelsRefreshPending = false
     private var pendingSilentRefresh = false
+    private data class PendingChannelOpen(val channelId: String, val listId: String?)
+    private var pendingChannelOpen: PendingChannelOpen? = null
+    private var channelOpenInFlight = false
+    private val channelOpenMutex = Mutex()
     private var submitInFlight = false
     private var rawProviderChannels: List<ActiveProviderChannels> = emptyList()
     private val providerSwitchMutex = Mutex()
@@ -126,6 +131,9 @@ class JarvisViewModel(
                     sourceState.channels,
                     _ui.value.settings.epgChannelMap,
                 )
+                if (sourceState.hydrated) {
+                    tryProcessPendingChannelOpen()
+                }
             }
         }
         val epgController = epg
@@ -154,6 +162,7 @@ class JarvisViewModel(
             restoreDraft()
             migrateSettingsForCurrentProvider()
             maybeAutoRefresh()
+            tryProcessPendingChannelOpen()
             JarvisLog.i(
                 "UI init ready formReady=${_ui.value.draft.formReady} " +
                     "channels=${_ui.value.source.channels.size} favorites=${_ui.value.source.favorites.size}"
@@ -866,6 +875,37 @@ class JarvisViewModel(
         applyProfileChange(manager)
     }
 
+    fun verifyProfilePin(profileId: String, pin: String): Boolean =
+        profiles?.verifyPin(profileId, pin) == true
+
+    /** Switches profiles only after verifying the target profile PIN when one is set. */
+    fun switchProfileWithPin(profileId: String, pin: String): Boolean {
+        val manager = profiles ?: return false
+        if (manager.profiles().none { it.id == profileId }) return false
+        if (manager.isProtected(profileId) && !manager.verifyPin(profileId, pin)) return false
+        if (manager.activeProfileId() == profileId) return true
+        if (!manager.switchTo(profileId)) return false
+        applyProfileChange(manager)
+        return true
+    }
+
+    fun setProfilePin(profileId: String, pin: String?): Boolean {
+        val manager = profiles ?: return false
+        val updated = manager.setPin(profileId, pin)
+        if (!updated) return false
+        val cleared = pin.isNullOrBlank()
+        _ui.update { it.copy(profiles = manager.profiles()) }
+        JarvisLog.i("UI profile pin ${if (cleared) "cleared" else "set"} id=$profileId")
+        showToast(
+            if (cleared) {
+                AppMessages.t("Profile PIN removed.", "PIN-ul profilului a fost eliminat.")
+            } else {
+                AppMessages.t("Profile PIN set.", "PIN-ul profilului a fost setat.")
+            },
+        )
+        return true
+    }
+
     fun addProfile(name: String) {
         val manager = profiles ?: return
         manager.addProfile(name).onSuccess { profile ->
@@ -1082,6 +1122,82 @@ class JarvisViewModel(
             )
         }
         repo.recordWatch(channel)
+    }
+
+    fun reportPlaybackFailure(channel: Channel, reason: String) {
+        val text = reason.trim()
+        if (text.isEmpty()) return
+        val failure = PlaybackFailure(
+            channelName = channel.name.take(120),
+            reason = text.replace('\n', ' ').take(300),
+            timestampMs = System.currentTimeMillis(),
+        )
+        _ui.update { state ->
+            state.copy(lastPlaybackError = failure)
+        }
+        JarvisLog.w("UI playback failure channel=${channel.id} reason=${text.take(120)}")
+    }
+
+    /** Handles `jarvis://watch?channel=...&list=...` deep links (cold and warm start). */
+    fun openDeepLink(raw: String?) {
+        val request = JarvisDeepLink.parse(raw)
+        if (request == null) {
+            JarvisLog.w("UI deep link ignored")
+            return
+        }
+        requestOpenChannel(request.channelId, request.listId)
+    }
+
+    /** Handles reminder notification taps and auto-switch broadcasts. */
+    fun openReminderChannel(channelId: String, listId: String?) {
+        requestOpenChannel(channelId, listId)
+    }
+
+    private fun requestOpenChannel(channelId: String, listId: String?) {
+        val wanted = channelId.trim()
+        if (wanted.isEmpty()) return
+        pendingChannelOpen = PendingChannelOpen(wanted, listId?.trim()?.takeIf { it.isNotEmpty() })
+        tryProcessPendingChannelOpen()
+    }
+
+    private fun bumpPlayRequest() {
+        _ui.update { state ->
+            val next = maxOf(System.currentTimeMillis(), state.playRequestNonce + 1L)
+            state.copy(playRequestNonce = next)
+        }
+    }
+
+    private fun tryProcessPendingChannelOpen() {
+        if (!_ui.value.source.hydrated) return
+        val request = pendingChannelOpen ?: return
+        if (channelOpenInFlight) return
+        pendingChannelOpen = null
+        channelOpenInFlight = true
+        viewModelScope.launch {
+            try {
+                channelOpenMutex.withLock {
+                    val resolved = repo.findChannel(request.channelId, request.listId)
+                    if (resolved != null) {
+                        JarvisLog.i("UI openChannel resolved id=${resolved.channel.id} list=${resolved.listId}")
+                        playChannel(resolved.channel)
+                        bumpPlayRequest()
+                    } else {
+                        JarvisLog.w("UI openChannel not found id=${request.channelId}")
+                        showToast(
+                            AppMessages.t(
+                                "Channel not found.",
+                                "Canalul nu a fost găsit.",
+                            ),
+                        )
+                    }
+                }
+            } finally {
+                channelOpenInFlight = false
+                if (pendingChannelOpen != null && _ui.value.source.hydrated) {
+                    tryProcessPendingChannelOpen()
+                }
+            }
+        }
     }
 
     suspend fun createCategory(name: String, initialRef: ChannelRef? = null): Result<Unit> {
