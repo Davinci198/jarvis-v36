@@ -40,7 +40,7 @@
     <string name="settings_mac_invalid">MAC invalid (format AA:BB:CC:DD:EE:FF)</string>
     <string name="settings_m3u_mac_hint">M3U din URL se încarcă direct în aplicație. Completează MAC-ul doar dacă linkul e „M3U cu MAC” (portal/MAG); altfel lasă gol.</string>
     <string name="settings_m3u_epg_url_label">URL EPG (OPȚIONAL)</string>
-    <string name="settings_m3u_epg_hint">Link XMLTV/EPG opțional pentru listele M3U (URL sau fișier local) care nu declară url-tvg în header.</string>
+    <string name="settings_m3u_epg_hint">Suprascriere opțională. Dacă e gol, aplicația detectează EPG automat (header url-tvg, Xtream xmltv.php sau endpointuri comune).</string>
     <string name="settings_epg_url_invalid">URL EPG invalid (trebuie să înceapă cu http:// sau https://)</string>
     <string name="settings_load_url">ÎNCARCĂ URL</string>
     <string name="settings_select_local_m3u">SELECTEAZĂ FIȘIER .M3U LOCAL</string>

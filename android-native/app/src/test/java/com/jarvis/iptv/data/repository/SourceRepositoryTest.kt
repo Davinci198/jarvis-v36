@@ -1072,6 +1072,51 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun loadM3uUrlStoresAutoXtreamEpgUrls() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply {
+            content = """
+                #EXTINF:-1 tvg-id="one",One
+                http://stream.test/live/u/p/1.ts
+            """.trimIndent()
+        }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+
+        val result = repo.loadM3uUrl(
+            "http://portal.test/get.php?username=u&password=p&type=m3u_plus",
+            null,
+            listName = "Auto EPG",
+        )
+
+        assertTrue(result.isSuccess)
+        val source = repo.state.value.source as SourceConfig.M3uUrl
+        assertEquals(
+            listOf(
+                "http://portal.test/xmltv.php?username=u&password=p",
+                "http://stream.test/xmltv.php?username=u&password=p",
+            ),
+            source.epgUrls,
+        )
+    }
+
+    @Test
+    fun loadM3uRawStoresAutoXtreamEpgUrlsFromChannels() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val content = """
+            #EXTINF:-1 tvg-id="one",One
+            http://stream.test/live/u/p/1.ts
+        """.trimIndent()
+
+        assertTrue(repo.loadM3uRaw(content, listName = "Local auto").isSuccess)
+        val source = repo.state.value.source as SourceConfig.M3uFile
+        assertEquals(
+            listOf("http://stream.test/xmltv.php?username=u&password=p"),
+            source.epgUrls,
+        )
+    }
+
+    @Test
     fun loadM3uRawRejectsInvalidContent() = runTest {
         val storage = FakeStorage()
         val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)

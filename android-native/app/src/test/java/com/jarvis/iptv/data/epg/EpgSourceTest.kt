@@ -67,6 +67,94 @@ class EpgSourceTest {
     }
 
     @Test
+    fun m3uHeaderParsesUnquotedEpgUrls() {
+        assertEquals(
+            listOf("http://epg.test/unquoted.xml"),
+            M3uEpgHeader.parse("#EXTM3U url-tvg=http://epg.test/unquoted.xml"),
+        )
+        assertEquals(
+            listOf("http://epg.test/a.xml", "https://epg.test/b.xml"),
+            M3uEpgHeader.parse("#EXTM3U x-tvg-url=http://epg.test/a.xml tvg-url='https://epg.test/b.xml'"),
+        )
+    }
+
+    @Test
+    fun m3uDiscoveryDerivesXtreamXmltvFromGetPhpUrl() {
+        assertEquals(
+            "http://portal.test:8080/xmltv.php?username=user%20name&password=p%26ss",
+            M3uEpgDiscovery.xtreamFromPlaylistUrl(
+                "http://portal.test:8080/get.php?username=user%20name&password=p%26ss&type=m3u_plus",
+            ),
+        )
+        assertEquals(
+            "http://portal.test/iptv/xmltv.php?username=u&password=p",
+            M3uEpgDiscovery.xtreamFromPlaylistUrl("http://portal.test/iptv/get.php?username=u&password=p"),
+        )
+        assertNull(M3uEpgDiscovery.xtreamFromPlaylistUrl("http://portal.test/list.m3u?username=u&password=p"))
+        assertNull(M3uEpgDiscovery.xtreamFromPlaylistUrl("http://portal.test/get.php?username=u"))
+    }
+
+    @Test
+    fun m3uDiscoveryDerivesXtreamXmltvFromChannelUrls() {
+        assertEquals(
+            "http://stream.test:8080/xmltv.php?username=us%20er&password=p%2Fss",
+            M3uEpgDiscovery.xtreamFromChannelUrls(
+                sequenceOf(
+                    "https://cdn.test/logo.png",
+                    "http://stream.test:8080/live/us%20er/p%2Fss/123.ts",
+                ),
+            ),
+        )
+        assertEquals(
+            "http://stream.test/iptv/xmltv.php?username=u&password=p",
+            M3uEpgDiscovery.xtreamFromChannelUrls(
+                sequenceOf("http://stream.test/iptv/series/u/p/55.mp4"),
+            ),
+        )
+        assertNull(
+            M3uEpgDiscovery.xtreamFromChannelUrls(
+                sequenceOf("http://stream.test/other/u/p/123.ts"),
+            ),
+        )
+    }
+
+    @Test
+    fun m3uDiscoveryCombinesEmbeddedAndXtreamAndProbesOnlyWhenEmpty() {
+        assertEquals(
+            listOf(
+                "https://header.test/a.xml",
+                "http://portal.test/xmltv.php?username=u&password=p",
+                "http://stream.test/xmltv.php?username=u2&password=p2",
+            ),
+            M3uEpgDiscovery.discover(
+                playlistUrl = "http://portal.test/get.php?username=u&password=p",
+                channelUrls = listOf("http://stream.test/live/u2/p2/1.ts"),
+                embedded = listOf("https://header.test/a.xml"),
+            ),
+        )
+        assertEquals(
+            listOf(
+                "http://probe.test/iptv/epg.xml",
+                "http://probe.test/iptv/xmltv.xml",
+                "http://probe.test/iptv/epg.xml.gz",
+            ),
+            M3uEpgDiscovery.discover(
+                playlistUrl = "http://probe.test/iptv/list.m3u",
+                channelUrls = emptyList(),
+                embedded = emptyList(),
+            ),
+        )
+        assertEquals(
+            listOf("http://header.test/a.xml"),
+            M3uEpgDiscovery.discover(
+                playlistUrl = "http://probe.test/list.m3u",
+                channelUrls = emptyList(),
+                embedded = listOf("http://header.test/a.xml"),
+            ),
+        )
+    }
+
+    @Test
     fun normalizeTvgIdAndStalkerRawId() {
         assertEquals("pro.ro", EpgSourceUrls.normalizeTvgId("  Pro.RO "))
         assertNull(EpgSourceUrls.normalizeTvgId(""))

@@ -304,22 +304,42 @@ class EpgController(
         try {
             val urls = when (val source = current.source) {
                 is SourceConfig.M3uUrl -> {
-                    val headerUrls = try {
-                        remote.fetchPlaylistEpgUrls(source.url, source.mac)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        JarvisLog.w("EPG playlist header failed type=${error.javaClass.simpleName}")
-                        emptyList()
+                    val autoUrls = if (source.epgUrls.isNotEmpty()) {
+                        source.epgUrls
+                    } else {
+                        val headerUrls = try {
+                            remote.fetchPlaylistEpgUrls(source.url, source.mac)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            JarvisLog.w("EPG playlist header failed type=${error.javaClass.simpleName}")
+                            emptyList()
+                        }
+                        M3uEpgDiscovery.discover(
+                            playlistUrl = source.url,
+                            channelUrls = current.liveChannels.map { it.url },
+                            embedded = headerUrls,
+                        )
                     }
-                    EpgSourceUrls.combineEpgUrls(source.epgUrl, headerUrls)
+                    EpgSourceUrls.combineEpgUrls(source.epgUrl, autoUrls)
                 }
 
                 is SourceConfig.Xtream -> listOf(
                     EpgSourceUrls.xtreamXmltvUrl(source.host, source.username, source.password)
                 )
 
-                is SourceConfig.M3uFile -> EpgSourceUrls.combineEpgUrls(null, source.epgUrls)
+                is SourceConfig.M3uFile -> {
+                    val autoUrls = if (source.epgUrls.isNotEmpty()) {
+                        source.epgUrls
+                    } else {
+                        M3uEpgDiscovery.discover(
+                            playlistUrl = null,
+                            channelUrls = current.liveChannels.map { it.url },
+                            embedded = emptyList(),
+                        )
+                    }
+                    EpgSourceUrls.combineEpgUrls(null, autoUrls)
+                }
                 is SourceConfig.Stalker -> emptyList()
             }
             if (urls.isEmpty()) {
@@ -655,7 +675,7 @@ class EpgController(
         synchronized(lock) { active?.sourceId == sourceId && generation == gen }
 
     companion object {
-        private const val MAX_XMLTV_URLS = 2
+        private const val MAX_XMLTV_URLS = 6
         private const val MAX_STALKER_ATTEMPTS = 2
         private const val BULK_EPG_DETECT_CHANNELS = 1000
         private const val BULK_REFRESH_MS = 12L * 60L * 60L * 1000L

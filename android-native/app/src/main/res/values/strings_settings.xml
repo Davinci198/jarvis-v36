@@ -40,7 +40,7 @@
     <string name="settings_mac_invalid">Invalid MAC (format AA:BB:CC:DD:EE:FF)</string>
     <string name="settings_m3u_mac_hint">M3U from URL loads directly into the app. Fill in the MAC only if the link is “M3U with MAC” (portal/MAG); otherwise leave it empty.</string>
     <string name="settings_m3u_epg_url_label">EPG URL (OPTIONAL)</string>
-    <string name="settings_m3u_epg_hint">Optional XMLTV/EPG link for M3U lists (URL or local file) that do not declare url-tvg in the header.</string>
+    <string name="settings_m3u_epg_hint">Optional override. If left empty, the app detects EPG automatically (url-tvg header, Xtream xmltv.php or common endpoints).</string>
     <string name="settings_epg_url_invalid">Invalid EPG URL (must start with http:// or https://)</string>
     <string name="settings_load_url">LOAD URL</string>
     <string name="settings_select_local_m3u">SELECT LOCAL .M3U FILE</string>

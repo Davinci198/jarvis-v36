@@ -7,11 +7,13 @@ import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.data.remote.encodeUriComponent
 import com.jarvis.iptv.data.remote.magHeadersFor
 import com.jarvis.iptv.util.JarvisLog
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -118,7 +120,17 @@ class EpgClient(
             if (!resp.isSuccessful) throw IOException("EPG HTTP ${resp.code}")
             val body = resp.body ?: throw IOException("EPG response empty")
             val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
-            val limited = LimitedInputStream(body.byteStream(), MAX_XMLTV_BYTES)
+            val buffered = BufferedInputStream(body.byteStream())
+            buffered.mark(4)
+            val first = buffered.read()
+            val second = buffered.read()
+            buffered.reset()
+            val xmlStream: InputStream = if (first == 0x1f && second == 0x8b) {
+                GZIPInputStream(buffered)
+            } else {
+                buffered
+            }
+            val limited = LimitedInputStream(xmlStream, MAX_XMLTV_BYTES)
             InputStreamReader(limited, charset).use { reader ->
                 val parsed = XmltvParser.parse(
                     reader = reader,
