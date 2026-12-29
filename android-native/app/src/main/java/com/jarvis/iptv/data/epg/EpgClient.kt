@@ -42,6 +42,7 @@ interface EpgRemote {
         nowMs: Long,
         windowMs: Long = XmltvParser.DEFAULT_WINDOW_MS,
         maxPerChannel: Int = XmltvParser.DEFAULT_MAX_PER_CHANNEL,
+        wantedChannelNames: Set<String> = emptySet(),
     ): Map<String, List<EpgProgram>>
 
     suspend fun fetchStalkerShortEpg(
@@ -113,8 +114,12 @@ class EpgClient(
         nowMs: Long,
         windowMs: Long,
         maxPerChannel: Int,
+        wantedChannelNames: Set<String>,
     ): Map<String, List<EpgProgram>> = withContext(Dispatchers.IO) {
-        JarvisLog.i("EPG xmltv fetch url=${UrlSafety.maskUrl(url)} wanted=${wantedTvgIds.size}")
+        JarvisLog.i(
+            "EPG xmltv fetch url=${UrlSafety.maskUrl(url)} wanted=${wantedTvgIds.size} " +
+                "names=${wantedChannelNames.size}",
+        )
         val response = execute(url, headers)
         response.use { resp ->
             if (!resp.isSuccessful) throw IOException("EPG HTTP ${resp.code}")
@@ -139,6 +144,7 @@ class EpgClient(
                         nowMs = nowMs,
                         windowMs = windowMs,
                         maxPerChannel = maxPerChannel,
+                        wantedChannelNames = wantedChannelNames,
                     ),
                 )
                 JarvisLog.i(
@@ -454,7 +460,7 @@ class EpgClient(
         private const val MAX_XMLTV_BYTES = 64L * 1024 * 1024
         private const val PORTAL_MAX_BYTES = 2 * 1024 * 1024
         private const val BULK_EPG_MAX_BYTES = 64L * 1024 * 1024
-        private const val BULK_MAX_PROGRAMS = 24
+        private const val BULK_MAX_PROGRAMS = 120
         private const val MAX_REDIRECTS = 5
         private val BULK_JSON = Json {
             ignoreUnknownKeys = true

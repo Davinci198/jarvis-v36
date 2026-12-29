@@ -30,7 +30,11 @@ class EpgController(
         val source: SourceConfig,
         val channelsRef: List<Channel>,
         val liveChannels: List<Channel>,
-        val wantedTvgIds: Set<String>,
+        val overrides: Map<String, String> = emptyMap(),
+        val channelTvgIds: Map<String, String> = emptyMap(),
+        val channelNameKeys: Map<String, String> = emptyMap(),
+        val wantedTvgIds: Set<String> = emptySet(),
+        val wantedChannelNames: Set<String> = emptySet(),
     )
 
     private val _state = MutableStateFlow(EpgState())
@@ -56,15 +60,36 @@ class EpgController(
     private var lastStalkerRequestChannelId: String? = null
     private var lastStalkerRequestAtMs: Long = Long.MIN_VALUE
 
-    fun prepare(source: SourceConfig?, channels: List<Channel>) {
+    fun prepare(
+        source: SourceConfig?,
+        channels: List<Channel>,
+        epgOverrides: Map<String, String> = emptyMap(),
+    ) {
         val newActive = source?.let { src ->
             val live = channels.filter { it.kind == ChannelKind.LIVE }
+            val explicitOverrides = LinkedHashMap<String, String>()
+            val channelTvgIds = LinkedHashMap<String, String>()
+            val channelNameKeys = LinkedHashMap<String, String>()
+            for (channel in live) {
+                val override = EpgSourceUrls.normalizeTvgId(
+                    epgOverrides[EpgSourceUrls.epgMapKey(src.sourceId, channel.id)],
+                )
+                if (override != null) explicitOverrides[channel.id] = override
+                val explicit = override ?: EpgSourceUrls.normalizeTvgId(channel.tvgId)
+                if (explicit != null) channelTvgIds[channel.id] = explicit
+                val nameKey = EpgSourceUrls.normalizeChannelName(channel.name)
+                if (nameKey.isNotEmpty()) channelNameKeys[channel.id] = nameKey
+            }
             Active(
                 sourceId = src.sourceId,
                 source = src,
                 channelsRef = channels,
                 liveChannels = live,
-                wantedTvgIds = live.mapNotNull { EpgSourceUrls.normalizeTvgId(it.tvgId) }.toSet(),
+                overrides = explicitOverrides,
+                channelTvgIds = channelTvgIds,
+                channelNameKeys = channelNameKeys,
+                wantedTvgIds = channelTvgIds.values.toSet(),
+                wantedChannelNames = channelNameKeys.values.toSet(),
             )
         }
         val current: Active?
@@ -75,7 +100,8 @@ class EpgController(
             if (old != null && newActive != null &&
                 old.sourceId == newActive.sourceId &&
                 old.source == newActive.source &&
-                old.channelsRef === newActive.channelsRef
+                old.channelsRef === newActive.channelsRef &&
+                old.overrides == newActive.overrides
             ) {
                 return
             }
@@ -129,7 +155,8 @@ class EpgController(
             }
             JarvisLog.i(
                 "EPG prepare source=${current.source.javaClass.simpleName} " +
-                    "live=${current.liveChannels.size} tvgIds=${current.wantedTvgIds.size}"
+                    "live=${current.liveChannels.size} tvgIds=${current.wantedTvgIds.size} " +
+                    "nameKeys=${current.wantedChannelNames.size} overrides=${current.overrides.size}"
             )
         } else {
             JarvisLog.i("EPG prepare source=none")
@@ -347,7 +374,7 @@ class EpgController(
                 JarvisLog.i("EPG unavailable reason=no-url")
                 return
             }
-            if (current.wantedTvgIds.isEmpty()) {
+            if (current.wantedTvgIds.isEmpty() && current.wantedChannelNames.isEmpty()) {
                 markStatus(current.sourceId, EpgStatus.UNAVAILABLE)
                 JarvisLog.i("EPG unavailable reason=no-tvg-ids")
                 return
@@ -365,15 +392,21 @@ class EpgController(
                         nowMs = now,
                         windowMs = XmltvParser.DEFAULT_WINDOW_MS,
                         maxPerChannel = XmltvParser.DEFAULT_MAX_PER_CHANNEL,
+                        wantedChannelNames = current.wantedChannelNames,
                     )
-                    for ((tvgId, programs) in parsed) {
-                        val combined = (merged[tvgId].orEmpty() + programs)
+                    for ((lookupKey, programs) in parsed) {
+                        val combined = (merged[lookupKey].orEmpty() + programs)
                             .distinctBy { it.startMs to it.title }
                             .sortedBy { it.startMs }
                             .take(XmltvParser.DEFAULT_MAX_PER_CHANNEL)
-                        if (combined.isNotEmpty()) merged[tvgId] = combined
+                        if (combined.isNotEmpty()) merged[lookupKey] = combined
                     }
-                    if (merged.keys.containsAll(current.wantedTvgIds)) break
+                    val covered = if (current.wantedTvgIds.isNotEmpty()) {
+                        merged.keys.containsAll(current.wantedTvgIds)
+                    } else {
+                        current.wantedChannelNames.any { EpgSourceUrls.nameLookupKey(it) in merged }
+                    }
+                    if (covered) break
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -388,8 +421,12 @@ class EpgController(
             }
             val channelPrograms = LinkedHashMap<String, List<EpgProgram>>()
             for (channel in current.liveChannels) {
-                val tvgId = EpgSourceUrls.normalizeTvgId(channel.tvgId) ?: continue
-                val programs = merged[tvgId] ?: continue
+                val explicitId = current.channelTvgIds[channel.id]
+                val explicitPrograms = explicitId?.let { merged[it] }.orEmpty()
+                val namePrograms = current.channelNameKeys[channel.id]
+                    ?.let { merged[EpgSourceUrls.nameLookupKey(it)] }
+                    .orEmpty()
+                val programs = if (explicitPrograms.isNotEmpty()) explicitPrograms else namePrograms
                 if (programs.isNotEmpty()) channelPrograms[channel.id] = programs
             }
             if (!isCurrent(current.sourceId, gen)) return
@@ -682,6 +719,6 @@ class EpgController(
         private const val BULK_FAIL_RETRY_MS = 10L * 60L * 1000L
         private const val STALKER_EMPTY_RETRY_MS = 5L * 60L * 1000L
         private const val CACHE_SAVE_DEBOUNCE_MS = 750L
-        private const val STALKER_MAX_PROGRAMS = 48
+        private const val STALKER_MAX_PROGRAMS = 120
     }
 }

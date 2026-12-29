@@ -71,4 +71,21 @@ class GuideProgramsTest {
         assertEquals(ch.stalker, archive.stalker)
         assertEquals(true, archive.isArchivePlayback)
     }
+
+    @Test
+    fun dayStartAnchorsToLocalMidnight() {
+        val zone = java.util.TimeZone.getTimeZone("Europe/Bucharest")
+        val calendar = java.util.Calendar.getInstance(zone).apply {
+            clear()
+            set(2026, java.util.Calendar.DECEMBER, 21, 15, 45, 30)
+        }
+        val dayStart = GuidePrograms.dayStartMs(calendar.timeInMillis, zone)
+        val expected = java.util.Calendar.getInstance(zone).apply {
+            clear()
+            set(2026, java.util.Calendar.DECEMBER, 21, 0, 0, 0)
+        }.timeInMillis
+        assertEquals(expected, dayStart)
+        val nextDay = GuidePrograms.dayStartMs(expected + 30L * 60L * 60L * 1000L, zone)
+        assertEquals(24L * 60L * 60L * 1000L, nextDay - dayStart)
+    }
 }

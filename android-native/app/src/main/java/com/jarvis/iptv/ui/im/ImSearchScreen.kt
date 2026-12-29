@@ -80,6 +80,7 @@ internal fun ImSearchScreen(
     onOpenMenu: () -> Unit,
     onOpenDetails: (Channel, String?) -> Unit,
     onPlay: (Channel, String?) -> Unit,
+    onRequestEpg: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -117,6 +118,16 @@ internal fun ImSearchScreen(
             query = trimmed,
         )
     }
+    val programResults = remember(candidates, ui.epg, trimmed, filter) {
+        ImSearchModel.searchPrograms(
+            candidates = candidates,
+            epg = ui.epg,
+            kind = filterKind(filter),
+            query = trimmed,
+            nowMs = System.currentTimeMillis(),
+        )
+    }
+    val totalRows = results.size + programResults.size
     val showProvider = ui.source.activeProviders.size > 1
 
     val filterLabels = listOf(
@@ -130,7 +141,7 @@ internal fun ImSearchScreen(
         focusManager.clearFocus()
         editing = false
         runCatching { rootFocus.requestFocus() }
-        if (results.isNotEmpty()) {
+        if (totalRows > 0) {
             zone = SearchZone.LIST
             listIndex = 0
         } else {
@@ -138,12 +149,12 @@ internal fun ImSearchScreen(
         }
     }
 
-    LaunchedEffect(query, filter) {
-        if (listIndex > results.lastIndex) listIndex = results.lastIndex.coerceAtLeast(0)
-        if (zone == SearchZone.LIST && results.isEmpty()) zone = SearchZone.TOP
+    LaunchedEffect(query, filter, totalRows) {
+        if (listIndex > totalRows - 1) listIndex = (totalRows - 1).coerceAtLeast(0)
+        if (zone == SearchZone.LIST && totalRows == 0) zone = SearchZone.TOP
     }
-    LaunchedEffect(listIndex, results.size) {
-        if (results.isNotEmpty()) {
+    LaunchedEffect(listIndex, totalRows) {
+        if (totalRows > 0) {
             val visible = listState.layoutInfo.visibleItemsInfo
             val first = visible.firstOrNull()?.index ?: 0
             val last = visible.lastOrNull()?.index ?: 0
@@ -162,10 +173,21 @@ internal fun ImSearchScreen(
         withFrameNanos { }
         runCatching { rootFocus.requestFocus() }
     }
+    LaunchedEffect(Unit) { onRequestEpg() }
 
     fun activateResult(result: ImSearchResult) {
         val channel = result.channel
         if (channel.kind == ChannelKind.LIVE) onPlay(channel, result.listId) else onOpenDetails(channel, result.listId)
+    }
+
+    fun activateListIndex(index: Int) {
+        if (index < results.size) {
+            results.getOrNull(index)?.let { activateResult(it) }
+        } else {
+            programResults.getOrNull(index - results.size)?.let { program ->
+                onPlay(program.channel, program.listId)
+            }
+        }
     }
 
     Box(
@@ -213,9 +235,7 @@ internal fun ImSearchScreen(
                                     }
                                 }
                             }
-                            SearchZone.LIST -> {
-                                results.getOrNull(listIndex)?.let { activateResult(it) }
-                            }
+                            SearchZone.LIST -> activateListIndex(listIndex)
                         }
                     }
                     return@onPreviewKeyEvent true
@@ -229,7 +249,7 @@ internal fun ImSearchScreen(
                         KeyEvent.KEYCODE_DPAD_LEFT -> topIndex = (topIndex - 1 + 6) % 6
                         KeyEvent.KEYCODE_DPAD_RIGHT -> topIndex = (topIndex + 1) % 6
                         KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            if (results.isNotEmpty()) {
+                            if (totalRows > 0) {
                                 zone = SearchZone.LIST
                                 listIndex = 0
                             }
@@ -247,7 +267,7 @@ internal fun ImSearchScreen(
                             }
                         }
                         KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            if (listIndex < results.lastIndex) listIndex += 1
+                            if (listIndex < totalRows - 1) listIndex += 1
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
                             if (listIndex == 0) {
@@ -381,7 +401,7 @@ internal fun ImSearchScreen(
                     subtitle = stringResource(R.string.im_search_placeholder),
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
-                results.isEmpty() -> ImStatusView(
+                results.isEmpty() && programResults.isEmpty() -> ImStatusView(
                     iconRes = R.drawable.ic_search_menu,
                     title = stringResource(R.string.im_search_empty_title),
                     subtitle = stringResource(R.string.im_search_empty_hint),
@@ -402,12 +422,21 @@ internal fun ImSearchScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = results.size.toString(),
+                            text = totalRows.toString(),
                             color = ImColors.Text,
                             fontFamily = FontFamily.SansSerif,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                         )
+                        if (programResults.isNotEmpty()) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "· ${stringResource(R.string.im_search_programs_section)} ${programResults.size}",
+                                color = ImColors.TextDim,
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 12.sp,
+                            )
+                        }
                     }
                     LazyColumn(
                         state = listState,
@@ -484,6 +513,89 @@ internal fun ImSearchScreen(
                                     tint = ImColors.Text,
                                     modifier = Modifier.size(22.dp),
                                 )
+                            }
+                        }
+                        if (programResults.isNotEmpty()) {
+                            if (results.isNotEmpty()) {
+                                item(key = "programs_section_header") {
+                                    Text(
+                                        text = stringResource(R.string.im_search_programs_section),
+                                        color = ImColors.TextDim,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                                    )
+                                }
+                            }
+                            itemsIndexed(
+                                programResults,
+                                key = { _, item -> "program_${item.key}" },
+                            ) { programIndex, item ->
+                                val program = item.program
+                                val rowIndex = results.size + programIndex
+                                val focused = zone == SearchZone.LIST && rowIndex == listIndex
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(66.dp)
+                                        .clip(RoundedCornerShape(ImDimens.CardRadius))
+                                        .background(if (focused) ImColors.Accent else ImColors.Menu)
+                                        .then(
+                                            if (focused) {
+                                                Modifier.border(
+                                                    1.5.dp,
+                                                    ImColors.Text,
+                                                    RoundedCornerShape(ImDimens.CardRadius),
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .imTap {
+                                            rootFocus.requestFocus()
+                                            activateListIndex(rowIndex)
+                                        }
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = program.title,
+                                            color = ImColors.Text,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val timeRange = "${ImFormat.clockTime24(program.startMs)} – " +
+                                            ImFormat.clockTime24(program.endMs)
+                                        val subtitle = buildList {
+                                            add(item.channel.name)
+                                            add(GuidePrograms.dayLabel(program.startMs))
+                                            add(timeRange)
+                                            if (showProvider) {
+                                                item.providerName?.takeIf { it.isNotBlank() }?.let(::add)
+                                            }
+                                        }.joinToString(" · ")
+                                        Text(
+                                            text = subtitle,
+                                            color = if (focused) ImColors.Text else ImColors.TextDim,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        tint = ImColors.Text,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
                             }
                         }
                     }

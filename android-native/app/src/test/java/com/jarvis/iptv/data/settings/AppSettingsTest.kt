@@ -200,4 +200,25 @@ class AppSettingsTest {
         assertEquals("ro", updated.subtitleLanguage)
         assertEquals(115, updated.subtitleScalePercent)
     }
+
+    @Test
+    fun epgChannelMappingRoundTripsAndIsPrunedWithProviders() {
+        val settings = AppSettings()
+            .withEpgOverride("src-a", "ch1", " pro.ro ")
+            .withEpgOverride("src-b", "ch2", "other.ro")
+        assertEquals("pro.ro", settings.epgOverrideFor("src-a", "ch1"))
+        assertEquals("other.ro", settings.epgOverrideFor("src-b", "ch2"))
+
+        val cleared = settings.withEpgOverride("src-a", "ch1", "  ")
+        assertEquals(null, cleared.epgOverrideFor("src-a", "ch1"))
+        assertEquals("other.ro", cleared.epgOverrideFor("src-b", "ch2"))
+
+        val withoutA = settings.withoutProvider("list-a", "src-a")
+        assertEquals(null, withoutA.epgOverrideFor("src-a", "ch1"))
+        assertEquals("other.ro", withoutA.epgOverrideFor("src-b", "ch2"))
+
+        val retained = settings.retainProviders(setOf("list-a"), setOf("src-a"))
+        assertEquals("pro.ro", retained.epgOverrideFor("src-a", "ch1"))
+        assertEquals(null, retained.epgOverrideFor("src-b", "ch2"))
+    }
 }

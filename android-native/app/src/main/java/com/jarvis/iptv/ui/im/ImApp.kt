@@ -537,6 +537,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                     onOpenMenu = { openMenu() },
                     onOpenDetails = { channel, listId -> openDetailsFromProvider(channel, listId) },
                     onPlay = { channel, listId -> playFromProvider(channel, listId) },
+                    onRequestEpg = { viewModel.ensureEpg(null) },
                     modifier = Modifier.fillMaxSize(),
                 )
 

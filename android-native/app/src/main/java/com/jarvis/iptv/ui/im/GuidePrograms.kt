@@ -2,9 +2,35 @@ package com.jarvis.iptv.ui.im
 
 import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 internal object GuidePrograms {
     private const val DAY_MS = 24L * 60L * 60L * 1000L
+
+    fun dayStartMs(nowMs: Long, timeZone: TimeZone = TimeZone.getDefault()): Long {
+        val calendar = Calendar.getInstance(timeZone, Locale.US).apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return calendar.timeInMillis
+    }
+
+    fun dayLabel(
+        dayStartMs: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        locale: Locale = Locale.getDefault(),
+    ): String {
+        val format = SimpleDateFormat("EEE d MMM", locale)
+        format.timeZone = timeZone
+        return format.format(Date(dayStartMs))
+    }
 
     fun programForSlot(
         programs: List<EpgProgram>,
