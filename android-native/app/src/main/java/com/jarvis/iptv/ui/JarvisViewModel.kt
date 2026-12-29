@@ -102,6 +102,8 @@ class JarvisViewModel(
     private var phoneRemoteGeneration = 0
     @Volatile
     private var phoneRemoteHandler: ((PhoneRemoteAction) -> Unit)? = null
+    @Volatile
+    private var phoneRemoteTextHandler: ((String) -> Unit)? = null
     private val touchedBeforeHydration = mutableSetOf<DraftField>()
     @Volatile
     private var lastRepoState: SourceState = SourceState()
@@ -1140,6 +1142,9 @@ class JarvisViewModel(
     fun setPhoneRemoteHandler(handler: ((PhoneRemoteAction) -> Unit)?) {
         phoneRemoteHandler = handler
     }
+    fun setPhoneRemoteTextHandler(handler: ((String) -> Unit)?) {
+        phoneRemoteTextHandler = handler
+    }
 
     fun startPhoneRemote() {
         if (phoneRemoteServer != null || _ui.value.phoneRemoteStarting) return
@@ -1154,6 +1159,9 @@ class JarvisViewModel(
                 },
                 onAction = { action ->
                     phoneRemoteHandler?.invoke(action)
+                },
+                onText = { text ->
+                    phoneRemoteTextHandler?.invoke(text)
                 },
             )
             val session = withContext(Dispatchers.IO) { server.start() }

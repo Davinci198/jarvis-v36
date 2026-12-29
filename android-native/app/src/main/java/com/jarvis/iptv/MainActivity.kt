@@ -7,7 +7,9 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,6 +71,9 @@ class MainActivity : ComponentActivity() {
         viewModel.setPhoneRemoteHandler { action ->
             runOnUiThread { handlePhoneRemoteAction(action, audioManager) }
         }
+        viewModel.setPhoneRemoteTextHandler { text ->
+            runOnUiThread { handlePhoneRemoteText(text) }
+        }
 
         setContent {
             val ui by viewModel.ui.collectAsStateWithLifecycle()
@@ -127,6 +132,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         attachedViewModel?.setPhoneRemoteHandler(null)
+        attachedViewModel?.setPhoneRemoteTextHandler(null)
         attachedViewModel = null
         JarvisLog.i("APP MainActivity onDestroy")
         super.onDestroy()
@@ -170,11 +176,20 @@ class MainActivity : ComponentActivity() {
                     PhoneRemoteAction.BACK -> KeyEvent.KEYCODE_BACK
                     PhoneRemoteAction.MENU -> KeyEvent.KEYCODE_MENU
                     PhoneRemoteAction.INFO -> KeyEvent.KEYCODE_INFO
+                    PhoneRemoteAction.GUIDE -> KeyEvent.KEYCODE_GUIDE
                     PhoneRemoteAction.PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                     PhoneRemoteAction.REWIND -> KeyEvent.KEYCODE_MEDIA_REWIND
                     PhoneRemoteAction.FORWARD -> KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+                    PhoneRemoteAction.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                    PhoneRemoteAction.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
                     PhoneRemoteAction.CHANNEL_UP -> KeyEvent.KEYCODE_CHANNEL_UP
                     PhoneRemoteAction.CHANNEL_DOWN -> KeyEvent.KEYCODE_CHANNEL_DOWN
+                    PhoneRemoteAction.RED -> KeyEvent.KEYCODE_PROG_RED
+                    PhoneRemoteAction.GREEN -> KeyEvent.KEYCODE_PROG_GREEN
+                    PhoneRemoteAction.YELLOW -> KeyEvent.KEYCODE_PROG_YELLOW
+                    PhoneRemoteAction.BLUE -> KeyEvent.KEYCODE_PROG_BLUE
+                    PhoneRemoteAction.BOOKMARK -> KeyEvent.KEYCODE_BOOKMARK
+                    PhoneRemoteAction.BACKSPACE -> KeyEvent.KEYCODE_DEL
                     else -> null
                 }
                 if (keyCode != null) {
@@ -183,5 +198,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun handlePhoneRemoteText(text: String) {
+        if (text.isEmpty()) return
+        val committed = runCatching {
+            val target = currentFocus ?: window.decorView.findFocus()
+            target?.onCreateInputConnection(EditorInfo())?.commitText(text, 1) == true
+        }.getOrDefault(false)
+        if (committed) return
+        val events = runCatching {
+            KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())
+        }.getOrNull()
+        events?.forEach { event -> dispatchKeyEvent(event) }
     }
 }
