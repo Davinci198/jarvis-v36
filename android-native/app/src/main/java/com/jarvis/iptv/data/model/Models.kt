@@ -39,6 +39,7 @@ sealed interface SourceConfig {
         val mac: String? = null,
         override val sourceId: String,
         val epgUrl: String? = null,
+        val epgUrls: List<String> = emptyList(),
     ) : SourceConfig
 
     @Serializable

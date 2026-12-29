@@ -142,7 +142,7 @@
     <string name="im_playlist_name_hint">Opțional. Lista se salvează automat cu acest nume.</string>
     <string name="im_playlist_mac_hint">Completează doar pentru M3U cu MAC (portal/MAG).</string>
     <string name="im_playlist_field_epg_optional">URL EPG (opțional)</string>
-    <string name="im_playlist_epg_hint">Opțional: link XMLTV/EPG dacă lista nu are url-tvg în header.</string>
+    <string name="im_playlist_epg_hint">Suprascriere opțională. Dacă e gol, EPG-ul se detectează automat (url-tvg, Xtream xmltv.php, endpointuri comune).</string>
     <string name="im_playlist_stalker_hint">Portalul MAG/Stalker se autentifică cu adresa MAC.</string>
     <string name="im_playlist_kind_m3u">Listă M3U</string>
     <string name="im_playlist_kind_m3u_file">Fișier M3U local</string>

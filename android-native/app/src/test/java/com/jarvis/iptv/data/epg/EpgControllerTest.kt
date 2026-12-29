@@ -484,6 +484,80 @@ class EpgControllerTest {
     }
 
     @Test
+    fun m3uUrlAutoDetectsXtreamEpgFromGetPhp() = runTest {
+        val remote = FakeRemote().apply {
+            xmltvByTvg = mapOf("pro.ro" to listOf(program("Știri")))
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val live = channel("live-1", tvgId = "pro.ro")
+        val source = SourceConfig.M3uUrl(
+            url = "http://portal.test/get.php?username=u&password=p&type=m3u_plus",
+            mac = null,
+            sourceId = "src-auto",
+        )
+
+        controller.prepare(source, listOf(live))
+        controller.request(null)
+        advanceUntilIdle()
+
+        assertEquals(EpgStatus.READY, controller.state.value.status)
+        assertEquals("Știri", controller.state.value.programsFor(live).single().title)
+        assertEquals("http://portal.test/xmltv.php?username=u&password=p", remote.lastXmltvUrl)
+        assertEquals(1, remote.xmltvCalls)
+    }
+
+    @Test
+    fun m3uUrlStoredAutoEpgUrlsSkipPlaylistHeaderFetch() = runTest {
+        val remote = FakeRemote().apply {
+            xmltvByTvg = mapOf("pro.ro" to listOf(program("Film")))
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val live = channel("live-1", tvgId = "pro.ro")
+        val source = SourceConfig.M3uUrl(
+            url = "http://portal.test/get.php?username=u&password=p&type=m3u_plus",
+            mac = null,
+            sourceId = "src-stored",
+            epgUrls = listOf("http://portal.test/xmltv.php?username=u&password=p"),
+        )
+
+        controller.prepare(source, listOf(live))
+        controller.request(null)
+        advanceUntilIdle()
+
+        assertEquals(EpgStatus.READY, controller.state.value.status)
+        assertEquals("Film", controller.state.value.programsFor(live).single().title)
+        assertEquals("http://portal.test/xmltv.php?username=u&password=p", remote.lastXmltvUrl)
+        assertEquals(0, remote.playlistCalls)
+        assertEquals(1, remote.xmltvCalls)
+    }
+
+    @Test
+    fun m3uFileAutoDetectsXtreamEpgFromChannelUrls() = runTest {
+        val remote = FakeRemote().apply {
+            xmltvByTvg = mapOf("pro.ro" to listOf(program("Documentar")))
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val live = Channel(
+            id = "live-1",
+            name = "One",
+            url = "http://stream.test/live/u/p/1.ts",
+            tvgId = "pro.ro",
+            kind = ChannelKind.LIVE,
+        )
+        val source = SourceConfig.M3uFile(sourceId = "src-file-auto")
+
+        controller.prepare(source, listOf(live))
+        controller.request(null)
+        advanceUntilIdle()
+
+        assertEquals(EpgStatus.READY, controller.state.value.status)
+        assertEquals("Documentar", controller.state.value.programsFor(live).single().title)
+        assertEquals("http://stream.test/xmltv.php?username=u&password=p", remote.lastXmltvUrl)
+        assertEquals(0, remote.playlistCalls)
+        assertEquals(1, remote.xmltvCalls)
+    }
+
+    @Test
     fun m3uFileWithEmbeddedEpgUrlLoadsXmltv() = runTest {
         val remote = FakeRemote().apply {
             xmltvByTvg = mapOf("pro.ro" to listOf(program("Știri")))

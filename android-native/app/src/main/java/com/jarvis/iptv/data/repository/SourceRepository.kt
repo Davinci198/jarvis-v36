@@ -24,6 +24,7 @@ import com.jarvis.iptv.data.model.orderedGroupNames
 import com.jarvis.iptv.data.model.seriesEpisodeName
 import com.jarvis.iptv.data.model.withKind
 import com.jarvis.iptv.data.epg.EpgSourceUrls
+import com.jarvis.iptv.data.epg.M3uEpgDiscovery
 import com.jarvis.iptv.data.epg.M3uEpgHeader
 import com.jarvis.iptv.data.remote.M3uParser
 import com.jarvis.iptv.data.remote.M3uRemote
@@ -422,11 +423,18 @@ class SourceRepository(
             AppMessages.t("The M3U playlist contains no channels.", "Playlist-ul M3U nu conține niciun canal."),
         )
         JarvisLog.i("REPO M3U parsed channels=${channels.size}")
+        val autoEpgUrls = M3uEpgDiscovery.discover(
+            playlistUrl = url,
+            channelUrls = channels.map { it.url },
+            embedded = M3uEpgHeader.parse(content),
+        )
+        JarvisLog.i("REPO M3U auto epg urls=${autoEpgUrls.size}")
         val source = SourceConfig.M3uUrl(
             url = url,
             mac = effectiveMac,
             sourceId = newSourceId("local-m3u"),
             epgUrl = manualEpgUrl,
+            epgUrls = autoEpgUrls,
         )
         LoadedSource(source, channels, groups)
     }
@@ -443,10 +451,16 @@ class SourceRepository(
             AppMessages.t("The file contains no valid M3U channels (#EXTINF + URL).", "Fișierul nu conține canale M3U valide (#EXTINF + URL)."),
         )
         JarvisLog.i("REPO M3U file parsed channels=${channels.size}")
+        val autoEpgUrls = M3uEpgDiscovery.discover(
+            playlistUrl = null,
+            channelUrls = channels.map { it.url },
+            embedded = M3uEpgHeader.parse(content),
+        )
+        JarvisLog.i("REPO M3U file auto epg urls=${autoEpgUrls.size}")
         val source = SourceConfig.M3uFile(
             url = "local-file",
             sourceId = newSourceId("local-file"),
-            epgUrls = EpgSourceUrls.combineEpgUrls(manualEpgUrl, M3uEpgHeader.parse(content)),
+            epgUrls = EpgSourceUrls.combineEpgUrls(manualEpgUrl, autoEpgUrls),
         )
         LoadedSource(source, channels, groups)
     }
