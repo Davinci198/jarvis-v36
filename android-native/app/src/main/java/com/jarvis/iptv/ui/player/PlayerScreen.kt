@@ -351,6 +351,7 @@ fun PlayerScreen(
                 streamHeaders = state.headers,
                 onBack = onBack,
                 onOpenChannelMenu = onOpenChannelMenu,
+                onExitToRoute = onExitToRoute,
                 sleepTimerMinutes = sleepTimerMinutes,
                 sleepTimerEndAtMs = sleepTimerEndAtMs,
                 onSleepTimerChange = { minutes ->
@@ -474,6 +475,7 @@ private fun PlayerContent(
     streamHeaders: Map<String, String>,
     onBack: () -> Unit,
     onOpenChannelMenu: (Channel, String, Boolean) -> Unit,
+    onExitToRoute: (PlayerExitRoute) -> Unit,
     sleepTimerMinutes: Int,
     sleepTimerEndAtMs: Long,
     onSleepTimerChange: (Int) -> Unit,
