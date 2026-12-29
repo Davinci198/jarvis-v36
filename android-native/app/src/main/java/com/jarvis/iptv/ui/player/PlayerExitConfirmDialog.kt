@@ -31,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -258,7 +257,7 @@ internal fun PlayerExitConfirmDialog(
                             ) {
                                 Text(
                                     text = labels.getValue(action),
-                                    color = if (focused) ImColors.Text else ImColors.Text,
+                                    color = ImColors.Text,
                                     fontFamily = FontFamily.SansSerif,
                                     fontSize = 14.sp,
                                     fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,

@@ -97,6 +97,7 @@ internal fun ImSeriesSeasonsPanel(
     LaunchedEffect(series.id, attempt) {
         episodes = null
         error = null
+        resumeApplied = false
         val result = loadEpisodes(series)
         result.fold(
             onSuccess = { loaded -> episodes = loaded },
