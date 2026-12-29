@@ -11,6 +11,7 @@ import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.data.omdb.OmdbConnectResult
 import com.jarvis.iptv.data.profiles.AppProfile
 import com.jarvis.iptv.data.profiles.ProfileManager
+import com.jarvis.iptv.data.remote.PhoneRemoteSession
 import com.jarvis.iptv.update.UpdateInfo
 
 data class DraftState(
@@ -65,4 +66,6 @@ data class JarvisUiState(
     val savedSubtitlesCount: Int = 0,
     val profiles: List<AppProfile> = emptyList(),
     val activeProfileId: String = ProfileManager.DEFAULT_PROFILE_ID,
+    val phoneRemote: PhoneRemoteSession? = null,
+    val phoneRemoteStarting: Boolean = false,
 )

@@ -509,4 +509,19 @@
     <string name="im_profiles_save">Save</string>
     <string name="im_profiles_cancel">Cancel</string>
     <string name="im_profiles_default_name">Default</string>
+    <string name="im_phone_remote_title">Phone remote &amp; LAN settings</string>
+    <string name="im_phone_remote_hint">Control this TV from your phone browser over Wi-Fi. The page also transfers settings as a JSON file between devices on the same network.</string>
+    <string name="im_phone_remote_start">Start phone remote</string>
+    <string name="im_phone_remote_show">Show QR code</string>
+    <string name="im_phone_remote_stop">Stop phone remote</string>
+    <string name="im_phone_remote_active">Remote active on the local network</string>
+    <string name="im_phone_remote_starting">Starting phone remote…</string>
+    <string name="im_phone_remote_dialog_title">Phone remote &amp; LAN settings</string>
+    <string name="im_phone_remote_dialog_desc">Scan the QR code with your phone or open the address in the phone browser. Keep the TV app open while using the remote. The page also lets you download the TV settings or upload a settings JSON from the phone.</string>
+    <string name="im_phone_remote_url_hint">Or open this address on your phone:</string>
+    <string name="im_phone_remote_qr_desc">QR code for the phone remote</string>
+    <string name="im_phone_remote_expires">Session expires after 60 minutes or when stopped.</string>
+    <string name="im_phone_remote_close">Close</string>
+    <string name="im_phone_remote_retry">Try again</string>
+    <string name="im_phone_remote_start_failed">Could not start the remote. Connect the TV to Wi-Fi/LAN and try again.</string>
 </resources>

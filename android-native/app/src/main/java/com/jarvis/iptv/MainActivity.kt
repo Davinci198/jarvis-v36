@@ -2,9 +2,12 @@ package com.jarvis.iptv
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jarvis.iptv.data.remote.PhoneRemoteAction
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.im.ImApp
 import com.jarvis.iptv.ui.im.ImColors
@@ -22,6 +26,8 @@ import com.jarvis.iptv.util.AppLocale
 import com.jarvis.iptv.util.JarvisLog
 
 class MainActivity : ComponentActivity() {
+    private var attachedViewModel: JarvisViewModel? = null
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocale.wrap(newBase))
     }
@@ -56,6 +62,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         val viewModel = ViewModelProvider(this, factory)[JarvisViewModel::class.java]
+        attachedViewModel = viewModel
+        val audioManager = getSystemService(AudioManager::class.java)
+        viewModel.setPhoneRemoteHandler { action ->
+            runOnUiThread { handlePhoneRemoteAction(action, audioManager) }
+        }
 
         setContent {
             val ui by viewModel.ui.collectAsStateWithLifecycle()
@@ -82,7 +93,62 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        attachedViewModel?.setPhoneRemoteHandler(null)
+        attachedViewModel = null
         JarvisLog.i("APP MainActivity onDestroy")
         super.onDestroy()
+    }
+
+    private fun handlePhoneRemoteAction(action: PhoneRemoteAction, audioManager: AudioManager?) {
+        when (action) {
+            PhoneRemoteAction.HOME -> runCatching {
+                startActivity(
+                    Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_HOME)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+
+            PhoneRemoteAction.VOLUME_UP -> audioManager?.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                AudioManager.ADJUST_RAISE,
+                AudioManager.FLAG_SHOW_UI,
+            )
+
+            PhoneRemoteAction.VOLUME_DOWN -> audioManager?.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                AudioManager.ADJUST_LOWER,
+                AudioManager.FLAG_SHOW_UI,
+            )
+
+            PhoneRemoteAction.MUTE -> audioManager?.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                AudioManager.ADJUST_TOGGLE_MUTE,
+                0,
+            )
+
+            else -> {
+                val keyCode = when (action) {
+                    PhoneRemoteAction.UP -> KeyEvent.KEYCODE_DPAD_UP
+                    PhoneRemoteAction.DOWN -> KeyEvent.KEYCODE_DPAD_DOWN
+                    PhoneRemoteAction.LEFT -> KeyEvent.KEYCODE_DPAD_LEFT
+                    PhoneRemoteAction.RIGHT -> KeyEvent.KEYCODE_DPAD_RIGHT
+                    PhoneRemoteAction.OK -> KeyEvent.KEYCODE_DPAD_CENTER
+                    PhoneRemoteAction.BACK -> KeyEvent.KEYCODE_BACK
+                    PhoneRemoteAction.MENU -> KeyEvent.KEYCODE_MENU
+                    PhoneRemoteAction.INFO -> KeyEvent.KEYCODE_INFO
+                    PhoneRemoteAction.PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                    PhoneRemoteAction.REWIND -> KeyEvent.KEYCODE_MEDIA_REWIND
+                    PhoneRemoteAction.FORWARD -> KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+                    PhoneRemoteAction.CHANNEL_UP -> KeyEvent.KEYCODE_CHANNEL_UP
+                    PhoneRemoteAction.CHANNEL_DOWN -> KeyEvent.KEYCODE_CHANNEL_DOWN
+                    else -> null
+                }
+                if (keyCode != null) {
+                    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                }
+            }
+        }
     }
 }
