@@ -145,7 +145,7 @@ private fun ImEpgMapDialog(
         runCatching { fieldFocus.requestFocus() }
     }
 
-    Dialog(
+    PhoneRemoteDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,

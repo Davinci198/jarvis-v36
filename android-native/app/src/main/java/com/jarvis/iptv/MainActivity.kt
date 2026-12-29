@@ -25,6 +25,7 @@ import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.im.ImApp
 import com.jarvis.iptv.ui.im.ImColors
 import com.jarvis.iptv.ui.im.ImTheme
+import com.jarvis.iptv.ui.im.PhoneRemoteWindowRegistry
 import com.jarvis.iptv.util.AppLocale
 import com.jarvis.iptv.util.JarvisLog
 
@@ -193,23 +194,40 @@ class MainActivity : ComponentActivity() {
                     else -> null
                 }
                 if (keyCode != null) {
-                    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-                    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                    dispatchPhoneRemoteKey(keyCode)
                 }
             }
         }
     }
 
+    private fun dispatchPhoneRemoteKey(keyCode: Int) {
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
+        val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
+        val dialogView = PhoneRemoteWindowRegistry.top()
+        if (dialogView != null) {
+            dialogView.rootView.dispatchKeyEvent(down)
+            dialogView.rootView.dispatchKeyEvent(up)
+        } else {
+            dispatchKeyEvent(down)
+            dispatchKeyEvent(up)
+        }
+    }
+
     private fun handlePhoneRemoteText(text: String) {
         if (text.isEmpty()) return
+        val dialogView = PhoneRemoteWindowRegistry.top()
         val committed = runCatching {
-            val target = currentFocus ?: window.decorView.findFocus()
+            val target = dialogView ?: currentFocus ?: window.decorView.findFocus()
             target?.onCreateInputConnection(EditorInfo())?.commitText(text, 1) == true
         }.getOrDefault(false)
         if (committed) return
         val events = runCatching {
             KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())
-        }.getOrNull()
-        events?.forEach { event -> dispatchKeyEvent(event) }
+        }.getOrNull() ?: return
+        if (dialogView != null) {
+            events.forEach { event -> dialogView.rootView.dispatchKeyEvent(event) }
+        } else {
+            events.forEach { event -> dispatchKeyEvent(event) }
+        }
     }
 }

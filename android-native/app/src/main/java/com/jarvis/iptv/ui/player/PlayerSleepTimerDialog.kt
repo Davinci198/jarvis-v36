@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.jarvis.iptv.ui.im.PhoneRemoteDialog
 import androidx.compose.ui.window.DialogProperties
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.settings.SleepTimer
@@ -70,7 +71,7 @@ internal fun PlayerSleepTimerDialog(
         }
     }
 
-    Dialog(
+    PhoneRemoteDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,

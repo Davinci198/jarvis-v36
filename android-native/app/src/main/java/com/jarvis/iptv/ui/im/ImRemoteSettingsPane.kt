@@ -229,7 +229,7 @@ private fun RemoteActionDialog(
         listState.scrollToItem(focusIndex.coerceIn(0, actions.lastIndex))
     }
 
-    Dialog(
+    PhoneRemoteDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,

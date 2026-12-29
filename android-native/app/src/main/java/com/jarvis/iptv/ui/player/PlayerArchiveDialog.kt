@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.jarvis.iptv.ui.im.PhoneRemoteDialog
 import androidx.compose.ui.window.DialogProperties
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
@@ -112,7 +113,7 @@ internal fun PlayerArchiveDialog(
         listState.scrollToItem((safeSlot - 3).coerceAtLeast(0))
     }
 
-    Dialog(
+    PhoneRemoteDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,

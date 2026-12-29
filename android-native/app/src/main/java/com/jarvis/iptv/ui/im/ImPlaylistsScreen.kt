@@ -341,7 +341,7 @@ private fun CacheListPickerDialog(
     onSelect: (String) -> Unit,
 ) {
     ImTheme {
-        Dialog(
+        PhoneRemoteDialog(
             onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
@@ -963,7 +963,7 @@ private fun ImModifyListDialog(
 ) {
     var name by remember(list.id) { mutableStateOf(list.name) }
     ImTheme {
-        Dialog(
+        PhoneRemoteDialog(
             onDismissRequest = { if (!busy) onDismiss() },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {

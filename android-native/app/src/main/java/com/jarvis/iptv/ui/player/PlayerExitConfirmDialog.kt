@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.jarvis.iptv.ui.im.PhoneRemoteDialog
 import androidx.compose.ui.window.DialogProperties
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.settings.PlayerExitGuard
@@ -132,7 +133,7 @@ internal fun PlayerExitConfirmDialog(
         }
     }
 
-    Dialog(
+    PhoneRemoteDialog(
         onDismissRequest = onStay,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,

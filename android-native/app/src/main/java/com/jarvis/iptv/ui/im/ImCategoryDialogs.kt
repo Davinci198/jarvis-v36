@@ -176,7 +176,7 @@ internal fun ImCategoryManageDialog(
         runAction(row)
     }
 
-    Dialog(
+    PhoneRemoteDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
@@ -352,7 +352,7 @@ internal fun ImCategoryNameDialog(
         runCatching { fieldFocus.requestFocus() }
     }
 
-    Dialog(
+    PhoneRemoteDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,

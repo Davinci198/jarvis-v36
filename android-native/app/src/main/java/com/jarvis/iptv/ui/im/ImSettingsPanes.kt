@@ -916,7 +916,7 @@ internal fun ImPlaybackSettingsPane(
         }
     }
     if (confirmClearSubtitles) {
-        Dialog(
+        PhoneRemoteDialog(
             onDismissRequest = { confirmClearSubtitles = false },
             properties = DialogProperties(
                 usePlatformDefaultWidth = false,
@@ -1274,7 +1274,7 @@ private fun PinKeypad(
         }
     }
 
-    Dialog(
+    PhoneRemoteDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
@@ -1644,7 +1644,7 @@ internal fun ImPlaylistsBackupPane(
 
     val restoreBytes = pendingRestore
     if (restoreBytes != null) {
-        Dialog(
+        PhoneRemoteDialog(
             onDismissRequest = { pendingRestore = null },
             properties = DialogProperties(
                 usePlatformDefaultWidth = false,
