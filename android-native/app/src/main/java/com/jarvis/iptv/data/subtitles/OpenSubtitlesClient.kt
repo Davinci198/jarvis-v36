@@ -176,7 +176,7 @@ class OpenSubtitlesClient(
 
     companion object {
         const val DEFAULT_BASE_URL = "https://rest.opensubtitles.org"
-        const val DEFAULT_USER_AGENT = "JarvisIPTV/69.0.0"
+        const val DEFAULT_USER_AGENT = "JarvisIPTV/70.0.0"
         private const val MAX_SEARCH_BYTES = 8 * 1024 * 1024
         private val ROMANIAN_IDS = setOf("rum", "ron", "ro")
 
