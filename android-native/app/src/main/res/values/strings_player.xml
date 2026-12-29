@@ -59,6 +59,11 @@
     <string name="player_history_empty">NO CHANNELS IN HISTORY</string>
     <string name="player_now_playing">▶ NOW</string>
     <string name="player_choose_player">Choose player</string>
+    <string name="player_error_open_vlc">OPEN IN VLC</string>
+    <string name="player_error_choose_player">CHOOSE EXTERNAL PLAYER</string>
+    <string name="player_gesture_volume">Volume %1$d%%</string>
+    <string name="player_gesture_brightness">Brightness %1$d%%</string>
+    <string name="player_gesture_seek">Seek %1$s</string>
     <string name="player_audio">AUDIO: %1$s</string>
     <string name="player_subtitle">SUB: %1$s</string>
     <string name="player_aspect">ASPECT: %1$s</string>

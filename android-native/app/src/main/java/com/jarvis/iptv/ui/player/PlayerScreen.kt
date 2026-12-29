@@ -5,6 +5,8 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.graphics.Typeface
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.util.Rational
@@ -20,6 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -113,6 +116,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
@@ -134,6 +138,9 @@ import com.jarvis.iptv.data.settings.RemoteAction
 import com.jarvis.iptv.data.settings.RemoteControl
 import com.jarvis.iptv.data.settings.RemoteKey
 import com.jarvis.iptv.data.settings.SleepTimer
+import com.jarvis.iptv.data.settings.SubtitleColor
+import com.jarvis.iptv.data.settings.SubtitlePosition
+import com.jarvis.iptv.data.settings.SubtitleStyleSettings
 import com.jarvis.iptv.data.settings.UserAgentConfig
 import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisViewModel
@@ -571,6 +578,8 @@ private fun PlayerContent(
     var controlsVisible by remember { mutableStateOf(false) }
     var seekHudVisible by remember { mutableStateOf(false) }
     var seekHudTick by remember { mutableIntStateOf(0) }
+    var gestureNotice by remember { mutableStateOf<String?>(null) }
+    var gestureNoticeTick by remember { mutableIntStateOf(0) }
     var channelListOpen by remember { mutableStateOf(false) }
     var historyListOpen by remember { mutableStateOf(false) }
     var seriesPanelOpen by remember { mutableStateOf(false) }
@@ -733,6 +742,9 @@ private fun PlayerContent(
     val playFocus = remember { FocusRequester() }
     val rootFocus = remember { FocusRequester() }
     val activity = remember(context) { context.findActivity() }
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
     var isInPip by remember { mutableStateOf(activity?.isInPictureInPictureMode == true) }
     var aspectMode by remember(channel.id) { mutableStateOf(settings.videoAspect) }
     var playbackSpeed by remember(channel.id) { mutableFloatStateOf(1f) }
@@ -1378,6 +1390,139 @@ private fun PlayerContent(
         saveCurrentPosition("bar")
     }
 
+    fun showGestureNotice(text: String) {
+        gestureNotice = text
+        gestureNoticeTick += 1
+    }
+
+    val gestureEnabled = !isInPip &&
+        resumePromptMs <= 0L &&
+        !channelListOpen &&
+        !historyListOpen &&
+        !seriesPanelOpen &&
+        !exitConfirmOpen &&
+        !subtitleDialogOpen &&
+        !subtitleSearchDialogOpen &&
+        !archiveOpen &&
+        !sleepTimerDialogOpen
+
+    val swipeModifier = if (gestureEnabled) {
+        Modifier.pointerInput(channel.id) {
+            var kind = PlayerGestureKind.NONE
+            var decided = false
+            var startX = 0f
+            var totalDx = 0f
+            var totalDy = 0f
+            var widthPx = 0f
+            var heightPx = 0f
+            var startPositionMs = 0L
+            var durationAtStartMs = 0L
+            var startVolume = 0
+            var maxVolume = 0
+            var startBrightness = -1f
+            detectDragGestures(
+                onDragStart = { offset ->
+                    kind = PlayerGestureKind.NONE
+                    decided = false
+                    startX = offset.x
+                    totalDx = 0f
+                    totalDy = 0f
+                    widthPx = size.width.toFloat()
+                    heightPx = size.height.toFloat()
+                    startPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    durationAtStartMs = exoPlayer.duration.takeIf { it > 0L } ?: 0L
+                    startVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                    maxVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
+                    startBrightness = activity?.window?.attributes?.screenBrightness ?: -1f
+                },
+                onDrag = { change, dragAmount ->
+                    totalDx += dragAmount.x
+                    totalDy += dragAmount.y
+                    if (!decided) {
+                        val next = PlayerGestures.classify(
+                            totalDx = totalDx,
+                            totalDy = totalDy,
+                            startX = startX,
+                            width = widthPx,
+                            resumable = isResumable,
+                            durationMs = durationAtStartMs,
+                        )
+                        if (next != PlayerGestureKind.NONE) {
+                            kind = next
+                            decided = true
+                        }
+                    }
+                    when (kind) {
+                        PlayerGestureKind.SEEK -> {
+                            val target = PlayerGestures.seekPreviewMs(
+                                startMs = startPositionMs,
+                                dx = totalDx,
+                                width = widthPx,
+                                durationMs = durationAtStartMs,
+                            )
+                            showGestureNotice(
+                                context.getString(
+                                    R.string.player_gesture_seek,
+                                    PlayerSeek.formatTime(target),
+                                ),
+                            )
+                        }
+                        PlayerGestureKind.VOLUME -> {
+                            val fraction = PlayerGestures.verticalFraction(totalDy, heightPx)
+                            val index = PlayerGestures.volumeIndex(startVolume, fraction, maxVolume)
+                            audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0)
+                            showGestureNotice(
+                                context.getString(
+                                    R.string.player_gesture_volume,
+                                    PlayerGestures.volumePercent(index, maxVolume),
+                                ),
+                            )
+                        }
+                        PlayerGestureKind.BRIGHTNESS -> {
+                            val act = activity
+                            if (act != null) {
+                                val fraction = PlayerGestures.verticalFraction(totalDy, heightPx)
+                                val brightness = PlayerGestures.brightnessFor(startBrightness, fraction)
+                                val params = act.window.attributes
+                                params.screenBrightness = brightness
+                                act.window.attributes = params
+                                showGestureNotice(
+                                    context.getString(
+                                        R.string.player_gesture_brightness,
+                                        PlayerGestures.brightnessPercent(brightness),
+                                    ),
+                                )
+                            }
+                        }
+                        PlayerGestureKind.NONE -> Unit
+                    }
+                    if (kind != PlayerGestureKind.NONE) change.consume()
+                },
+                onDragEnd = {
+                    if (kind == PlayerGestureKind.SEEK) {
+                        val target = PlayerGestures.seekPreviewMs(
+                            startMs = startPositionMs,
+                            dx = totalDx,
+                            width = widthPx,
+                            durationMs = durationAtStartMs,
+                        )
+                        val delta = target - startPositionMs
+                        if (delta != 0L) seekBy(delta)
+                    }
+                    kind = PlayerGestureKind.NONE
+                    decided = false
+                },
+                onDragCancel = {
+                    kind = PlayerGestureKind.NONE
+                    decided = false
+                    gestureNotice = null
+                },
+            )
+        }
+    } else {
+        Modifier
+    }
+
     fun chooseResumeContinue() {
         val target = resumePromptMs
         if (target <= 0L) return
@@ -1417,6 +1562,13 @@ private fun PlayerContent(
         if (resumeNotice != null) {
             delay(4000)
             resumeNotice = null
+        }
+    }
+
+    LaunchedEffect(gestureNoticeTick) {
+        if (gestureNotice != null) {
+            delay(1100)
+            gestureNotice = null
         }
     }
 
@@ -2553,6 +2705,10 @@ private fun PlayerContent(
                 exoPlayer = exoPlayer,
                 aspectMode = aspectMode,
                 subtitleScalePercent = settings.subtitleScalePercent,
+                subtitleColor = settings.subtitleColor,
+                subtitleOutline = settings.subtitleOutline,
+                subtitleBackground = settings.subtitleBackground,
+                subtitlePosition = settings.subtitlePosition,
                 loadingIndicator = settings.loadingIndicator,
                 frameGrabber = frameGrabber,
                 useTextureView = settings.channelTransition.requiresTextureView(),
@@ -2574,12 +2730,17 @@ private fun PlayerContent(
                 active = externalSubtitleActive,
                 delayMs = subtitleDelayMs,
                 scalePercent = settings.subtitleScalePercent,
+                textColor = settings.subtitleColor,
+                outline = settings.subtitleOutline,
+                background = settings.subtitleBackground,
+                position = settings.subtitlePosition,
                 modifier = Modifier.fillMaxSize(),
             )
             if (!isInPip) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
+                    .then(swipeModifier)
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onDoubleTap = { offset ->
@@ -2619,6 +2780,8 @@ private fun PlayerContent(
                 isPlayWhenReady = isPlayWhenReady,
                 playbackEnded = engineStatus == "ENDED",
                 resumePromptVisible = resumePromptMs > 0L,
+                onOpenVlc = { launchExternal(useVlc = true) },
+                onChooseExternalPlayer = { launchExternal(useVlc = false) },
                 modifier = Modifier.fillMaxSize(),
             )
             if (resumePromptMs > 0L && !isInPip) {
@@ -2680,6 +2843,10 @@ private fun PlayerContent(
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
+            PlayerGestureNotice(
+                notice = gestureNotice,
+                modifier = Modifier.align(Alignment.Center),
+            )
             if (isResumable && seekHudVisible && !controlsVisible && !channelListOpen && !historyListOpen && !seriesPanelOpen) {
                 PlayerSeekHud(
                     positionMs = positionMs,
@@ -3299,6 +3466,10 @@ private fun PlayerContent(
                         exoPlayer = exoPlayer,
                         aspectMode = aspectMode,
                         subtitleScalePercent = settings.subtitleScalePercent,
+                        subtitleColor = settings.subtitleColor,
+                        subtitleOutline = settings.subtitleOutline,
+                        subtitleBackground = settings.subtitleBackground,
+                        subtitlePosition = settings.subtitlePosition,
                         loadingIndicator = settings.loadingIndicator,
                         frameGrabber = frameGrabber,
                         useTextureView = settings.channelTransition.requiresTextureView(),
@@ -3314,6 +3485,11 @@ private fun PlayerContent(
                                 .background(Color.Black),
                         )
                     }
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .then(swipeModifier),
+                    )
                     PlayerStatusOverlay(
                         playbackError = playbackError,
                         isBuffering = isBuffering,
@@ -3322,6 +3498,8 @@ private fun PlayerContent(
                         isPlayWhenReady = isPlayWhenReady,
                         playbackEnded = engineStatus == "ENDED",
                         resumePromptVisible = resumePromptMs > 0L,
+                        onOpenVlc = { launchExternal(useVlc = true) },
+                        onChooseExternalPlayer = { launchExternal(useVlc = false) },
                         modifier = Modifier.fillMaxSize(),
                     )
                     ExternalSubtitleOverlay(
@@ -3330,7 +3508,15 @@ private fun PlayerContent(
                         active = externalSubtitleActive,
                         delayMs = subtitleDelayMs,
                         scalePercent = settings.subtitleScalePercent,
+                        textColor = settings.subtitleColor,
+                        outline = settings.subtitleOutline,
+                        background = settings.subtitleBackground,
+                        position = settings.subtitlePosition,
                         modifier = Modifier.fillMaxSize(),
+                    )
+                    PlayerGestureNotice(
+                        notice = gestureNotice,
+                        modifier = Modifier.align(Alignment.Center),
                     )
                 }
 
@@ -4513,6 +4699,10 @@ private fun ExternalSubtitleOverlay(
     active: Boolean,
     delayMs: Long,
     scalePercent: Int,
+    textColor: SubtitleColor = SubtitleColor.WHITE,
+    outline: Boolean = true,
+    background: Boolean = true,
+    position: SubtitlePosition = SubtitlePosition.NORMAL,
     modifier: Modifier = Modifier,
 ) {
     if (!active || cues.isEmpty()) return
@@ -4534,25 +4724,55 @@ private fun ExternalSubtitleOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 28.dp),
+            .padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = position.overlayBottomPaddingDp.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Text(
             text = text,
-            color = Color.White,
+            color = Color(textColor.argb),
             fontFamily = FontFamily.SansSerif,
             fontSize = fontSize.sp,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
             style = TextStyle(
-                shadow = Shadow(color = Color.Black, offset = Offset(0f, 2f), blurRadius = 4f),
+                shadow = if (outline) {
+                    Shadow(color = Color.Black, offset = Offset(0f, 2f), blurRadius = 4f)
+                } else {
+                    null
+                },
             ),
             modifier = Modifier
                 .clip(RoundedCornerShape(6.dp))
-                .background(Color.Black.copy(alpha = 0.55f))
+                .then(
+                    if (background) {
+                        Modifier.background(Color.Black.copy(alpha = 0.55f))
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
+}
+
+@Composable
+private fun PlayerGestureNotice(
+    notice: String?,
+    modifier: Modifier = Modifier,
+) {
+    if (notice == null) return
+    Text(
+        text = notice,
+        color = ImColors.Text,
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(ImColors.Bg.copy(alpha = 0.82f))
+            .border(1.dp, ImColors.Accent, RoundedCornerShape(10.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    )
 }
 
 @Composable
@@ -4560,6 +4780,10 @@ private fun PlayerVideoSurface(
     exoPlayer: ExoPlayer,
     aspectMode: VideoAspect = VideoAspect.FIT,
     subtitleScalePercent: Int = 0,
+    subtitleColor: SubtitleColor = SubtitleColor.WHITE,
+    subtitleOutline: Boolean = true,
+    subtitleBackground: Boolean = true,
+    subtitlePosition: SubtitlePosition = SubtitlePosition.NORMAL,
     loadingIndicator: PlayerLoadingIndicator = PlayerLoadingIndicator.BUFFERING_ONLY,
     frameGrabber: PlayerFrameGrabber? = null,
     useTextureView: Boolean = false,
@@ -4574,6 +4798,24 @@ private fun PlayerVideoSurface(
         20f * subtitleScalePercent.coerceIn(50, 200) / 100f
     } else {
         0f
+    }
+    val captionStyle = remember(subtitleColor, subtitleOutline, subtitleBackground) {
+        CaptionStyleCompat(
+            subtitleColor.argb,
+            SubtitleStyleSettings.backgroundArgb(subtitleBackground),
+            SubtitleStyleSettings.NO_COLOR_ARGB,
+            if (subtitleOutline) {
+                CaptionStyleCompat.EDGE_TYPE_OUTLINE
+            } else {
+                CaptionStyleCompat.EDGE_TYPE_NONE
+            },
+            if (subtitleOutline) {
+                SubtitleStyleSettings.OUTLINE_ARGB
+            } else {
+                SubtitleStyleSettings.NO_COLOR_ARGB
+            },
+            Typeface.DEFAULT,
+        )
     }
     val resizeMode = when (aspectMode) {
         VideoAspect.FIT, VideoAspect.RATIO_16_9, VideoAspect.RATIO_4_3 ->
@@ -4622,8 +4864,12 @@ private fun PlayerVideoSurface(
                 surface?.scaleY = scale
                 (surface?.parent as? ViewGroup)?.clipChildren = true
                 view.clipChildren = true
-                if (subtitleSp > 0f) {
-                    view.subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSp)
+                view.subtitleView?.let { subtitleView ->
+                    if (subtitleSp > 0f) {
+                        subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSp)
+                    }
+                    subtitleView.setStyle(captionStyle)
+                    subtitleView.setBottomPaddingFraction(subtitlePosition.bottomPaddingFraction)
                 }
             },
             modifier = Modifier.fillMaxSize(),
@@ -4659,6 +4905,8 @@ private fun PlayerStatusOverlay(
     isPlayWhenReady: Boolean = true,
     playbackEnded: Boolean = false,
     resumePromptVisible: Boolean = false,
+    onOpenVlc: (() -> Unit)? = null,
+    onChooseExternalPlayer: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val showOverlay = playbackError == null && loadingIndicator.showsOverlay(
@@ -4699,6 +4947,28 @@ private fun PlayerStatusOverlay(
                     fontSize = 11.sp,
                     textAlign = TextAlign.Center,
                 )
+                if (onOpenVlc != null || onChooseExternalPlayer != null) {
+                    Column(
+                        modifier = Modifier.padding(top = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (onOpenVlc != null) {
+                            HudButton(
+                                label = stringResource(R.string.player_error_open_vlc),
+                                onClick = onOpenVlc,
+                                compact = true,
+                            )
+                        }
+                        if (onChooseExternalPlayer != null) {
+                            HudButton(
+                                label = stringResource(R.string.player_error_choose_player),
+                                onClick = onChooseExternalPlayer,
+                                compact = true,
+                            )
+                        }
+                    }
+                }
             }
         } else if (showOverlay) {
             Row(

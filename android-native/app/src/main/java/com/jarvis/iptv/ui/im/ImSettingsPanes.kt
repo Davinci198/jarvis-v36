@@ -64,6 +64,8 @@ import com.jarvis.iptv.data.settings.PlayerOsdStartMenu
 import com.jarvis.iptv.data.settings.PlayerSeekSteps
 import com.jarvis.iptv.data.settings.ProgramIndicator
 import com.jarvis.iptv.data.settings.RecentChannels
+import com.jarvis.iptv.data.settings.SubtitleColor
+import com.jarvis.iptv.data.settings.SubtitlePosition
 import com.jarvis.iptv.data.settings.UserAgentPreset
 import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisUiState
@@ -502,6 +504,103 @@ internal fun ImPlaybackSettingsPane(
                         ImNativeButton(
                             label = stringResource(labelRes),
                             onClick = { viewModel.updateSettings { it.copy(subtitleScalePercent = percent) } },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "player_subtitle_style") {
+            PaneCard {
+                SettingLabel(stringResource(R.string.im_player_subtitle_color))
+                val colorChoices = listOf(
+                    SubtitleColor.WHITE to R.string.im_player_subtitle_color_white,
+                    SubtitleColor.YELLOW to R.string.im_player_subtitle_color_yellow,
+                    SubtitleColor.CYAN to R.string.im_player_subtitle_color_cyan,
+                    SubtitleColor.GREEN to R.string.im_player_subtitle_color_green,
+                    SubtitleColor.ORANGE to R.string.im_player_subtitle_color_orange,
+                )
+                colorChoices.chunked(3).forEach { rowChoices ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowChoices.forEach { (color, labelRes) ->
+                            val selected = settings.subtitleColor == color
+                            ImNativeButton(
+                                label = stringResource(labelRes),
+                                onClick = {
+                                    viewModel.updateSettings {
+                                        it.copy(subtitleTextColor = color.key)
+                                    }
+                                },
+                                selected = selected,
+                                primary = selected,
+                                height = 40.dp,
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(3 - rowChoices.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingLabel(text = stringResource(R.string.im_player_subtitle_outline))
+                    Spacer(Modifier.weight(1f))
+                    ToggleButton(
+                        enabled = settings.subtitleOutline,
+                        onClick = {
+                            viewModel.updateSettings {
+                                it.copy(subtitleOutline = !it.subtitleOutline)
+                            }
+                        },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingLabel(text = stringResource(R.string.im_player_subtitle_background))
+                    Spacer(Modifier.weight(1f))
+                    ToggleButton(
+                        enabled = settings.subtitleBackground,
+                        onClick = {
+                            viewModel.updateSettings {
+                                it.copy(subtitleBackground = !it.subtitleBackground)
+                            }
+                        },
+                    )
+                }
+                SettingLabel(stringResource(R.string.im_player_subtitle_position))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val positionChoices = listOf(
+                        SubtitlePosition.LOW to R.string.im_player_subtitle_position_low,
+                        SubtitlePosition.NORMAL to R.string.im_player_subtitle_position_normal,
+                        SubtitlePosition.HIGH to R.string.im_player_subtitle_position_high,
+                    )
+                    positionChoices.forEach { (position, labelRes) ->
+                        val selected = settings.subtitlePosition == position
+                        ImNativeButton(
+                            label = stringResource(labelRes),
+                            onClick = {
+                                viewModel.updateSettings {
+                                    it.copy(subtitleVerticalPosition = position.key)
+                                }
+                            },
                             selected = selected,
                             primary = selected,
                             height = 40.dp,

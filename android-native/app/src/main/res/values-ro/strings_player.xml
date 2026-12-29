@@ -59,6 +59,11 @@
     <string name="player_history_empty">NICIUN CANAL ÎN ISTORIC</string>
     <string name="player_now_playing">▶ ACUM</string>
     <string name="player_choose_player">Alege player</string>
+    <string name="player_error_open_vlc">DESCHIDE ÎN VLC</string>
+    <string name="player_error_choose_player">ALEGE PLAYER EXTERN</string>
+    <string name="player_gesture_volume">Volum %1$d%%</string>
+    <string name="player_gesture_brightness">Luminozitate %1$d%%</string>
+    <string name="player_gesture_seek">Sari la %1$s</string>
     <string name="player_audio">AUDIO: %1$s</string>
     <string name="player_subtitle">SUB: %1$s</string>
     <string name="player_aspect">ASPECT: %1$s</string>
