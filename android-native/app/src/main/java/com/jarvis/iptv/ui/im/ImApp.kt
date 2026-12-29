@@ -1,6 +1,7 @@
 package com.jarvis.iptv.ui.im
 
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jarvis.iptv.R
+import com.jarvis.iptv.data.deeplink.JarvisShortcuts
 import com.jarvis.iptv.data.epg.EpgReminderScheduler
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
@@ -71,6 +73,7 @@ fun ImApp(viewModel: JarvisViewModel) {
     var seriesDetail by remember { mutableStateOf<Channel?>(null) }
     var quickSeries by remember { mutableStateOf<Channel?>(null) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
+    var consumedPlayRequest by rememberSaveable { mutableStateOf(0L) }
     var settingsUnlockedHash by remember { mutableStateOf<String?>(null) }
     var settingsPinOpen by rememberSaveable { mutableStateOf(false) }
     var selectedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -145,6 +148,12 @@ fun ImApp(viewModel: JarvisViewModel) {
     LaunchedEffect(playerOpen, ui.activeChannel) {
         if (playerOpen && ui.activeChannel == null) playerOpen = false
     }
+    LaunchedEffect(ui.playRequestNonce) {
+        if (ui.playRequestNonce > consumedPlayRequest) {
+            consumedPlayRequest = ui.playRequestNonce
+            if (ui.activeChannel != null) playerOpen = true
+        }
+    }
     LaunchedEffect(route, selectedCategoryId, ui.source.customCategories, ui.source.hydrated) {
         if (route == ImRoute.CATEGORY && ui.source.hydrated) {
             val categoryId = selectedCategoryId
@@ -157,8 +166,12 @@ fun ImApp(viewModel: JarvisViewModel) {
             }
         }
     }
-    LaunchedEffect(ui.settings.reminders) {
-        EpgReminderScheduler.sync(appContext, ui.settings.reminders)
+    LaunchedEffect(ui.settings.reminders, ui.settings.autoSwitchOnReminder) {
+        EpgReminderScheduler.sync(
+            context = appContext,
+            reminders = ui.settings.reminders,
+            autoSwitchOnReminder = ui.settings.autoSwitchOnReminder,
+        )
     }
     LaunchedEffect(categoryNameRequest) {
         categoryNameError = null
@@ -730,6 +743,21 @@ fun ImApp(viewModel: JarvisViewModel) {
                     if (menuTarget.listId == ui.source.currentListId) {
                         viewModel.toggleFavorite(menuTarget.channel.id)
                     }
+                    channelMenuTarget = null
+                },
+                onAddShortcut = {
+                    val added = JarvisShortcuts.addChannelShortcut(
+                        appContext,
+                        menuTarget.channel,
+                        menuTarget.listId,
+                    )
+                    Toast.makeText(
+                        appContext,
+                        appContext.getString(
+                            if (added) R.string.im_shortcut_added else R.string.im_shortcut_unsupported,
+                        ),
+                        Toast.LENGTH_SHORT,
+                    ).show()
                     channelMenuTarget = null
                 },
                 onHide = {

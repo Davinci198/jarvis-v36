@@ -66,6 +66,11 @@ data class HistoryEpisodeResolution(
     val episodes: List<SeriesEpisode>,
 )
 
+data class ResolvedChannel(
+    val listId: String?,
+    val channel: Channel,
+)
+
 data class SourceState(
     val source: SourceConfig? = null,
     val channels: List<Channel> = emptyList(),
@@ -1541,6 +1546,63 @@ class SourceRepository(
         if (loaded.channels.isNotEmpty()) listStoredCache[list.id] = loaded
         return loaded
     }
+
+    /**
+     * Resolves a channel by id for deep links and EPG reminders. Prefers the given
+     * provider list, then the current list, then searches cached/stored saved lists.
+     * When a channel lives in another list, that provider is activated/selected so it
+     * can be played.
+     */
+    suspend fun findChannel(channelId: String, listId: String? = null): ResolvedChannel? {
+        val wanted = channelId.trim()
+        if (wanted.isEmpty()) return null
+        val state = _state.value
+        if (listId == null || listId == state.currentListId) {
+            state.channels.firstOrNull { it.id == wanted }?.let { channel ->
+                return ResolvedChannel(state.currentListId, channel)
+            }
+        }
+        val preferred = listId?.let { id -> state.savedLists.firstOrNull { it.id == id } }
+        if (preferred != null && preferred.id != state.currentListId) {
+            val loaded = loadListForSwitchSafe(preferred)
+            val found = loaded?.channels?.firstOrNull { it.id == wanted }
+            if (found != null) {
+                val switched = switchToProviderForChannel(preferred.id)
+                if (switched.isSuccess) return ResolvedChannel(preferred.id, found)
+            }
+        }
+        if (listId != null && listId != state.currentListId) {
+            state.channels.firstOrNull { it.id == wanted }?.let { channel ->
+                return ResolvedChannel(state.currentListId, channel)
+            }
+        }
+        val ordered = state.savedLists.sortedBy { if (it.id in state.activeListIds) 0 else 1 }
+        for (list in ordered) {
+            if (list.id == state.currentListId) continue
+            val channels = listStoredCache[list.id]?.takeIf { it.channels.isNotEmpty() }?.channels
+                ?: loadListForSwitchSafe(list)?.channels
+            val found = channels?.firstOrNull { it.id == wanted } ?: continue
+            val switched = switchToProviderForChannel(list.id)
+            if (switched.isSuccess) return ResolvedChannel(list.id, found)
+        }
+        return null
+    }
+
+    private suspend fun loadListForSwitchSafe(list: SavedList): StoredChannels? =
+        try {
+            loadListForSwitch(list)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+
+    private suspend fun switchToProviderForChannel(listId: String): Result<Unit> =
+        if (listId in activeListIdsState) {
+            selectProvider(listId)
+        } else {
+            activateSavedList(listId)
+        }
 
     private fun persistCurrentChannelsAsync(source: SourceConfig, stored: StoredChannels) {
         scope.launch {
