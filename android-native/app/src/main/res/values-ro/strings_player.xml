@@ -59,6 +59,11 @@
     <string name="player_history_empty">NICIUN CANAL ÎN ISTORIC</string>
     <string name="player_now_playing">▶ ACUM</string>
     <string name="player_choose_player">Alege player</string>
+    <string name="player_error_open_vlc">DESCHIDE ÎN VLC</string>
+    <string name="player_error_choose_player">ALEGE PLAYER EXTERN</string>
+    <string name="player_gesture_volume">Volum %1$d%%</string>
+    <string name="player_gesture_brightness">Luminozitate %1$d%%</string>
+    <string name="player_gesture_seek">Sari la %1$s</string>
     <string name="player_audio">AUDIO: %1$s</string>
     <string name="player_subtitle">SUB: %1$s</string>
     <string name="player_aspect">ASPECT: %1$s</string>
@@ -94,4 +99,17 @@
     <string name="player_exit_stay">RĂMÂI</string>
     <string name="player_exit_leave">IEȘI</string>
     <string name="player_exit_double_back_hint">Apasă din nou Înapoi pentru a ieși</string>
+    <string name="player_multi_screen">Ecran multiplu</string>
+    <string name="player_multi_title">Ecran multiplu</string>
+    <string name="player_multi_hint">OK / Stânga / Dreapta: schimbă audio • Meniu: schimbă aspectul • Înapoi: ieși</string>
+    <string name="player_multi_audio_chip">%1$s: %2$s</string>
+    <string name="player_multi_audio_badge">AUDIO</string>
+    <string name="player_multi_layout_split">1+1</string>
+    <string name="player_multi_layout_overlay">SUPRAPUNERE</string>
+    <string name="player_multi_exit">IEȘI</string>
+    <string name="player_multi_loading">Se încarcă canalul…</string>
+    <string name="player_multi_error">Canalul nu a putut fi redat</string>
+    <string name="player_multi_picker_title">Ecran multiplu: alege al doilea canal</string>
+    <string name="player_multi_picker_hint">↑↓ selectează · OK pornește · Înapoi închide</string>
+    <string name="player_multi_picker_empty">Nu există alte canale live.</string>
 </resources>

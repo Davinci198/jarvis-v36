@@ -47,12 +47,19 @@ data class OmdbUiState(
     val status: OmdbConnectResult? = null,
 )
 
+data class PlaybackFailure(
+    val channelName: String,
+    val reason: String,
+    val timestampMs: Long,
+)
+
 data class JarvisUiState(
     val source: SourceState = SourceState(),
     val draft: DraftState = DraftState(),
     val epg: EpgState = EpgState(),
     val omdb: OmdbUiState = OmdbUiState(),
     val activeChannel: Channel? = null,
+    val multiScreenChannel: Channel? = null,
     val activeListId: String? = null,
     val resolvedCategories: List<ResolvedCustomCategory> = emptyList(),
     val activeProviderChannels: List<ActiveProviderChannels> = emptyList(),
@@ -66,6 +73,9 @@ data class JarvisUiState(
     val savedSubtitlesCount: Int = 0,
     val profiles: List<AppProfile> = emptyList(),
     val activeProfileId: String = ProfileManager.DEFAULT_PROFILE_ID,
+    val profileLocked: Boolean = false,
     val phoneRemote: PhoneRemoteSession? = null,
     val phoneRemoteStarting: Boolean = false,
+    val lastPlaybackError: PlaybackFailure? = null,
+    val playRequestNonce: Long = 0L,
 )

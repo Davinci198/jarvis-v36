@@ -1,0 +1,968 @@
+package com.jarvis.iptv.ui.player
+
+import android.view.KeyEvent
+import android.view.ViewGroup
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.jarvis.iptv.R
+import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.settings.AppSettings
+import com.jarvis.iptv.ui.JarvisViewModel
+import com.jarvis.iptv.ui.im.ImColors
+import com.jarvis.iptv.ui.im.ImDimens
+import com.jarvis.iptv.ui.im.ImNativeButton
+import com.jarvis.iptv.util.JarvisLog
+import kotlinx.coroutines.CancellationException
+import okhttp3.OkHttpClient
+
+private sealed interface MultiStreamState {
+    data object Resolving : MultiStreamState
+    data class Ready(val url: String, val headers: Map<String, String>) : MultiStreamState
+    data class Error(val message: String) : MultiStreamState
+}
+
+private class PaneEngine(
+    val player: ExoPlayer,
+    val httpClient: OkHttpClient,
+)
+
+@Composable
+private fun rememberPaneEngine(
+    stream: MultiStreamState,
+    settings: AppSettings,
+    context: android.content.Context,
+): PaneEngine? {
+    val ready = stream as? MultiStreamState.Ready
+    val engine = remember(ready?.url, ready?.headers, settings.bufferMs, settings.userAgent) {
+        ready?.let { state ->
+            runCatching {
+                val httpClient = createPlayerHttpClient()
+                val player = try {
+                    createStreamExoPlayer(
+                        context = context,
+                        streamUrl = state.url,
+                        streamHeaders = state.headers,
+                        settings = settings,
+                        httpClient = httpClient,
+                        handleAudioFocus = false,
+                    )
+                } catch (error: Exception) {
+                    shutdownPlayerHttpClient(httpClient)
+                    throw error
+                }
+                PaneEngine(player, httpClient)
+            }.onFailure { error ->
+                JarvisLog.e("MULTI player setup failed url=${PlayerUrls.maskStreamUrl(state.url)}", error)
+            }.getOrNull()
+        }
+    }
+    DisposableEffect(engine) {
+        onDispose {
+            engine?.let { pane ->
+                runCatching { pane.player.stop() }
+                runCatching { pane.player.release() }
+                shutdownPlayerHttpClient(pane.httpClient)
+            }
+        }
+    }
+    return engine
+}
+
+@Composable
+fun MultiScreenScreen(
+    viewModel: JarvisViewModel,
+    primary: Channel,
+    secondary: Channel,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val localView = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val uiState by viewModel.ui.collectAsStateWithLifecycle()
+    val settings = uiState.settings
+    val activity = remember(context) { context.findActivity() }
+    val rootFocus = remember { FocusRequester() }
+
+    var activePane by remember(primary.id, secondary.id) {
+        mutableStateOf(MultiScreenPane.PRIMARY)
+    }
+    var layout by remember { mutableStateOf(MultiScreenLayout.SPLIT) }
+    var primaryAttempt by remember(primary.id) { mutableIntStateOf(0) }
+    var secondaryAttempt by remember(secondary.id) { mutableIntStateOf(0) }
+    var primaryStream by remember(primary.id) {
+        mutableStateOf<MultiStreamState>(MultiStreamState.Resolving)
+    }
+    var secondaryStream by remember(secondary.id) {
+        mutableStateOf<MultiStreamState>(MultiStreamState.Resolving)
+    }
+    var primaryPlaybackError by remember(primary.id) { mutableStateOf<String?>(null) }
+    var secondaryPlaybackError by remember(secondary.id) { mutableStateOf<String?>(null) }
+
+    val fallbackMessage = stringResource(R.string.player_stream_unavailable_fallback)
+
+    LaunchedEffect(primary.id, primaryAttempt) {
+        primaryStream = MultiStreamState.Resolving
+        primaryStream = try {
+            val url = viewModel.resolveStream(primary)
+            val headers = viewModel.streamHeaders(primary)
+            JarvisLog.i(
+                "MULTI resolve ok pane=primary id=${primary.id} url=${PlayerUrls.maskStreamUrl(url)} " +
+                    "headers=${headers.keys.sorted()}"
+            )
+            MultiStreamState.Ready(url, headers)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.e("MULTI resolve failed pane=primary id=${primary.id}", error)
+            MultiStreamState.Error(error.message ?: fallbackMessage)
+        }
+    }
+
+    LaunchedEffect(secondary.id, secondaryAttempt) {
+        secondaryStream = MultiStreamState.Resolving
+        secondaryStream = try {
+            val url = viewModel.resolveStream(secondary)
+            val headers = viewModel.streamHeaders(secondary)
+            JarvisLog.i(
+                "MULTI resolve ok pane=secondary id=${secondary.id} url=${PlayerUrls.maskStreamUrl(url)} " +
+                    "headers=${headers.keys.sorted()}"
+            )
+            MultiStreamState.Ready(url, headers)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.e("MULTI resolve failed pane=secondary id=${secondary.id}", error)
+            MultiStreamState.Error(error.message ?: fallbackMessage)
+        }
+    }
+
+    val primaryEngine = rememberPaneEngine(primaryStream, settings, context)
+    val secondaryEngine = rememberPaneEngine(secondaryStream, settings, context)
+
+    LaunchedEffect(primaryEngine) { primaryPlaybackError = null }
+    LaunchedEffect(secondaryEngine) { secondaryPlaybackError = null }
+
+    DisposableEffect(primaryEngine) {
+        val player = primaryEngine?.player
+        if (player == null) {
+            onDispose { }
+        } else {
+            val listener = object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    JarvisLog.e(
+                        "MULTI playback error pane=primary id=${primary.id} code=${error.errorCodeName}",
+                        error,
+                    )
+                    primaryPlaybackError = context.getString(
+                        R.string.player_playback_error,
+                        error.errorCodeName,
+                    )
+                }
+            }
+            player.addListener(listener)
+            onDispose { player.removeListener(listener) }
+        }
+    }
+
+    DisposableEffect(secondaryEngine) {
+        val player = secondaryEngine?.player
+        if (player == null) {
+            onDispose { }
+        } else {
+            val listener = object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    JarvisLog.e(
+                        "MULTI playback error pane=secondary id=${secondary.id} code=${error.errorCodeName}",
+                        error,
+                    )
+                    secondaryPlaybackError = context.getString(
+                        R.string.player_playback_error,
+                        error.errorCodeName,
+                    )
+                }
+            }
+            player.addListener(listener)
+            onDispose { player.removeListener(listener) }
+        }
+    }
+
+    LaunchedEffect(activePane, primaryEngine?.player, secondaryEngine?.player) {
+        val volumes = MultiScreenModels.volumesFor(activePane)
+        primaryEngine?.player?.volume = volumes.primary
+        secondaryEngine?.player?.volume = volumes.secondary
+        JarvisLog.i("MULTI audio active=$activePane")
+    }
+
+    DisposableEffect(lifecycleOwner, primaryEngine?.player, secondaryEngine?.player) {
+        var pausedByLifecycle = false
+        val observer = LifecycleEventObserver { _, event ->
+            val players = listOfNotNull(primaryEngine?.player, secondaryEngine?.player)
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    if (players.any { it.playWhenReady }) {
+                        pausedByLifecycle = true
+                        players.forEach { it.pause() }
+                    }
+                }
+                Lifecycle.Event.ON_START -> if (pausedByLifecycle) {
+                    pausedByLifecycle = false
+                    players.forEach { it.play() }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(activity, localView) {
+        val controller = activity?.window?.let { WindowCompat.getInsetsController(it, localView) }
+        controller?.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { rootFocus.requestFocus() }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .focusRequester(rootFocus)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                val native = event.nativeKeyEvent
+                val key = native.keyCode
+                val action = native.action
+                val isCenter = key == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    key == KeyEvent.KEYCODE_ENTER ||
+                    key == KeyEvent.KEYCODE_NUMPAD_ENTER
+                when {
+                    key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE -> {
+                        if (action == KeyEvent.ACTION_UP && native.repeatCount == 0) onBack()
+                        true
+                    }
+                    key == KeyEvent.KEYCODE_MENU -> {
+                        if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                            layout = MultiScreenModels.nextLayout(layout)
+                        }
+                        true
+                    }
+                    isCenter || key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                            val activeFailed = if (activePane == MultiScreenPane.PRIMARY) {
+                                primaryStream is MultiStreamState.Error || primaryPlaybackError != null
+                            } else {
+                                secondaryStream is MultiStreamState.Error || secondaryPlaybackError != null
+                            }
+                            if (isCenter && activeFailed) {
+                                if (activePane == MultiScreenPane.PRIMARY) {
+                                    primaryPlaybackError = null
+                                    primaryAttempt += 1
+                                } else {
+                                    secondaryPlaybackError = null
+                                    secondaryAttempt += 1
+                                }
+                            } else {
+                                activePane = MultiScreenModels.togglePane(activePane)
+                            }
+                        }
+                        true
+                    }
+                    key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || key == KeyEvent.KEYCODE_SPACE -> {
+                        if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                            val player = if (activePane == MultiScreenPane.PRIMARY) {
+                                primaryEngine?.player
+                            } else {
+                                secondaryEngine?.player
+                            }
+                            if (player != null) {
+                                if (player.playWhenReady) player.pause() else player.play()
+                            }
+                        }
+                        true
+                    }
+                    key == KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                        if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                            if (activePane == MultiScreenPane.PRIMARY) {
+                                primaryEngine?.player?.play()
+                            } else {
+                                secondaryEngine?.player?.play()
+                            }
+                        }
+                        true
+                    }
+                    key == KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                            if (activePane == MultiScreenPane.PRIMARY) {
+                                primaryEngine?.player?.pause()
+                            } else {
+                                secondaryEngine?.player?.pause()
+                            }
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            },
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                val axis = MultiScreenModels.splitAxis(
+                    widthPx = constraints.maxWidth.toFloat(),
+                    heightPx = constraints.maxHeight.toFloat(),
+                )
+                when (layout) {
+                    MultiScreenLayout.SPLIT -> {
+                        if (axis == MultiScreenSplitAxis.ROW) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                MultiPaneView(
+                                    pane = MultiScreenPane.PRIMARY,
+                                    channel = primary,
+                                    streamState = primaryStream,
+                                    playbackError = primaryPlaybackError,
+                                    player = primaryEngine?.player,
+                                    active = activePane == MultiScreenPane.PRIMARY,
+                                    onSelect = { activePane = MultiScreenPane.PRIMARY },
+                                    onRetry = {
+                                        primaryPlaybackError = null
+                                        primaryAttempt += 1
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                )
+                                MultiPaneView(
+                                    pane = MultiScreenPane.SECONDARY,
+                                    channel = secondary,
+                                    streamState = secondaryStream,
+                                    playbackError = secondaryPlaybackError,
+                                    player = secondaryEngine?.player,
+                                    active = activePane == MultiScreenPane.SECONDARY,
+                                    onSelect = { activePane = MultiScreenPane.SECONDARY },
+                                    onRetry = {
+                                        secondaryPlaybackError = null
+                                        secondaryAttempt += 1
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                )
+                            }
+                        } else {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                MultiPaneView(
+                                    pane = MultiScreenPane.PRIMARY,
+                                    channel = primary,
+                                    streamState = primaryStream,
+                                    playbackError = primaryPlaybackError,
+                                    player = primaryEngine?.player,
+                                    active = activePane == MultiScreenPane.PRIMARY,
+                                    onSelect = { activePane = MultiScreenPane.PRIMARY },
+                                    onRetry = {
+                                        primaryPlaybackError = null
+                                        primaryAttempt += 1
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
+                                )
+                                MultiPaneView(
+                                    pane = MultiScreenPane.SECONDARY,
+                                    channel = secondary,
+                                    streamState = secondaryStream,
+                                    playbackError = secondaryPlaybackError,
+                                    player = secondaryEngine?.player,
+                                    active = activePane == MultiScreenPane.SECONDARY,
+                                    onSelect = { activePane = MultiScreenPane.SECONDARY },
+                                    onRetry = {
+                                        secondaryPlaybackError = null
+                                        secondaryAttempt += 1
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+
+                    MultiScreenLayout.OVERLAY -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            MultiPaneView(
+                                pane = MultiScreenPane.PRIMARY,
+                                channel = primary,
+                                streamState = primaryStream,
+                                playbackError = primaryPlaybackError,
+                                player = primaryEngine?.player,
+                                active = activePane == MultiScreenPane.PRIMARY,
+                                onSelect = { activePane = MultiScreenPane.PRIMARY },
+                                onRetry = {
+                                    primaryPlaybackError = null
+                                    primaryAttempt += 1
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            MultiPaneView(
+                                pane = MultiScreenPane.SECONDARY,
+                                channel = secondary,
+                                streamState = secondaryStream,
+                                playbackError = secondaryPlaybackError,
+                                player = secondaryEngine?.player,
+                                active = activePane == MultiScreenPane.SECONDARY,
+                                onSelect = { activePane = MultiScreenPane.SECONDARY },
+                                onRetry = {
+                                    secondaryPlaybackError = null
+                                    secondaryAttempt += 1
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 12.dp, end = 12.dp)
+                                    .fillMaxWidth(MultiScreenModels.OVERLAY_WIDTH_FRACTION)
+                                    .aspectRatio(MultiScreenModels.OVERLAY_ASPECT_RATIO)
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                        }
+                    }
+                }
+            }
+
+            MultiScreenHud(
+                primary = primary,
+                secondary = secondary,
+                activePane = activePane,
+                layout = layout,
+                onSelectPane = { activePane = it },
+                onToggleLayout = { layout = MultiScreenModels.nextLayout(layout) },
+                onExit = onBack,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MultiPaneView(
+    pane: MultiScreenPane,
+    channel: Channel,
+    streamState: MultiStreamState,
+    playbackError: String?,
+    player: ExoPlayer?,
+    active: Boolean,
+    onSelect: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val borderColor = if (active) ImColors.Accent else ImColors.Outline.copy(alpha = 0.7f)
+    val borderWidth = if (active) 2.dp else 1.dp
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    Box(
+        modifier = modifier
+            .background(Color.Black)
+            .border(borderWidth, borderColor),
+    ) {
+        when (streamState) {
+            MultiStreamState.Resolving -> {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(
+                        color = ImColors.Accent,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.player_multi_loading),
+                        color = ImColors.TextDim,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+
+            is MultiStreamState.Error -> PaneError(
+                message = streamState.message,
+                onRetry = onRetry,
+                modifier = Modifier.align(Alignment.Center),
+            )
+
+            is MultiStreamState.Ready -> when {
+                playbackError != null -> PaneError(
+                    message = playbackError,
+                    onRetry = onRetry,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+
+                player != null -> {
+                    AndroidView(
+                        factory = { viewContext ->
+                            PlayerView(viewContext).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
+                                useController = false
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                                this.player = player
+                            }
+                        },
+                        update = { view ->
+                            view.useController = false
+                            view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            view.player = player
+                        },
+                        onRelease = { view ->
+                            view.player = null
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                else -> PaneError(
+                    message = stringResource(R.string.player_multi_error),
+                    onRetry = onRetry,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+        }
+
+        if (streamState is MultiStreamState.Ready && playbackError == null && player != null) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures { currentOnSelect() }
+                    },
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (active) ImColors.Accent else Color(0xCC000000))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = if (pane == MultiScreenPane.PRIMARY) "A" else "B",
+                color = ImColors.Text,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = channel.name,
+                color = if (active) ImColors.Text else ImColors.TextDim,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 180.dp),
+            )
+            if (active) {
+                Text(
+                    text = stringResource(R.string.player_multi_audio_badge),
+                    color = ImColors.Text,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaneError(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.player_multi_error),
+            color = ImColors.Danger,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = message,
+            color = ImColors.TextDim,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 10.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+        ImNativeButton(
+            label = stringResource(R.string.player_retry),
+            onClick = onRetry,
+            height = 36.dp,
+            contentPadding = PaddingValues(horizontal = 14.dp),
+        )
+    }
+}
+
+@Composable
+private fun MultiScreenHud(
+    primary: Channel,
+    secondary: Channel,
+    activePane: MultiScreenPane,
+    layout: MultiScreenLayout,
+    onSelectPane: (MultiScreenPane) -> Unit,
+    onToggleLayout: () -> Unit,
+    onExit: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xF00F0F0F))
+            .border(1.dp, ImColors.Outline.copy(alpha = 0.5f))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.player_multi_title),
+                color = ImColors.Text,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+            Spacer(Modifier.weight(1f))
+            ImNativeButton(
+                label = if (layout == MultiScreenLayout.SPLIT) {
+                    stringResource(R.string.player_multi_layout_split)
+                } else {
+                    stringResource(R.string.player_multi_layout_overlay)
+                },
+                onClick = onToggleLayout,
+                height = 36.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp),
+            )
+            ImNativeButton(
+                label = stringResource(R.string.player_multi_exit),
+                onClick = onExit,
+                height = 36.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val primarySelected = activePane == MultiScreenPane.PRIMARY
+            ImNativeButton(
+                label = stringResource(
+                    R.string.player_multi_audio_chip,
+                    "A",
+                    primary.name,
+                ),
+                onClick = { onSelectPane(MultiScreenPane.PRIMARY) },
+                selected = primarySelected,
+                primary = primarySelected,
+                height = 36.dp,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.weight(1f),
+            )
+            val secondarySelected = activePane == MultiScreenPane.SECONDARY
+            ImNativeButton(
+                label = stringResource(
+                    R.string.player_multi_audio_chip,
+                    "B",
+                    secondary.name,
+                ),
+                onClick = { onSelectPane(MultiScreenPane.SECONDARY) },
+                selected = secondarySelected,
+                primary = secondarySelected,
+                height = 36.dp,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Text(
+            text = stringResource(R.string.player_multi_hint),
+            color = ImColors.TextDim,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 10.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+internal fun MultiScreenPickerDialog(
+    candidates: List<Channel>,
+    favorites: Set<String>,
+    onSelect: (Channel) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var focusIndex by remember(candidates) { mutableIntStateOf(0) }
+    var centerDownSeen by remember { mutableStateOf(false) }
+    val rootFocus = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { rootFocus.requestFocus() }
+    }
+    LaunchedEffect(focusIndex, candidates.size) {
+        if (candidates.isNotEmpty()) {
+            runCatching {
+                listState.animateScrollToItem(focusIndex.coerceIn(0, candidates.lastIndex))
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ImColors.Scrim)
+                .focusRequester(rootFocus)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    val native = event.nativeKeyEvent
+                    val key = native.keyCode
+                    val action = native.action
+                    val center = key == KeyEvent.KEYCODE_DPAD_CENTER ||
+                        key == KeyEvent.KEYCODE_ENTER ||
+                        key == KeyEvent.KEYCODE_NUMPAD_ENTER
+                    when {
+                        center -> {
+                            if (action == KeyEvent.ACTION_DOWN) {
+                                if (native.repeatCount == 0) centerDownSeen = true
+                            } else if (action == KeyEvent.ACTION_UP) {
+                                val activate = centerDownSeen && native.repeatCount == 0
+                                centerDownSeen = false
+                                if (activate) {
+                                    candidates.getOrNull(focusIndex)?.let(onSelect)
+                                }
+                            }
+                            true
+                        }
+                        key == KeyEvent.KEYCODE_DPAD_UP && action == KeyEvent.ACTION_DOWN -> {
+                            if (focusIndex > 0) focusIndex -= 1
+                            true
+                        }
+                        key == KeyEvent.KEYCODE_DPAD_DOWN && action == KeyEvent.ACTION_DOWN -> {
+                            if (focusIndex < candidates.lastIndex) focusIndex += 1
+                            true
+                        }
+                        (key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE) &&
+                            action == KeyEvent.ACTION_UP && native.repeatCount == 0 -> {
+                            onDismiss()
+                            true
+                        }
+                        key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE -> true
+                        else -> false
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth(0.92f)
+                    .clip(RoundedCornerShape(ImDimens.CardRadius))
+                    .background(ImColors.Menu)
+                    .border(1.dp, ImColors.Outline, RoundedCornerShape(ImDimens.CardRadius))
+                    .padding(16.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.player_multi_picker_title),
+                    color = ImColors.Text,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.player_multi_picker_hint),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 11.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                if (candidates.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.player_multi_picker_empty),
+                        color = ImColors.TextDim,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 18.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        itemsIndexed(candidates, key = { _, channel -> channel.id }) { index, channel ->
+                            val selected = index == focusIndex
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (selected) ImColors.Accent.copy(alpha = 0.35f) else ImColors.Card,
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selected) ImColors.Accent else ImColors.Outline.copy(alpha = 0.5f),
+                                        RoundedCornerShape(10.dp),
+                                    )
+                                    .clickable { onSelect(channel) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (channel.id in favorites) {
+                                    Text(
+                                        text = "★",
+                                        color = ImColors.Amber,
+                                        fontSize = 14.sp,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = channel.name,
+                                        color = ImColors.Text,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    channel.group?.takeIf { it.isNotBlank() }?.let { group ->
+                                        Text(
+                                            text = group,
+                                            color = ImColors.TextDim,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    ImNativeButton(
+                        label = stringResource(R.string.player_cancel),
+                        onClick = onDismiss,
+                        height = 36.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                    )
+                }
+            }
+        }
+    }
+}

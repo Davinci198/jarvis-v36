@@ -84,4 +84,56 @@ class ProfileManagerTest {
         assertEquals(listOf("default"), manager.profiles().map { it.id })
         assertEquals("default", manager.activeProfileId())
     }
+
+    @Test
+    fun setsVerifiesClearsAndPersistsProfilePin() {
+        val store = MemoryStore()
+        val manager = ProfileManager(store)
+        val kids = manager.addProfile("Kids").getOrThrow()
+        assertFalse(manager.isProtected(kids.id))
+        assertFalse(manager.verifyPin(kids.id, "1234"))
+
+        assertFalse(manager.setPin(kids.id, "12a4"))
+        assertFalse(manager.setPin(kids.id, "123"))
+        assertFalse(manager.setPin("missing", "1234"))
+        assertFalse(manager.isProtected(kids.id))
+
+        assertTrue(manager.setPin(kids.id, "1234"))
+        assertTrue(manager.isProtected(kids.id))
+        assertTrue(manager.verifyPin(kids.id, "1234"))
+        assertFalse(manager.verifyPin(kids.id, "4321"))
+        assertFalse(manager.isProtected(ProfileManager.DEFAULT_PROFILE_ID))
+
+        val stored = manager.profiles().first { it.id == kids.id }
+        assertTrue(stored.pinHash != null)
+        assertFalse(stored.pinHash == "1234")
+        assertFalse(store.values.values.any { it.contains("\"1234\"") || it.contains(":1234") })
+
+        val reloaded = ProfileManager(store)
+        assertTrue(reloaded.isProtected(kids.id))
+        assertTrue(reloaded.verifyPin(kids.id, "1234"))
+        assertFalse(reloaded.verifyPin(kids.id, "0000"))
+
+        assertTrue(reloaded.setPin(kids.id, null))
+        assertFalse(reloaded.isProtected(kids.id))
+        val reloadedAfterClear = ProfileManager(store)
+        assertFalse(reloadedAfterClear.isProtected(kids.id))
+        assertNull(reloadedAfterClear.profiles().first { it.id == kids.id }.pinHash)
+    }
+
+    @Test
+    fun oldProfilesJsonWithoutPinHashLoadsAndKeepsWorking() {
+        val store = MemoryStore()
+        store.put(
+            "jarvis.profiles.v1",
+            """{"profiles":[{"id":"default","name":"Default"},{"id":"p-kids","name":"Kids"}],"activeId":"p-kids"}""",
+        )
+        val manager = ProfileManager(store)
+        assertEquals(setOf("default", "p-kids"), manager.profiles().map { it.id }.toSet())
+        assertEquals("p-kids", manager.activeProfileId())
+        assertTrue(manager.profiles().all { it.pinHash == null })
+        assertFalse(manager.isProtected("p-kids"))
+        assertTrue(manager.setPin("p-kids", "0042"))
+        assertTrue(manager.verifyPin("p-kids", "0042"))
+    }
 }

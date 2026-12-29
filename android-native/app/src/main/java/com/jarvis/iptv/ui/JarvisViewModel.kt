@@ -3,6 +3,7 @@ package com.jarvis.iptv.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jarvis.iptv.data.backup.BackupCodec
+import com.jarvis.iptv.data.deeplink.JarvisDeepLink
 import com.jarvis.iptv.data.epg.EpgController
 import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.epg.EpgState
@@ -36,6 +37,7 @@ import com.jarvis.iptv.data.settings.ParentalControl
 import com.jarvis.iptv.data.settings.SettingsTransferCodec
 import com.jarvis.iptv.data.settings.UserAgentConfig
 import com.jarvis.iptv.data.subtitles.SubtitleCache
+import com.jarvis.iptv.ui.player.MultiScreenModels
 import com.jarvis.iptv.update.AppUpdater
 import com.jarvis.iptv.update.InstallPermissionRequiredException
 import com.jarvis.iptv.update.UpdateInfo
@@ -84,6 +86,10 @@ class JarvisViewModel(
     private var providerChannelsJob: Job? = null
     private var providerChannelsRefreshPending = false
     private var pendingSilentRefresh = false
+    private data class PendingChannelOpen(val channelId: String, val listId: String?)
+    private var pendingChannelOpen: PendingChannelOpen? = null
+    private var channelOpenInFlight = false
+    private val channelOpenMutex = Mutex()
     private var submitInFlight = false
     private var rawProviderChannels: List<ActiveProviderChannels> = emptyList()
     private val providerSwitchMutex = Mutex()
@@ -101,6 +107,7 @@ class JarvisViewModel(
         JarvisLog.i("UI ViewModel init")
         val initialSettings = settingsStore?.load() ?: AppSettings()
         UserAgentConfig.update(initialSettings.userAgent)
+        val activeLocked = profiles?.activeProfile()?.pinHash != null
         _ui.update {
             it.copy(
                 settings = initialSettings,
@@ -108,6 +115,7 @@ class JarvisViewModel(
                 savedSubtitlesCount = subtitleCache?.list()?.size ?: 0,
                 profiles = profiles?.profiles().orEmpty(),
                 activeProfileId = profiles?.activeProfileId() ?: ProfileManager.DEFAULT_PROFILE_ID,
+                profileLocked = activeLocked,
             )
         }
         viewModelScope.launch {
@@ -126,6 +134,9 @@ class JarvisViewModel(
                     sourceState.channels,
                     _ui.value.settings.epgChannelMap,
                 )
+                if (sourceState.hydrated) {
+                    tryProcessPendingChannelOpen()
+                }
             }
         }
         val epgController = epg
@@ -154,6 +165,7 @@ class JarvisViewModel(
             restoreDraft()
             migrateSettingsForCurrentProvider()
             maybeAutoRefresh()
+            tryProcessPendingChannelOpen()
             JarvisLog.i(
                 "UI init ready formReady=${_ui.value.draft.formReady} " +
                     "channels=${_ui.value.source.channels.size} favorites=${_ui.value.source.favorites.size}"
@@ -866,6 +878,52 @@ class JarvisViewModel(
         applyProfileChange(manager)
     }
 
+    fun verifyProfilePin(profileId: String, pin: String): Boolean =
+        profiles?.verifyPin(profileId, pin) == true
+
+    /** Unlocks the protected profile active at app startup; keeps pending deep links until unlocked. */
+    fun unlockActiveProfile(pin: String): Boolean {
+        val manager = profiles
+        if (manager == null) {
+            _ui.update { it.copy(profileLocked = false) }
+            return true
+        }
+        val active = manager.activeProfileId()
+        if (!manager.verifyPin(active, pin)) return false
+        _ui.update { it.copy(profileLocked = false) }
+        JarvisLog.i("UI profile unlocked id=$active")
+        tryProcessPendingChannelOpen()
+        return true
+    }
+
+    /** Switches profiles only after verifying the target profile PIN when one is set. */
+    fun switchProfileWithPin(profileId: String, pin: String): Boolean {
+        val manager = profiles ?: return false
+        if (manager.profiles().none { it.id == profileId }) return false
+        if (manager.isProtected(profileId) && !manager.verifyPin(profileId, pin)) return false
+        if (manager.activeProfileId() == profileId) return true
+        if (!manager.switchTo(profileId)) return false
+        applyProfileChange(manager)
+        return true
+    }
+
+    fun setProfilePin(profileId: String, pin: String?): Boolean {
+        val manager = profiles ?: return false
+        val updated = manager.setPin(profileId, pin)
+        if (!updated) return false
+        val cleared = pin.isNullOrBlank()
+        _ui.update { it.copy(profiles = manager.profiles()) }
+        JarvisLog.i("UI profile pin ${if (cleared) "cleared" else "set"} id=$profileId")
+        showToast(
+            if (cleared) {
+                AppMessages.t("Profile PIN removed.", "PIN-ul profilului a fost eliminat.")
+            } else {
+                AppMessages.t("Profile PIN set.", "PIN-ul profilului a fost setat.")
+            },
+        )
+        return true
+    }
+
     fun addProfile(name: String) {
         val manager = profiles ?: return
         manager.addProfile(name).onSuccess { profile ->
@@ -937,9 +995,12 @@ class JarvisViewModel(
                         settings = loadedSettings,
                         profiles = manager.profiles(),
                         activeProfileId = manager.activeProfileId(),
+                        profileLocked = false,
+                        lastPlaybackError = null,
                         source = SourceState(loading = true),
                         activeListId = null,
                         activeChannel = null,
+                        multiScreenChannel = null,
                         activeSeries = null,
                         activeSeriesEpisodes = emptyList(),
                         resolvedCategories = emptyList(),
@@ -1071,6 +1132,10 @@ class JarvisViewModel(
     }
 
     fun playChannel(channel: Channel) {
+        if (_ui.value.profileLocked) {
+            JarvisLog.w("UI playChannel blocked: profile locked")
+            return
+        }
         JarvisLog.i(
             "UI playChannel id=${channel.id} kind=${channel.kind} name=${channel.name.take(80)} " +
                 "stalking=${channel.stalker} hasUrl=${channel.url.isNotBlank()} hasCmd=${!channel.cmd.isNullOrBlank()}"
@@ -1078,10 +1143,130 @@ class JarvisViewModel(
         _ui.update {
             it.copy(
                 activeChannel = channel,
+                multiScreenChannel = null,
                 activeListId = repo.state.value.currentListId,
             )
         }
         repo.recordWatch(channel)
+    }
+
+    fun startMultiScreen(secondary: Channel) {
+        if (_ui.value.profileLocked) return
+        val primary = _ui.value.activeChannel
+        if (!MultiScreenModels.isValidPair(primary, secondary)) {
+            if (primary == null) {
+                showToast(AppMessages.t("Open a live channel first.", "Deschide mai întâi un canal live."))
+            } else if (primary.kind != ChannelKind.LIVE || secondary.kind != ChannelKind.LIVE) {
+                showToast(
+                    AppMessages.t(
+                        "Multi-screen works only with live channels.",
+                        "Multi-screen funcționează doar cu canale live.",
+                    ),
+                )
+            } else if (primary.id == secondary.id) {
+                showToast(AppMessages.t("Choose a different channel.", "Alege un alt canal."))
+            }
+            return
+        }
+        val primaryChannel = primary ?: return
+        _ui.update { it.copy(multiScreenChannel = secondary) }
+        repo.recordWatch(secondary)
+        JarvisLog.i("UI startMultiScreen primary=${primaryChannel.id} secondary=${secondary.id}")
+    }
+
+    fun stopMultiScreen() {
+        if (_ui.value.multiScreenChannel == null) return
+        JarvisLog.i("UI stopMultiScreen")
+        _ui.update { it.copy(multiScreenChannel = null) }
+    }
+
+    fun reportPlaybackFailure(channel: Channel, reason: String) {
+        val text = reason.trim()
+        if (text.isEmpty()) return
+        val failure = PlaybackFailure(
+            channelName = channel.name.take(120),
+            reason = text.replace('\n', ' ').take(300),
+            timestampMs = System.currentTimeMillis(),
+        )
+        _ui.update { state ->
+            state.copy(lastPlaybackError = failure)
+        }
+        JarvisLog.w("UI playback failure channel=${channel.id} reason=${text.take(120)}")
+    }
+
+    /** Handles `jarvis://watch?channel=...&list=...` deep links (cold and warm start). */
+    fun openDeepLink(raw: String?) {
+        val request = JarvisDeepLink.parse(raw)
+        if (request == null) {
+            JarvisLog.w("UI deep link ignored")
+            return
+        }
+        requestOpenChannel(request.channelId, request.listId)
+    }
+
+    /** Handles reminder notification taps and auto-switch broadcasts. */
+    fun openReminderChannel(channelId: String, listId: String?) {
+        requestOpenChannel(channelId, listId)
+    }
+
+    private fun requestOpenChannel(channelId: String, listId: String?) {
+        val wanted = channelId.trim()
+        if (wanted.isEmpty()) return
+        pendingChannelOpen = PendingChannelOpen(wanted, listId?.trim()?.takeIf { it.isNotEmpty() })
+        tryProcessPendingChannelOpen()
+    }
+
+    private fun bumpPlayRequest() {
+        _ui.update { state ->
+            val next = maxOf(System.currentTimeMillis(), state.playRequestNonce + 1L)
+            state.copy(playRequestNonce = next)
+        }
+    }
+
+    private fun tryProcessPendingChannelOpen() {
+        if (!_ui.value.source.hydrated || _ui.value.profileLocked) return
+        val request = pendingChannelOpen ?: return
+        if (channelOpenInFlight) return
+        pendingChannelOpen = null
+        channelOpenInFlight = true
+        viewModelScope.launch {
+            try {
+                channelOpenMutex.withLock {
+                    val settings = _ui.value.settings
+                    val resolved = repo.findChannel(request.channelId, request.listId) { channel ->
+                        settings.parentalLockEnabled && ParentalControl.isAdultChannel(channel)
+                    }
+                    if (resolved != null) {
+                        if (settings.parentalLockEnabled && ParentalControl.isAdultChannel(resolved.channel)) {
+                            JarvisLog.w("UI openChannel blocked by parental lock id=${resolved.channel.id}")
+                            showToast(
+                                AppMessages.t(
+                                    "This channel is locked by parental control.",
+                                    "Acest canal este blocat de controlul parental.",
+                                ),
+                            )
+                        } else {
+                            JarvisLog.i("UI openChannel resolved id=${resolved.channel.id} list=${resolved.listId}")
+                            playChannel(resolved.channel)
+                            bumpPlayRequest()
+                        }
+                    } else {
+                        JarvisLog.w("UI openChannel not found id=${request.channelId}")
+                        showToast(
+                            AppMessages.t(
+                                "Channel not found.",
+                                "Canalul nu a fost găsit.",
+                            ),
+                        )
+                    }
+                }
+            } finally {
+                channelOpenInFlight = false
+                if (pendingChannelOpen != null && _ui.value.source.hydrated && !_ui.value.profileLocked) {
+                    tryProcessPendingChannelOpen()
+                }
+            }
+        }
     }
 
     suspend fun createCategory(name: String, initialRef: ChannelRef? = null): Result<Unit> {

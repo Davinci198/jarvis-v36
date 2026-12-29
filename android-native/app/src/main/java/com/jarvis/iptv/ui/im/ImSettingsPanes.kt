@@ -48,7 +48,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.diagnostics.AndroidCodecDiagnostics
+import com.jarvis.iptv.data.diagnostics.AndroidNetworkDiagnostics
 import com.jarvis.iptv.data.diagnostics.CodecRow
+import com.jarvis.iptv.data.diagnostics.NetworkDiagnostics
+import com.jarvis.iptv.data.diagnostics.NetworkProbeReason
+import com.jarvis.iptv.data.diagnostics.NetworkProbeResult
 import com.jarvis.iptv.data.epg.EpgStatus
 import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.data.settings.ChannelTransition
@@ -64,6 +68,8 @@ import com.jarvis.iptv.data.settings.PlayerOsdStartMenu
 import com.jarvis.iptv.data.settings.PlayerSeekSteps
 import com.jarvis.iptv.data.settings.ProgramIndicator
 import com.jarvis.iptv.data.settings.RecentChannels
+import com.jarvis.iptv.data.settings.SubtitleColor
+import com.jarvis.iptv.data.settings.SubtitlePosition
 import com.jarvis.iptv.data.settings.UserAgentPreset
 import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisUiState
@@ -71,7 +77,9 @@ import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.sources.readBytesUri
 import com.jarvis.iptv.ui.sources.writeBytesUri
 import com.jarvis.iptv.util.JarvisLog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun PaneCard(
@@ -512,6 +520,103 @@ internal fun ImPlaybackSettingsPane(
                 }
             }
         }
+        item(key = "player_subtitle_style") {
+            PaneCard {
+                SettingLabel(stringResource(R.string.im_player_subtitle_color))
+                val colorChoices = listOf(
+                    SubtitleColor.WHITE to R.string.im_player_subtitle_color_white,
+                    SubtitleColor.YELLOW to R.string.im_player_subtitle_color_yellow,
+                    SubtitleColor.CYAN to R.string.im_player_subtitle_color_cyan,
+                    SubtitleColor.GREEN to R.string.im_player_subtitle_color_green,
+                    SubtitleColor.ORANGE to R.string.im_player_subtitle_color_orange,
+                )
+                colorChoices.chunked(3).forEach { rowChoices ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowChoices.forEach { (color, labelRes) ->
+                            val selected = settings.subtitleColor == color
+                            ImNativeButton(
+                                label = stringResource(labelRes),
+                                onClick = {
+                                    viewModel.updateSettings {
+                                        it.copy(subtitleTextColor = color.key)
+                                    }
+                                },
+                                selected = selected,
+                                primary = selected,
+                                height = 40.dp,
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(3 - rowChoices.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingLabel(text = stringResource(R.string.im_player_subtitle_outline))
+                    Spacer(Modifier.weight(1f))
+                    ToggleButton(
+                        enabled = settings.subtitleOutline,
+                        onClick = {
+                            viewModel.updateSettings {
+                                it.copy(subtitleOutline = !it.subtitleOutline)
+                            }
+                        },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingLabel(text = stringResource(R.string.im_player_subtitle_background))
+                    Spacer(Modifier.weight(1f))
+                    ToggleButton(
+                        enabled = settings.subtitleBackground,
+                        onClick = {
+                            viewModel.updateSettings {
+                                it.copy(subtitleBackground = !it.subtitleBackground)
+                            }
+                        },
+                    )
+                }
+                SettingLabel(stringResource(R.string.im_player_subtitle_position))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val positionChoices = listOf(
+                        SubtitlePosition.LOW to R.string.im_player_subtitle_position_low,
+                        SubtitlePosition.NORMAL to R.string.im_player_subtitle_position_normal,
+                        SubtitlePosition.HIGH to R.string.im_player_subtitle_position_high,
+                    )
+                    positionChoices.forEach { (position, labelRes) ->
+                        val selected = settings.subtitlePosition == position
+                        ImNativeButton(
+                            label = stringResource(labelRes),
+                            onClick = {
+                                viewModel.updateSettings {
+                                    it.copy(subtitleVerticalPosition = position.key)
+                                }
+                            },
+                            selected = selected,
+                            primary = selected,
+                            height = 40.dp,
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
         item(key = "player_toggles") {
             PaneCard {
                 Row(
@@ -715,6 +820,28 @@ internal fun ImPlaybackSettingsPane(
         item(key = "player_reminders") {
             PaneCard {
                 SettingLabel(stringResource(R.string.im_player_reminders))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingLabel(text = stringResource(R.string.im_player_reminder_auto_switch))
+                    Spacer(Modifier.weight(1f))
+                    ToggleButton(
+                        enabled = settings.autoSwitchOnReminder,
+                        onClick = {
+                            viewModel.updateSettings {
+                                it.copy(autoSwitchOnReminder = !it.autoSwitchOnReminder)
+                            }
+                        },
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.im_player_reminder_auto_switch_desc),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                )
                 if (reminders.isEmpty()) {
                     Text(
                         text = stringResource(R.string.im_player_no_reminders),
@@ -1575,13 +1702,24 @@ internal fun ImDiagnosticsPane(
     val scope = rememberCoroutineScope()
     var logTick by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf<String?>(null) }
+    var probing by remember { mutableStateOf(false) }
+    var probeResult by remember { mutableStateOf<NetworkProbeResult?>(null) }
     val logLines = remember(logTick) { JarvisLog.dump().lineSequence().count { it.isNotBlank() } }
     val codecReport = remember { AndroidCodecDiagnostics.query(context) }
+    var networkSummary by remember(context) {
+        mutableStateOf(AndroidNetworkDiagnostics.connectionSummary(context))
+    }
     LaunchedEffect(codecReport) {
         JarvisLog.i(codecReport.logLine())
     }
     val settings = ui.settings
     val epg = ui.epg
+    val lastPlaybackFailure = ui.lastPlaybackError
+    val lastPlaybackFailureLabel = if (lastPlaybackFailure == null) {
+        stringResource(R.string.im_diag_playback_none)
+    } else {
+        "${lastPlaybackFailure.channelName} · ${ImFormat.dateTime(lastPlaybackFailure.timestampMs)}"
+    }
     val versionLabel = buildString {
         append(ui.update.currentVersionName.ifEmpty { "?" })
         if (ui.update.currentVersionCode > 0L) append(" (").append(ui.update.currentVersionCode).append(")")
@@ -1627,6 +1765,17 @@ internal fun ImDiagnosticsPane(
                     appendLine("bufferMs=${settings.bufferMs}")
                     appendLine("aspect=${settings.aspectMode}")
                     appendLine("parental=${settings.parentalLockEnabled}")
+                    appendLine("networkTransport=$networkSummary")
+                    val playbackFailure = ui.lastPlaybackError
+                    appendLine(
+                        if (playbackFailure == null) {
+                            "lastPlaybackError=none"
+                        } else {
+                            "lastPlaybackError=channel=${playbackFailure.channelName.replace('\n', ' ')} " +
+                                "at=${playbackFailure.timestampMs} reason=${playbackFailure.reason.replace('\n', ' ')}"
+                        },
+                    )
+                    probeResult?.let { appendLine(NetworkDiagnostics.exportLine(it)) }
                     appendLine(codecReport.logLine())
                     appendLine("---- log ----")
                     appendLine(JarvisLog.dump())
@@ -1649,6 +1798,8 @@ internal fun ImDiagnosticsPane(
         stringResource(R.string.im_diag_last_playlist) to lastPlaylist,
         stringResource(R.string.im_diag_last_epg) to lastEpg,
         stringResource(R.string.im_diag_reminders) to settings.remindersFor(ui.source.currentListId).size.toString(),
+        stringResource(R.string.im_diag_network) to networkSummary,
+        stringResource(R.string.im_diag_last_playback_error) to lastPlaybackFailureLabel,
         stringResource(R.string.im_diag_log_lines) to logLines.toString(),
     )
 
@@ -1684,6 +1835,116 @@ internal fun ImDiagnosticsPane(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+            }
+        }
+        item(key = "diag_playback") {
+            PaneCard {
+                SettingLabel(stringResource(R.string.im_diag_last_playback_error))
+                if (lastPlaybackFailure == null) {
+                    Text(
+                        text = stringResource(R.string.im_diag_playback_none),
+                        color = ImColors.TextDim,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 12.sp,
+                    )
+                } else {
+                    Text(
+                        text = "${lastPlaybackFailure.channelName} · ${ImFormat.dateTime(lastPlaybackFailure.timestampMs)}",
+                        color = ImColors.Text,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = lastPlaybackFailure.reason,
+                        color = ImColors.Danger,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                }
+            }
+        }
+        item(key = "diag_network") {
+            PaneCard {
+                SettingLabel(stringResource(R.string.im_diag_network_title))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.im_diag_network_connection),
+                        color = ImColors.TextDim,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = networkSummary,
+                        color = ImColors.Text,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                ImNativeButton(
+                    label = stringResource(
+                        if (probing) R.string.im_diag_network_testing else R.string.im_diag_network_test,
+                    ),
+                    onClick = {
+                        if (!probing) {
+                            probing = true
+                            probeResult = null
+                            val target = NetworkDiagnostics.targetForSource(ui.source.source)
+                            scope.launch {
+                                val result = runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        NetworkDiagnostics.probe(target.host, target.port)
+                                    }
+                                }.getOrElse { error ->
+                                    NetworkProbeResult(
+                                        target = target.label,
+                                        host = target.host,
+                                        port = target.port,
+                                        reachable = false,
+                                        reason = NetworkProbeReason.UNKNOWN,
+                                        detail = error.javaClass.simpleName,
+                                    )
+                                }
+                                probeResult = result
+                                networkSummary = AndroidNetworkDiagnostics.connectionSummary(context)
+                                probing = false
+                                JarvisLog.i("DIAG ${NetworkDiagnostics.exportLine(result)}")
+                            }
+                        }
+                    },
+                    enabled = !probing,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                probeResult?.let { result ->
+                    Text(
+                        text = if (result.reason == NetworkProbeReason.OK) {
+                            stringResource(
+                                R.string.im_diag_net_result_ok,
+                                result.target,
+                                result.dnsMs ?: 0L,
+                                result.connectMs ?: 0L,
+                            )
+                        } else {
+                            result.target
+                        },
+                        color = ImColors.Text,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 12.sp,
+                    )
+                    Text(
+                        text = probeReasonLabel(result.reason),
+                        color = if (result.reachable) ImColors.Success else ImColors.Danger,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
             }
         }
@@ -1763,3 +2024,16 @@ private fun CodecReportSection(
         }
     }
 }
+
+@Composable
+private fun probeReasonLabel(reason: NetworkProbeReason): String = stringResource(
+    when (reason) {
+        NetworkProbeReason.OK -> R.string.im_diag_net_ok
+        NetworkProbeReason.DNS_FAILURE -> R.string.im_diag_net_dns
+        NetworkProbeReason.TIMEOUT -> R.string.im_diag_net_timeout
+        NetworkProbeReason.UNREACHABLE -> R.string.im_diag_net_unreachable
+        NetworkProbeReason.CONNECT_REFUSED -> R.string.im_diag_net_refused
+        NetworkProbeReason.CONNECT_FAILED -> R.string.im_diag_net_failed
+        NetworkProbeReason.UNKNOWN -> R.string.im_diag_net_unknown
+    },
+)

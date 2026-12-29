@@ -1,5 +1,6 @@
 package com.jarvis.iptv.data.profiles
 
+import com.jarvis.iptv.data.settings.ParentalControl
 import com.jarvis.iptv.data.storage.KeyValueStore
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -9,6 +10,7 @@ import kotlinx.serialization.json.Json
 data class AppProfile(
     val id: String,
     val name: String,
+    val pinHash: String? = null,
 )
 
 @Serializable
@@ -100,6 +102,34 @@ class ProfileManager(
         return Result.success(Unit)
     }
 
+    /** Sets a 4-digit profile PIN (hashed) or clears it when [pin] is null/blank. */
+    @Synchronized
+    fun setPin(profileId: String, pin: String?): Boolean {
+        if (profilesState.none { it.id == profileId }) return false
+        val normalized = pin?.trim()?.takeIf { it.isNotEmpty() }
+        val hash = if (normalized == null) {
+            null
+        } else {
+            if (!ParentalControl.isValidPin(normalized)) return false
+            ParentalControl.hashPin(normalized)
+        }
+        profilesState = profilesState.map { profile ->
+            if (profile.id == profileId) profile.copy(pinHash = hash) else profile
+        }
+        persist()
+        return true
+    }
+
+    @Synchronized
+    fun isProtected(profileId: String): Boolean =
+        profilesState.firstOrNull { it.id == profileId }?.pinHash?.isNotBlank() == true
+
+    @Synchronized
+    fun verifyPin(profileId: String, pin: String): Boolean {
+        val storedHash = profilesState.firstOrNull { it.id == profileId }?.pinHash ?: return false
+        return ParentalControl.verifyPin(pin, storedHash)
+    }
+
     @Synchronized
     fun deleteProfile(profileId: String): Result<Unit> {
         if (profileId == DEFAULT_PROFILE_ID) {
@@ -130,14 +160,22 @@ class ProfileManager(
             return listOf(defaultProfile()) to DEFAULT_PROFILE_ID
         }
         val profiles = LinkedHashMap<String, AppProfile>()
-        profiles[DEFAULT_PROFILE_ID] = envelope.profiles
-            .firstOrNull { it.id == DEFAULT_PROFILE_ID }
-            ?: defaultProfile()
+        val storedDefault = envelope.profiles.firstOrNull { it.id == DEFAULT_PROFILE_ID }
+        profiles[DEFAULT_PROFILE_ID] = storedDefault?.let {
+            defaultProfile().copy(pinHash = it.pinHash?.trim()?.takeIf { hash -> hash.isNotEmpty() })
+        } ?: defaultProfile()
         for (profile in envelope.profiles) {
             if (profile.id.isBlank() || profile.id == DEFAULT_PROFILE_ID) continue
             if (profiles.size >= MAX_PROFILES) break
             val name = validateName(profile.name) ?: continue
-            profiles.putIfAbsent(profile.id, AppProfile(profile.id, name))
+            profiles.putIfAbsent(
+                profile.id,
+                AppProfile(
+                    id = profile.id,
+                    name = name,
+                    pinHash = profile.pinHash?.trim()?.takeIf { it.isNotEmpty() },
+                ),
+            )
         }
         val activeId = envelope.activeId.takeIf { it in profiles } ?: DEFAULT_PROFILE_ID
         return profiles.values.toList() to activeId
