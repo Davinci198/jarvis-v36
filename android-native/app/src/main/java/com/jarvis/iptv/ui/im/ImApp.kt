@@ -335,35 +335,34 @@ fun ImApp(viewModel: JarvisViewModel) {
         menuOpen = true
     }
 
-    BackHandler(
-        enabled = menuOpen || showingPlayer || detailChannel != null ||
-            seriesDetail != null || quickSeries != null || route != ImRoute.LIVE ||
-            settingsPinOpen,
-    ) {
-        when {
-            menuOpen -> menuOpen = false
-            showingPlayer -> {
-                if (ui.multiScreenTarget != null) {
-                    viewModel.stopMultiScreen()
-                } else {
-                    playerOpen = false
-                }
-            }
-            settingsPinOpen -> settingsPinOpen = false
-            quickSeries != null -> quickSeries = null
-            detailChannel != null -> detailChannel = null
-            seriesDetail != null -> seriesDetail = null
-            route == ImRoute.CATEGORY -> {
+    BackHandler(enabled = true) {
+        val categoryReturnRoute = ImRoute.entries.firstOrNull { it.name == categoryReturnRouteName }
+        when (
+            val action = ImBackNavigation.decide(
+                menuOpen = menuOpen,
+                showingPlayer = showingPlayer,
+                multiScreenActive = ui.multiScreenTarget != null,
+                settingsPinOpen = settingsPinOpen,
+                quickSeriesOpen = quickSeries != null,
+                detailOpen = detailChannel != null,
+                seriesDetailOpen = seriesDetail != null,
+                route = route,
+                categoryReturnRoute = categoryReturnRoute,
+            )
+        ) {
+            ImBackAction.CloseMenu -> menuOpen = false
+            ImBackAction.ClosePlayer -> playerOpen = false
+            ImBackAction.StopMultiScreen -> viewModel.stopMultiScreen()
+            ImBackAction.CloseSettingsPin -> settingsPinOpen = false
+            ImBackAction.CloseQuickSeries -> quickSeries = null
+            ImBackAction.CloseDetail -> detailChannel = null
+            ImBackAction.CloseSeriesDetail -> seriesDetail = null
+            is ImBackAction.Navigate -> {
                 selectedCategoryId = null
-                val backRoute = ImRoute.entries.firstOrNull { it.name == categoryReturnRouteName }
-                    ?.takeIf { it != ImRoute.CATEGORY }
-                    ?: ImRoute.LIVE
-                routeName = backRoute.name
+                routeName = action.route.name
             }
 
-            route != ImRoute.LIVE -> {
-                routeName = ImRoute.LIVE.name
-            }
+            ImBackAction.OpenMenu -> menuOpen = true
         }
     }
 
