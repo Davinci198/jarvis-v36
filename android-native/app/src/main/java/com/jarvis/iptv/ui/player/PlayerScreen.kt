@@ -124,6 +124,8 @@ import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.PlaybackTarget
+import com.jarvis.iptv.data.model.SeasonEpisodes
+import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SeriesResume
 import com.jarvis.iptv.data.model.seasonsForEpisodes
 import com.jarvis.iptv.data.settings.ChannelTransition
@@ -2825,49 +2827,12 @@ private fun PlayerContent(
                 modifier = Modifier.fillMaxSize(),
             )
             if (resumePromptMs > 0L && !isInPip) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .widthIn(max = 520.dp)
-                        .fillMaxWidth(0.86f)
-                        .clip(RoundedCornerShape(ImDimens.CardRadius))
-                        .background(ImColors.Dialog)
-                        .border(1.dp, ImColors.Outline, RoundedCornerShape(ImDimens.CardRadius))
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Text(
-                        text = stringResource(
-                            R.string.player_resume_prompt,
-                            PlayerSeek.formatTime(resumePromptMs),
-                        ),
-                        color = ImColors.Text,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        ResumePromptButton(
-                            label = stringResource(R.string.player_resume_continue),
-                            focused = resumePromptChoice == 0,
-                            primary = true,
-                            onClick = { chooseResumeContinue() },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ResumePromptButton(
-                            label = stringResource(R.string.player_resume_start_over),
-                            focused = resumePromptChoice == 1,
-                            primary = false,
-                            onClick = { chooseResumeStartOver() },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
+                PlayerResumePromptOverlay(
+                    resumePromptMs = resumePromptMs,
+                    resumePromptChoice = resumePromptChoice,
+                    onContinue = { chooseResumeContinue() },
+                    onStartOver = { chooseResumeStartOver() },
+                )
             }
             resumeNotice?.takeIf { !seekHudVisible }?.let { notice ->
                 Text(
@@ -3346,100 +3311,67 @@ private fun PlayerContent(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            if (seriesPanelOpen) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(Color.Black.copy(alpha = 0.45f)),
-                )
-                ImSeriesSidePane(
-                    series = seriesParent,
-                    seasons = seriesSeasons,
-                    episodes = activeSeasonEpisodes,
-                    seasonIndex = safeSeriesSeasonIndex,
-                    episodeIndex = safeSeriesEpisodeIndex,
-                    loading = false,
-                    error = null,
-                    seasonsFocused = !seriesPanelZoneEpisodes,
-                    episodesFocused = seriesPanelZoneEpisodes,
-                    onRetry = {},
-                    onSeasonTap = { index ->
-                        seriesPanelSeasonIndex = index
-                        seriesPanelEpisodeIndex = seriesEpisodeIndexForSeason(index)
-                        seriesPanelZoneEpisodes = false
-                    },
-                    onEpisodeTap = { index ->
-                        activeSeasonEpisodes.getOrNull(index)?.let { episode ->
-                            selectTarget(PlaybackTarget(activeProviderListId, episode.channel))
-                        }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .fillMaxWidth(if (isWidePlayer) 0.6f else 0.92f)
-                        .widthIn(max = 460.dp)
-                        .padding(12.dp),
-                )
-            }
-            if (channelListOpen) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(Color.Black.copy(alpha = 0.55f)),
-                )
-                ChannelPickerPanel(
-                    targets = pickerTargets,
-                    selectedIndex = pickerIndex,
-                    currentTarget = currentTarget,
-                    listState = pickerListState,
-                    seasonNumber = channel.seasonNumber.takeIf { isSeriesEpisode },
-                    programs = pickerPrograms,
-                    programsLoading = uiState.epg.isLoadingFor(pickerPreview),
-                    programsFocused = pickerEpgFocused,
-                    selectedProgramIndex = pickerProgramIndex,
-                    programsEnabled = channel.kind == ChannelKind.LIVE,
-                    onProgramTap = { idx ->
-                        pickerProgramIndex = idx
-                        pickerEpgFocused = true
-                        interactionTick += 1
-                    },
-                    groups = if (canBrowsePickerGroups) pickerGroupIds else emptyList(),
-                    groupCounts = pickerGroupCounts,
-                    categoryLabels = pickerCategoryLabels,
-                    activeGroup = activePickerGroup,
-                    groupsOpen = pickerGroupsOpen,
-                    focusedGroupIndex = pickerGroupIndex,
-                    onSelect = { selectTarget(it) },
-                    onChannelLongPress = { openPlayerChannelMenu(it) },
-                    modifier = Modifier.align(Alignment.CenterStart),
-                )
-            }
-            if (historyListOpen) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(Color.Black.copy(alpha = 0.55f)),
-                )
-                HistoryPanel(
-                    items = historyItems,
-                    selectedIndex = historyIndex,
-                    currentChannelId = channel.id,
-                    listState = historyListState,
-                    resolvingId = resolvingHistoryId,
-                    notice = historyNotice,
-                    onSelect = { playHistoryItem(it) },
-                    onRemoveSelected = { removeSelectedHistoryChannel() },
-                    onClearAll = {
-                        JarvisLog.i("PLAYER history clear")
-                        viewModel.clearHistory()
-                        historyFooterIndex = -1
-                        historyTopIndex = -1
-                    },
-                    footerIndex = historyFooterIndex,
-                    topActionIndex = historyTopIndex,
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
-            }
+            PlayerFullscreenPanels(
+                seriesPanelOpen = seriesPanelOpen,
+                seriesParent = seriesParent,
+                seriesSeasons = seriesSeasons,
+                activeSeasonEpisodes = activeSeasonEpisodes,
+                safeSeriesSeasonIndex = safeSeriesSeasonIndex,
+                safeSeriesEpisodeIndex = safeSeriesEpisodeIndex,
+                seriesPanelZoneEpisodes = seriesPanelZoneEpisodes,
+                isWidePlayer = isWidePlayer,
+                onSeasonTap = { index ->
+                    seriesPanelSeasonIndex = index
+                    seriesPanelEpisodeIndex = seriesEpisodeIndexForSeason(index)
+                    seriesPanelZoneEpisodes = false
+                },
+                onEpisodeTap = { index ->
+                    activeSeasonEpisodes.getOrNull(index)?.let { episode ->
+                        selectTarget(PlaybackTarget(activeProviderListId, episode.channel))
+                    }
+                },
+                channelListOpen = channelListOpen,
+                pickerTargets = pickerTargets,
+                pickerIndex = pickerIndex,
+                currentTarget = currentTarget,
+                pickerListState = pickerListState,
+                channel = channel,
+                isSeriesEpisode = isSeriesEpisode,
+                pickerPrograms = pickerPrograms,
+                pickerProgramsLoading = uiState.epg.isLoadingFor(pickerPreview),
+                pickerEpgFocused = pickerEpgFocused,
+                pickerProgramIndex = pickerProgramIndex,
+                canBrowsePickerGroups = canBrowsePickerGroups,
+                pickerGroupIds = pickerGroupIds,
+                pickerGroupCounts = pickerGroupCounts,
+                pickerCategoryLabels = pickerCategoryLabels,
+                activePickerGroup = activePickerGroup,
+                pickerGroupsOpen = pickerGroupsOpen,
+                pickerGroupIndex = pickerGroupIndex,
+                onProgramTap = { idx ->
+                    pickerProgramIndex = idx
+                    pickerEpgFocused = true
+                    interactionTick += 1
+                },
+                onSelectTarget = { selectTarget(it) },
+                onChannelLongPress = { openPlayerChannelMenu(it) },
+                historyListOpen = historyListOpen,
+                historyItems = historyItems,
+                historyIndex = historyIndex,
+                historyListState = historyListState,
+                resolvingHistoryId = resolvingHistoryId,
+                historyNotice = historyNotice,
+                onHistorySelect = { playHistoryItem(it) },
+                onHistoryRemove = { removeSelectedHistoryChannel() },
+                onHistoryClear = {
+                    JarvisLog.i("PLAYER history clear")
+                    viewModel.clearHistory()
+                    historyFooterIndex = -1
+                    historyTopIndex = -1
+                },
+                historyFooterIndex = historyFooterIndex,
+                historyTopIndex = historyTopIndex,
+            )
             }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -3883,6 +3815,182 @@ private fun PlayerContent(
                 onDismiss = { multiScreenPickerOpen = false },
             )
         }
+    }
+}
+
+@Composable
+private fun BoxScope.PlayerResumePromptOverlay(
+    resumePromptMs: Long,
+    resumePromptChoice: Int,
+    onContinue: () -> Unit,
+    onStartOver: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .align(Alignment.Center)
+            .widthIn(max = 520.dp)
+            .fillMaxWidth(0.86f)
+            .clip(RoundedCornerShape(ImDimens.CardRadius))
+            .background(ImColors.Dialog)
+            .border(1.dp, ImColors.Outline, RoundedCornerShape(ImDimens.CardRadius))
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(
+            text = stringResource(
+                R.string.player_resume_prompt,
+                PlayerSeek.formatTime(resumePromptMs),
+            ),
+            color = ImColors.Text,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            ResumePromptButton(
+                label = stringResource(R.string.player_resume_continue),
+                focused = resumePromptChoice == 0,
+                primary = true,
+                onClick = onContinue,
+                modifier = Modifier.weight(1f),
+            )
+            ResumePromptButton(
+                label = stringResource(R.string.player_resume_start_over),
+                focused = resumePromptChoice == 1,
+                primary = false,
+                onClick = onStartOver,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.PlayerFullscreenPanels(
+    seriesPanelOpen: Boolean,
+    seriesParent: Channel?,
+    seriesSeasons: List<SeasonEpisodes>,
+    activeSeasonEpisodes: List<SeriesEpisode>,
+    safeSeriesSeasonIndex: Int,
+    safeSeriesEpisodeIndex: Int,
+    seriesPanelZoneEpisodes: Boolean,
+    isWidePlayer: Boolean,
+    onSeasonTap: (Int) -> Unit,
+    onEpisodeTap: (Int) -> Unit,
+    channelListOpen: Boolean,
+    pickerTargets: List<PlaybackTarget>,
+    pickerIndex: Int,
+    currentTarget: PlaybackTarget?,
+    pickerListState: LazyListState,
+    channel: Channel,
+    isSeriesEpisode: Boolean,
+    pickerPrograms: List<EpgProgram>,
+    pickerProgramsLoading: Boolean,
+    pickerEpgFocused: Boolean,
+    pickerProgramIndex: Int,
+    canBrowsePickerGroups: Boolean,
+    pickerGroupIds: List<String>,
+    pickerGroupCounts: Map<String, Int>,
+    pickerCategoryLabels: Map<String, String>,
+    activePickerGroup: String?,
+    pickerGroupsOpen: Boolean,
+    pickerGroupIndex: Int,
+    onProgramTap: (Int) -> Unit,
+    onSelectTarget: (PlaybackTarget) -> Unit,
+    onChannelLongPress: (PlaybackTarget) -> Unit,
+    historyListOpen: Boolean,
+    historyItems: List<PlayerHistoryItem>,
+    historyIndex: Int,
+    historyListState: LazyListState,
+    resolvingHistoryId: String?,
+    historyNotice: String?,
+    onHistorySelect: (PlayerHistoryItem) -> Unit,
+    onHistoryRemove: () -> Unit,
+    onHistoryClear: () -> Unit,
+    historyFooterIndex: Int,
+    historyTopIndex: Int,
+) {
+    if (seriesPanelOpen) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(Color.Black.copy(alpha = 0.45f)),
+        )
+        ImSeriesSidePane(
+            series = seriesParent,
+            seasons = seriesSeasons,
+            episodes = activeSeasonEpisodes,
+            seasonIndex = safeSeriesSeasonIndex,
+            episodeIndex = safeSeriesEpisodeIndex,
+            loading = false,
+            error = null,
+            seasonsFocused = !seriesPanelZoneEpisodes,
+            episodesFocused = seriesPanelZoneEpisodes,
+            onRetry = {},
+            onSeasonTap = onSeasonTap,
+            onEpisodeTap = onEpisodeTap,
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .fillMaxWidth(if (isWidePlayer) 0.6f else 0.92f)
+                .widthIn(max = 460.dp)
+                .padding(12.dp),
+        )
+    }
+    if (channelListOpen) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(Color.Black.copy(alpha = 0.55f)),
+        )
+        ChannelPickerPanel(
+            targets = pickerTargets,
+            selectedIndex = pickerIndex,
+            currentTarget = currentTarget,
+            listState = pickerListState,
+            seasonNumber = channel.seasonNumber.takeIf { isSeriesEpisode },
+            programs = pickerPrograms,
+            programsLoading = pickerProgramsLoading,
+            programsFocused = pickerEpgFocused,
+            selectedProgramIndex = pickerProgramIndex,
+            programsEnabled = channel.kind == ChannelKind.LIVE,
+            onProgramTap = onProgramTap,
+            groups = if (canBrowsePickerGroups) pickerGroupIds else emptyList(),
+            groupCounts = pickerGroupCounts,
+            categoryLabels = pickerCategoryLabels,
+            activeGroup = activePickerGroup,
+            groupsOpen = pickerGroupsOpen,
+            focusedGroupIndex = pickerGroupIndex,
+            onSelect = onSelectTarget,
+            onChannelLongPress = onChannelLongPress,
+            modifier = Modifier.align(Alignment.CenterStart),
+        )
+    }
+    if (historyListOpen) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(Color.Black.copy(alpha = 0.55f)),
+        )
+        HistoryPanel(
+            items = historyItems,
+            selectedIndex = historyIndex,
+            currentChannelId = channel.id,
+            listState = historyListState,
+            resolvingId = resolvingHistoryId,
+            notice = historyNotice,
+            onSelect = onHistorySelect,
+            onRemoveSelected = onHistoryRemove,
+            onClearAll = onHistoryClear,
+            footerIndex = historyFooterIndex,
+            topActionIndex = historyTopIndex,
+            modifier = Modifier.align(Alignment.CenterEnd),
+        )
     }
 }
 
