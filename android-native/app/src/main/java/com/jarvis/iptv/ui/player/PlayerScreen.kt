@@ -128,6 +128,7 @@ import com.jarvis.iptv.data.model.SeasonEpisodes
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SeriesResume
 import com.jarvis.iptv.data.model.seasonsForEpisodes
+import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.data.settings.ChannelTransition
 import com.jarvis.iptv.data.settings.PlayerClockPosition
 import com.jarvis.iptv.data.settings.PlayerClockTransparency
@@ -2905,399 +2906,63 @@ private fun PlayerContent(
                 )
             }
             if (controlsVisible) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.72f),
-                                0.30f to Color.Transparent,
-                                0.52f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = 0.94f),
-                            )
-                        ),
+                PlayerControlsOverlay(
+                    clockTopReserve = clockTopReserve,
+                    clockBottomReserve = clockBottomReserve,
+                    settings = settings,
+                    channel = channel,
+                    uncategorizedLabel = uncategorizedLabel,
+                    programTitle = programTitle,
+                    epgNext = epgNext,
+                    isFavorite = isFavorite,
+                    isWidePlayer = isWidePlayer,
+                    isSeriesEpisode = isSeriesEpisode,
+                    isResumable = isResumable,
+                    isPlayWhenReady = isPlayWhenReady,
+                    videoBadge = videoBadge,
+                    externalNotice = externalNotice,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    seekBackStepMs = seekBackStepMs,
+                    seekForwardStepMs = seekForwardStepMs,
+                    videoWidth = videoWidth,
+                    videoHeight = videoHeight,
+                    audioTracks = audioTracks,
+                    audioSelection = audioSelection,
+                    activeSubtitleLabel = activeSubtitleLabel,
+                    aspectLabel = aspectMode.label,
+                    playbackSpeed = playbackSpeed,
+                    canZap = zapTargets.size > 1,
+                    previousTarget = previousTarget,
+                    currentTarget = currentTarget,
+                    sleepTimerEndAtMs = sleepTimerEndAtMs,
+                    playFocus = playFocus,
+                    viewModel = viewModel,
+                    onBack = onBack,
+                    onOpenSleepTimer = { sleepTimerDialogOpen = true },
+                    onEnterPip = { enterPip() },
+                    onReload = { reloadStream() },
+                    onOpenMultiScreen = { multiScreenPickerOpen = true },
+                    onOpenChannels = { if (isSeriesEpisode) openSeriesPanel() else openChannelList() },
+                    onOpenHistory = { openHistoryList() },
+                    onOpenGroups = { openPlayerChannelMenu(currentTarget, openCategories = true) },
+                    onSeekBy = { delta -> seekBy(delta) },
+                    onSeekToFraction = { fraction -> seekToFraction(fraction) },
+                    onTogglePlayPause = { togglePlayPause() },
+                    onZapBy = { step -> zapBy(step) },
+                    onOpenVlc = { launchExternal(useVlc = true) },
+                    onOpenOtherPlayer = { launchExternal(useVlc = false) },
+                    onSelectTarget = { target -> selectTarget(target) },
+                    onOpenArchive = { archiveOpen = true },
+                    onNormalScreen = {
+                        isFullscreen = false
+                        controlsVisible = true
+                    },
+                    onCycleAspect = { cycleAspect() },
+                    onCycleSpeed = { cycleSpeed() },
+                    onCycleAudio = { cycleAudioSelection() },
+                    onOpenSubtitles = { subtitleDialogOpen = true },
                 )
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (clockTopReserve && settings.clockPosition.isStart) {
-                        Spacer(Modifier.width(84.dp))
-                    }
-                    HudButton(
-                        label = "←",
-                        onClick = onBack,
-                        compact = true,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = channel.name,
-                            color = ImColors.Text,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
-                            color = ImColors.TextDim,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 11.sp,
-                            letterSpacing = 1.2.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    SleepTimerButton(
-                        endAtMs = sleepTimerEndAtMs,
-                        onClick = { sleepTimerDialogOpen = true },
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    HudButton(
-                        label = if (isFavorite) "★" else "☆",
-                        onClick = { viewModel.toggleFavorite(channel.id) },
-                        accentColor = if (isFavorite) ImColors.Amber else ImColors.Accent,
-                        compact = true,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    HudButton(
-                        label = "PIP",
-                        onClick = { enterPip() },
-                        compact = true,
-                    )
-                    if (clockTopReserve && !settings.clockPosition.isStart) {
-                        Spacer(Modifier.width(84.dp))
-                    }
-                }
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 22.dp)
-                        .padding(bottom = if (clockBottomReserve) 68.dp else 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    externalNotice?.let { notice ->
-                        Text(
-                            text = notice,
-                            color = ImColors.Amber,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 12.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(ImColors.Amber.copy(alpha = 0.12f))
-                                .border(1.dp, ImColors.Amber, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .width(84.dp)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xCC1C2026))
-                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            ImLogo(
-                                logoUrl = channel.logo,
-                                name = channel.name,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(6.dp),
-                                letterSize = 20,
-                            )
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = channel.name.uppercase(),
-                                color = ImColors.TextDim,
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                letterSpacing = 1.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = programTitle,
-                                color = ImColors.Text,
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        videoBadge?.let { badge ->
-                            Spacer(Modifier.width(8.dp))
-                            ImPill(
-                                text = badge,
-                                selected = true,
-                                height = 28.dp,
-                                textSize = 11,
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        if (isWidePlayer) {
-                            PlayerOverlayIconRow(
-                                isFavorite = isFavorite,
-                                isLive = channel.kind == ChannelKind.LIVE,
-                                channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
-                                onReload = { reloadStream() },
-                                onPip = { enterPip() },
-                                onMultiScreen = { multiScreenPickerOpen = true },
-                                onChannels = { if (isSeriesEpisode) openSeriesPanel() else openChannelList() },
-                                onHistory = { openHistoryList() },
-                                onGroups = { openPlayerChannelMenu(currentTarget, openCategories = true) },
-                                onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
-                                showChannels = settings.osdShowChannels,
-                                showHistory = settings.osdShowRecent,
-                                showGroups = settings.osdShowGroups,
-                            )
-                        }
-                    }
-                    PlayerSeekRow(
-                        positionMs = positionMs,
-                        durationMs = durationMs,
-                        backStepMs = seekBackStepMs,
-                        forwardStepMs = seekForwardStepMs,
-                        onSeekBy = { delta -> seekBy(delta) },
-                        onSeekToFraction = { fraction -> seekToFraction(fraction) },
-                        onTogglePlayPause = { togglePlayPause() },
-                    )
-                    if (!isWidePlayer) {
-                        PlayerOverlayIconRow(
-                            isFavorite = isFavorite,
-                            isLive = channel.kind == ChannelKind.LIVE,
-                            channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
-                            onReload = { reloadStream() },
-                            onPip = { enterPip() },
-                            onMultiScreen = { multiScreenPickerOpen = true },
-                            onChannels = { if (isSeriesEpisode) openSeriesPanel() else openChannelList() },
-                            onHistory = { openHistoryList() },
-                            onGroups = { openPlayerChannelMenu(currentTarget, openCategories = true) },
-                            onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
-                            showChannels = settings.osdShowChannels,
-                            showHistory = settings.osdShowRecent,
-                            showGroups = settings.osdShowGroups,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (isWidePlayer) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                val nextTitle = epgNext?.title
-                                if (channel.kind == ChannelKind.LIVE && !nextTitle.isNullOrBlank()) {
-                                    ImPill(
-                                        text = stringResource(R.string.im_player_next, nextTitle),
-                                        leadingIconRes = R.drawable.ic_skip_next,
-                                        height = 34.dp,
-                                        textSize = 12,
-                                    )
-                                }
-                                ImPill(
-                                    text = programTitle,
-                                    leadingIconRes = R.drawable.ic_clock,
-                                    height = 34.dp,
-                                    textSize = 12,
-                                )
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (isResumable) {
-                                    HoldSeekButton(
-                                        label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
-                                        onStep = { seekBy(-seekBackStepMs) },
-                                        compact = true,
-                                    )
-                                }
-                                PlayerIconButton(
-                                    iconRes = R.drawable.ic_skip_prev,
-                                    contentDescription = stringResource(R.string.player_channels),
-                                    onClick = { zapBy(-1) },
-                                    enabled = zapTargets.size > 1,
-                                    size = 46.dp,
-                                )
-                                PlayerPlayButton(
-                                    isPlaying = isPlayWhenReady,
-                                    onClick = { togglePlayPause() },
-                                    modifier = Modifier.focusRequester(playFocus),
-                                )
-                                PlayerIconButton(
-                                    iconRes = R.drawable.ic_skip_next,
-                                    contentDescription = stringResource(R.string.player_channels),
-                                    onClick = { zapBy(1) },
-                                    enabled = zapTargets.size > 1,
-                                    size = 46.dp,
-                                )
-                                if (isResumable) {
-                                    HoldSeekButton(
-                                        label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
-                                        onStep = { seekBy(seekForwardStepMs) },
-                                        compact = true,
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                val resolutionLabel = when {
-                                    videoWidth <= 0 || videoHeight <= 0 -> "—"
-                                    videoHeight >= 1080 -> stringResource(
-                                        R.string.im_player_full_hd,
-                                        videoWidth,
-                                        videoHeight,
-                                    )
-                                    videoHeight >= 720 -> stringResource(
-                                        R.string.im_player_hd,
-                                        videoWidth,
-                                        videoHeight,
-                                    )
-                                    else -> "${videoWidth}x${videoHeight}"
-                                }
-                                ImPill(
-                                    text = resolutionLabel,
-                                    height = 34.dp,
-                                    textSize = 12,
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                ImPill(
-                                    text = stringResource(R.string.im_player_fps),
-                                    height = 34.dp,
-                                    textSize = 12,
-                                )
-                            }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                        ) {
-                            if (isResumable) {
-                                HoldSeekButton(
-                                    label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
-                                    onStep = { seekBy(-seekBackStepMs) },
-                                    compact = true,
-                                )
-                            }
-                            PlayerIconButton(
-                                iconRes = R.drawable.ic_skip_prev,
-                                contentDescription = stringResource(R.string.player_channels),
-                                onClick = { zapBy(-1) },
-                                enabled = zapTargets.size > 1,
-                                size = 46.dp,
-                            )
-                            PlayerPlayButton(
-                                isPlaying = isPlayWhenReady,
-                                onClick = { togglePlayPause() },
-                                modifier = Modifier.focusRequester(playFocus),
-                            )
-                            PlayerIconButton(
-                                iconRes = R.drawable.ic_skip_next,
-                                contentDescription = stringResource(R.string.player_channels),
-                                onClick = { zapBy(1) },
-                                enabled = zapTargets.size > 1,
-                                size = 46.dp,
-                            )
-                            if (isResumable) {
-                                HoldSeekButton(
-                                    label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
-                                    onStep = { seekBy(seekForwardStepMs) },
-                                    compact = true,
-                                )
-                            }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HudButton(
-                            label = "VLC",
-                            onClick = { launchExternal(useVlc = true) },
-                            compact = true,
-                        )
-                        HudButton(
-                            label = stringResource(R.string.player_other_players),
-                            onClick = { launchExternal(useVlc = false) },
-                            compact = true,
-                        )
-                        previousTarget?.let { prev ->
-                            if (!PlayerChannels.sameTarget(prev, currentTarget)) {
-                                HudButton(
-                                    label = stringResource(R.string.player_previous),
-                                    onClick = { selectTarget(prev) },
-                                    compact = true,
-                                )
-                            }
-                        }
-                        if (channel.hasArchive && !channel.isArchivePlayback) {
-                            HudButton(
-                                label = stringResource(R.string.player_archive),
-                                onClick = { archiveOpen = true },
-                                compact = true,
-                            )
-                        }
-                        HudButton(
-                            label = stringResource(R.string.player_normal),
-                            onClick = {
-                                isFullscreen = false
-                                controlsVisible = true
-                            },
-                            compact = true,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        HudButton(
-                            label = stringResource(R.string.player_aspect, aspectMode.label),
-                            onClick = { cycleAspect() },
-                            compact = true,
-                        )
-                        if (channel.kind != ChannelKind.LIVE) {
-                            HudButton(
-                                label = stringResource(R.string.player_speed, formatSpeed(playbackSpeed)),
-                                onClick = { cycleSpeed() },
-                                compact = true,
-                            )
-                        }
-                        if (audioTracks.isNotEmpty()) {
-                            val trackLabel = audioTracks.getOrNull(audioSelection)?.label
-                                ?: stringResource(R.string.player_track_auto)
-                            HudButton(
-                                label = stringResource(R.string.player_audio, trackLabel.take(14)),
-                                onClick = { cycleAudioSelection() },
-                                compact = true,
-                            )
-                        }
-                        HudButton(
-                            label = stringResource(R.string.player_subtitle, activeSubtitleLabel.take(14)),
-                            onClick = { subtitleDialogOpen = true },
-                            compact = true,
-                        )
-                    }
-                }
             }
             val menuOpen = channelListOpen || historyListOpen || seriesPanelOpen
             val showClock = settings.clockVisibility.showsInPlayer(
@@ -3374,285 +3039,65 @@ private fun PlayerContent(
             )
             }
         } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ImColors.Panel)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    HudButton(
-                        label = "←",
-                        onClick = onBack,
-                        compact = true,
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = channel.name,
-                            color = ImColors.Accent,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 15.sp,
-                            letterSpacing = 1.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
-                            color = ImColors.TextDim,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 10.sp,
-                            letterSpacing = 1.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    if (settings.clockVisibility != PlayerClockVisibility.DISABLED) {
-                        PlayerClockPill(transparency = settings.clockTransparency)
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    SleepTimerButton(
-                        endAtMs = sleepTimerEndAtMs,
-                        onClick = { sleepTimerDialogOpen = true },
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    HudButton(
-                        label = if (isFavorite) "★ FAV" else "☆ FAV",
-                        onClick = { viewModel.toggleFavorite(channel.id) },
-                        accentColor = if (isFavorite) ImColors.Amber else ImColors.Accent,
-                        compact = true,
-                    )
-                    if (channel.kind == ChannelKind.LIVE) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        PlayerIconButton(
-                            iconRes = R.drawable.ic_multiscreen,
-                            contentDescription = stringResource(R.string.player_multi_screen),
-                            onClick = { multiScreenPickerOpen = true },
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    HudButton(
-                        label = "PIP",
-                        onClick = { enterPip() },
-                        compact = true,
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .background(Color.Black),
-                ) {
-                    PlayerVideoSurface(
-                        exoPlayer = exoPlayer,
-                        aspectMode = aspectMode,
-                        subtitleScalePercent = settings.subtitleScalePercent,
-                        subtitleColor = settings.subtitleColor,
-                        subtitleOutline = settings.subtitleOutline,
-                        subtitleBackground = settings.subtitleBackground,
-                        subtitlePosition = settings.subtitlePosition,
-                        loadingIndicator = settings.loadingIndicator,
-                        frameGrabber = frameGrabber,
-                        useTextureView = settings.channelTransition.requiresTextureView(),
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    transitionFrame?.let { frame ->
-                        Image(
-                            bitmap = frame.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .then(swipeModifier),
-                    )
-                    PlayerStatusOverlay(
-                        playbackError = playbackError,
-                        isBuffering = isBuffering,
-                        reconnectMessage = reconnectMessage,
-                        loadingIndicator = settings.loadingIndicator,
-                        isPlayWhenReady = isPlayWhenReady,
-                        playbackEnded = engineStatus == "ENDED",
-                        resumePromptVisible = resumePromptMs > 0L,
-                        onOpenVlc = { launchExternal(useVlc = true) },
-                        onChooseExternalPlayer = { launchExternal(useVlc = false) },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    ExternalSubtitleOverlay(
-                        exoPlayer = exoPlayer,
-                        cues = externalSubtitleCues,
-                        active = externalSubtitleActive,
-                        delayMs = subtitleDelayMs,
-                        scalePercent = settings.subtitleScalePercent,
-                        textColor = settings.subtitleColor,
-                        outline = settings.subtitleOutline,
-                        background = settings.subtitleBackground,
-                        position = settings.subtitlePosition,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    PlayerGestureNotice(
-                        notice = gestureNotice,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    HudRow(
-                        label = stringResource(R.string.player_engine),
-                        value = when (engineStatus) {
-                            "BUFFERING" -> stringResource(R.string.player_engine_buffering)
-                            "READY" -> stringResource(R.string.player_engine_ready)
-                            "ENDED" -> stringResource(R.string.player_engine_ended)
-                            "ERROR" -> stringResource(R.string.player_engine_error)
-                            "IDLE" -> stringResource(R.string.player_engine_idle)
-                            "INIT" -> stringResource(R.string.player_engine_init)
-                            else -> stringResource(R.string.player_engine_unknown)
-                        },
-                    )
-                    HudRow(label = stringResource(R.string.player_kind_label), value = channel.kind.name.uppercase())
-                    HudRow(label = "URL", value = PlayerUrls.maskStreamUrl(streamUrl))
-                }
-
-                externalNotice?.let { notice ->
-                    Text(
-                        text = notice,
-                        color = ImColors.Amber,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 10.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .border(1.dp, ImColors.Amber, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (isResumable) {
-                        PlayerSeekRow(
-                            positionMs = positionMs,
-                            durationMs = durationMs,
-                            backStepMs = seekBackStepMs,
-                            forwardStepMs = seekForwardStepMs,
-                            onSeekBy = { delta -> seekBy(delta) },
-                            onSeekToFraction = { fraction -> seekToFraction(fraction) },
-                            onTogglePlayPause = { togglePlayPause() },
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (isResumable) {
-                            HoldSeekButton(
-                                label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
-                                onStep = { seekBy(-seekBackStepMs) },
-                                compact = true,
-                            )
-                        }
-                        HudButton(
-                            label = if (isPlayWhenReady) stringResource(R.string.player_pause) else stringResource(R.string.player_play),
-                            onClick = { togglePlayPause() },
-                            modifier = Modifier.focusRequester(playFocus),
-                            primary = true,
-                        )
-                        if (isResumable) {
-                            HoldSeekButton(
-                                label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
-                                onStep = { seekBy(seekForwardStepMs) },
-                                compact = true,
-                            )
-                        }
-                        HudButton(
-                            label = stringResource(R.string.player_reload),
-                            onClick = { reloadStream() },
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HudButton(
-                            label = "VLC",
-                            onClick = { launchExternal(useVlc = true) },
-                        )
-                        HudButton(
-                            label = stringResource(R.string.player_other_players),
-                            onClick = { launchExternal(useVlc = false) },
-                        )
-                        previousTarget?.let { prev ->
-                            if (!PlayerChannels.sameTarget(prev, currentTarget)) {
-                                HudButton(
-                                    label = stringResource(R.string.player_previous),
-                                    onClick = { selectTarget(prev) },
-                                    compact = true,
-                                )
-                            }
-                        }
-                        if (channel.hasArchive && !channel.isArchivePlayback) {
-                            HudButton(
-                                label = stringResource(R.string.player_archive),
-                                onClick = { archiveOpen = true },
-                                compact = true,
-                            )
-                        }
-                        HudButton(
-                            label = stringResource(R.string.player_fullscreen),
-                            onClick = {
-                                isFullscreen = true
-                                controlsVisible = true
-                                interactionTick += 1
-                            },
-                            compact = true,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        HudButton(
-                            label = stringResource(R.string.player_aspect, aspectMode.label),
-                            onClick = { cycleAspect() },
-                            compact = true,
-                        )
-                        if (channel.kind != ChannelKind.LIVE) {
-                            HudButton(
-                                label = stringResource(R.string.player_speed, formatSpeed(playbackSpeed)),
-                                onClick = { cycleSpeed() },
-                                compact = true,
-                            )
-                        }
-                        if (audioTracks.isNotEmpty()) {
-                            val trackLabel = audioTracks.getOrNull(audioSelection)?.label
-                                ?: stringResource(R.string.player_track_auto)
-                            HudButton(
-                                label = stringResource(R.string.player_audio, trackLabel.take(14)),
-                                onClick = { cycleAudioSelection() },
-                                compact = true,
-                            )
-                        }
-                        HudButton(
-                            label = stringResource(R.string.player_subtitle, activeSubtitleLabel.take(14)),
-                            onClick = { subtitleDialogOpen = true },
-                            compact = true,
-                        )
-                    }
-                }
-            }
+            PlayerEmbeddedLayout(
+                channel = channel,
+                uncategorizedLabel = uncategorizedLabel,
+                settings = settings,
+                isFavorite = isFavorite,
+                viewModel = viewModel,
+                sleepTimerEndAtMs = sleepTimerEndAtMs,
+                exoPlayer = exoPlayer,
+                aspectMode = aspectMode,
+                frameGrabber = frameGrabber,
+                transitionFrame = transitionFrame,
+                swipeModifier = swipeModifier,
+                playbackError = playbackError,
+                isBuffering = isBuffering,
+                reconnectMessage = reconnectMessage,
+                isPlayWhenReady = isPlayWhenReady,
+                engineStatus = engineStatus,
+                resumePromptMs = resumePromptMs,
+                externalSubtitleCues = externalSubtitleCues,
+                externalSubtitleActive = externalSubtitleActive,
+                subtitleDelayMs = subtitleDelayMs,
+                gestureNotice = gestureNotice,
+                externalNotice = externalNotice,
+                streamUrl = streamUrl,
+                isResumable = isResumable,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                seekBackStepMs = seekBackStepMs,
+                seekForwardStepMs = seekForwardStepMs,
+                playFocus = playFocus,
+                previousTarget = previousTarget,
+                currentTarget = currentTarget,
+                aspectLabel = aspectMode.label,
+                playbackSpeed = playbackSpeed,
+                audioTracks = audioTracks,
+                audioSelection = audioSelection,
+                activeSubtitleLabel = activeSubtitleLabel,
+                onBack = onBack,
+                onOpenSleepTimer = { sleepTimerDialogOpen = true },
+                onOpenMultiScreen = { multiScreenPickerOpen = true },
+                onEnterPip = { enterPip() },
+                onOpenVlc = { launchExternal(useVlc = true) },
+                onOpenOtherPlayer = { launchExternal(useVlc = false) },
+                onSeekBy = { delta -> seekBy(delta) },
+                onSeekToFraction = { fraction -> seekToFraction(fraction) },
+                onTogglePlayPause = { togglePlayPause() },
+                onReload = { reloadStream() },
+                onSelectTarget = { target -> selectTarget(target) },
+                onOpenArchive = { archiveOpen = true },
+                onFullscreen = {
+                    isFullscreen = true
+                    controlsVisible = true
+                    interactionTick += 1
+                },
+                onCycleAspect = { cycleAspect() },
+                onCycleSpeed = { cycleSpeed() },
+                onCycleAudio = { cycleAudioSelection() },
+                onOpenSubtitles = { subtitleDialogOpen = true },
+            )
         }
         if (!isInPip && sleepTimerEndAtMs > 0L) {
             SleepTimerWarning(
@@ -3814,6 +3259,786 @@ private fun PlayerContent(
                 },
                 onDismiss = { multiScreenPickerOpen = false },
             )
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.PlayerControlsOverlay(
+    clockTopReserve: Boolean,
+    clockBottomReserve: Boolean,
+    settings: AppSettings,
+    channel: Channel,
+    uncategorizedLabel: String,
+    programTitle: String,
+    epgNext: EpgProgram?,
+    isFavorite: Boolean,
+    isWidePlayer: Boolean,
+    isSeriesEpisode: Boolean,
+    isResumable: Boolean,
+    isPlayWhenReady: Boolean,
+    videoBadge: String?,
+    externalNotice: String?,
+    positionMs: Long,
+    durationMs: Long,
+    seekBackStepMs: Long,
+    seekForwardStepMs: Long,
+    videoWidth: Int,
+    videoHeight: Int,
+    audioTracks: List<TrackChoice>,
+    audioSelection: Int,
+    activeSubtitleLabel: String,
+    aspectLabel: String,
+    playbackSpeed: Float,
+    canZap: Boolean,
+    previousTarget: PlaybackTarget?,
+    currentTarget: PlaybackTarget,
+    sleepTimerEndAtMs: Long,
+    playFocus: FocusRequester,
+    viewModel: JarvisViewModel,
+    onBack: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onEnterPip: () -> Unit,
+    onReload: () -> Unit,
+    onOpenMultiScreen: () -> Unit,
+    onOpenChannels: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenGroups: () -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onSeekToFraction: (Float) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onZapBy: (Int) -> Unit,
+    onOpenVlc: () -> Unit,
+    onOpenOtherPlayer: () -> Unit,
+    onSelectTarget: (PlaybackTarget) -> Unit,
+    onOpenArchive: () -> Unit,
+    onNormalScreen: () -> Unit,
+    onCycleAspect: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onCycleAudio: () -> Unit,
+    onOpenSubtitles: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .matchParentSize()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.72f),
+                    0.30f to Color.Transparent,
+                    0.52f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.94f),
+                )
+            ),
+    )
+    Row(
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (clockTopReserve && settings.clockPosition.isStart) {
+            Spacer(Modifier.width(84.dp))
+        }
+        HudButton(
+            label = "←",
+            onClick = onBack,
+            compact = true,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = channel.name,
+                color = ImColors.Text,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
+                color = ImColors.TextDim,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 11.sp,
+                letterSpacing = 1.2.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        SleepTimerButton(
+            endAtMs = sleepTimerEndAtMs,
+            onClick = onOpenSleepTimer,
+        )
+        Spacer(Modifier.width(8.dp))
+        HudButton(
+            label = if (isFavorite) "★" else "☆",
+            onClick = { viewModel.toggleFavorite(channel.id) },
+            accentColor = if (isFavorite) ImColors.Amber else ImColors.Accent,
+            compact = true,
+        )
+        Spacer(Modifier.width(8.dp))
+        HudButton(
+            label = "PIP",
+            onClick = onEnterPip,
+            compact = true,
+        )
+        if (clockTopReserve && !settings.clockPosition.isStart) {
+            Spacer(Modifier.width(84.dp))
+        }
+    }
+    Column(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .padding(horizontal = 22.dp)
+            .padding(bottom = if (clockBottomReserve) 68.dp else 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        externalNotice?.let { notice ->
+            Text(
+                text = notice,
+                color = ImColors.Amber,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ImColors.Amber.copy(alpha = 0.12f))
+                    .border(1.dp, ImColors.Amber, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .width(84.dp)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xCC1C2026))
+                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                ImLogo(
+                    logoUrl = channel.logo,
+                    name = channel.name,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(6.dp),
+                    letterSize = 20,
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = channel.name.uppercase(),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = programTitle,
+                    color = ImColors.Text,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            videoBadge?.let { badge ->
+                Spacer(Modifier.width(8.dp))
+                ImPill(
+                    text = badge,
+                    selected = true,
+                    height = 28.dp,
+                    textSize = 11,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            if (isWidePlayer) {
+                PlayerOverlayIconRow(
+                    isFavorite = isFavorite,
+                    isLive = channel.kind == ChannelKind.LIVE,
+                    channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
+                    onReload = onReload,
+                    onPip = onEnterPip,
+                    onMultiScreen = onOpenMultiScreen,
+                    onChannels = onOpenChannels,
+                    onHistory = onOpenHistory,
+                    onGroups = onOpenGroups,
+                    onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
+                    showChannels = settings.osdShowChannels,
+                    showHistory = settings.osdShowRecent,
+                    showGroups = settings.osdShowGroups,
+                )
+            }
+        }
+        PlayerSeekRow(
+            positionMs = positionMs,
+            durationMs = durationMs,
+            backStepMs = seekBackStepMs,
+            forwardStepMs = seekForwardStepMs,
+            onSeekBy = onSeekBy,
+            onSeekToFraction = onSeekToFraction,
+            onTogglePlayPause = onTogglePlayPause,
+        )
+        if (!isWidePlayer) {
+            PlayerOverlayIconRow(
+                isFavorite = isFavorite,
+                isLive = channel.kind == ChannelKind.LIVE,
+                channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
+                onReload = onReload,
+                onPip = onEnterPip,
+                onMultiScreen = onOpenMultiScreen,
+                onChannels = onOpenChannels,
+                onHistory = onOpenHistory,
+                onGroups = onOpenGroups,
+                onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
+                showChannels = settings.osdShowChannels,
+                showHistory = settings.osdShowRecent,
+                showGroups = settings.osdShowGroups,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (isWidePlayer) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val nextTitle = epgNext?.title
+                    if (channel.kind == ChannelKind.LIVE && !nextTitle.isNullOrBlank()) {
+                        ImPill(
+                            text = stringResource(R.string.im_player_next, nextTitle),
+                            leadingIconRes = R.drawable.ic_skip_next,
+                            height = 34.dp,
+                            textSize = 12,
+                        )
+                    }
+                    ImPill(
+                        text = programTitle,
+                        leadingIconRes = R.drawable.ic_clock,
+                        height = 34.dp,
+                        textSize = 12,
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isResumable) {
+                        HoldSeekButton(
+                            label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
+                            onStep = { onSeekBy(-seekBackStepMs) },
+                            compact = true,
+                        )
+                    }
+                    PlayerIconButton(
+                        iconRes = R.drawable.ic_skip_prev,
+                        contentDescription = stringResource(R.string.player_channels),
+                        onClick = { onZapBy(-1) },
+                        enabled = canZap,
+                        size = 46.dp,
+                    )
+                    PlayerPlayButton(
+                        isPlaying = isPlayWhenReady,
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier.focusRequester(playFocus),
+                    )
+                    PlayerIconButton(
+                        iconRes = R.drawable.ic_skip_next,
+                        contentDescription = stringResource(R.string.player_channels),
+                        onClick = { onZapBy(1) },
+                        enabled = canZap,
+                        size = 46.dp,
+                    )
+                    if (isResumable) {
+                        HoldSeekButton(
+                            label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
+                            onStep = { onSeekBy(seekForwardStepMs) },
+                            compact = true,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val resolutionLabel = when {
+                        videoWidth <= 0 || videoHeight <= 0 -> "—"
+                        videoHeight >= 1080 -> stringResource(
+                            R.string.im_player_full_hd,
+                            videoWidth,
+                            videoHeight,
+                        )
+                        videoHeight >= 720 -> stringResource(
+                            R.string.im_player_hd,
+                            videoWidth,
+                            videoHeight,
+                        )
+                        else -> "${videoWidth}x${videoHeight}"
+                    }
+                    ImPill(
+                        text = resolutionLabel,
+                        height = 34.dp,
+                        textSize = 12,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    ImPill(
+                        text = stringResource(R.string.im_player_fps),
+                        height = 34.dp,
+                        textSize = 12,
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                if (isResumable) {
+                    HoldSeekButton(
+                        label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
+                        onStep = { onSeekBy(-seekBackStepMs) },
+                        compact = true,
+                    )
+                }
+                PlayerIconButton(
+                    iconRes = R.drawable.ic_skip_prev,
+                    contentDescription = stringResource(R.string.player_channels),
+                    onClick = { onZapBy(-1) },
+                    enabled = canZap,
+                    size = 46.dp,
+                )
+                PlayerPlayButton(
+                    isPlaying = isPlayWhenReady,
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.focusRequester(playFocus),
+                )
+                PlayerIconButton(
+                    iconRes = R.drawable.ic_skip_next,
+                    contentDescription = stringResource(R.string.player_channels),
+                    onClick = { onZapBy(1) },
+                    enabled = canZap,
+                    size = 46.dp,
+                )
+                if (isResumable) {
+                    HoldSeekButton(
+                        label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
+                        onStep = { onSeekBy(seekForwardStepMs) },
+                        compact = true,
+                    )
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HudButton(
+                label = "VLC",
+                onClick = onOpenVlc,
+                compact = true,
+            )
+            HudButton(
+                label = stringResource(R.string.player_other_players),
+                onClick = onOpenOtherPlayer,
+                compact = true,
+            )
+            previousTarget?.let { prev ->
+                if (!PlayerChannels.sameTarget(prev, currentTarget)) {
+                    HudButton(
+                        label = stringResource(R.string.player_previous),
+                        onClick = { onSelectTarget(prev) },
+                        compact = true,
+                    )
+                }
+            }
+            if (channel.hasArchive && !channel.isArchivePlayback) {
+                HudButton(
+                    label = stringResource(R.string.player_archive),
+                    onClick = onOpenArchive,
+                    compact = true,
+                )
+            }
+            HudButton(
+                label = stringResource(R.string.player_normal),
+                onClick = onNormalScreen,
+                compact = true,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HudButton(
+                label = stringResource(R.string.player_aspect, aspectLabel),
+                onClick = onCycleAspect,
+                compact = true,
+            )
+            if (channel.kind != ChannelKind.LIVE) {
+                HudButton(
+                    label = stringResource(R.string.player_speed, formatSpeed(playbackSpeed)),
+                    onClick = onCycleSpeed,
+                    compact = true,
+                )
+            }
+            if (audioTracks.isNotEmpty()) {
+                val trackLabel = audioTracks.getOrNull(audioSelection)?.label
+                    ?: stringResource(R.string.player_track_auto)
+                HudButton(
+                    label = stringResource(R.string.player_audio, trackLabel.take(14)),
+                    onClick = onCycleAudio,
+                    compact = true,
+                )
+            }
+            HudButton(
+                label = stringResource(R.string.player_subtitle, activeSubtitleLabel.take(14)),
+                onClick = onOpenSubtitles,
+                compact = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerEmbeddedLayout(
+    channel: Channel,
+    uncategorizedLabel: String,
+    settings: AppSettings,
+    isFavorite: Boolean,
+    viewModel: JarvisViewModel,
+    sleepTimerEndAtMs: Long,
+    exoPlayer: ExoPlayer,
+    aspectMode: VideoAspect,
+    frameGrabber: PlayerFrameGrabber,
+    transitionFrame: Bitmap?,
+    swipeModifier: Modifier,
+    playbackError: String?,
+    isBuffering: Boolean,
+    reconnectMessage: String?,
+    isPlayWhenReady: Boolean,
+    engineStatus: String,
+    resumePromptMs: Long,
+    externalSubtitleCues: List<SubtitleCue>,
+    externalSubtitleActive: Boolean,
+    subtitleDelayMs: Long,
+    gestureNotice: String?,
+    externalNotice: String?,
+    streamUrl: String,
+    isResumable: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    seekBackStepMs: Long,
+    seekForwardStepMs: Long,
+    playFocus: FocusRequester,
+    previousTarget: PlaybackTarget?,
+    currentTarget: PlaybackTarget,
+    aspectLabel: String,
+    playbackSpeed: Float,
+    audioTracks: List<TrackChoice>,
+    audioSelection: Int,
+    activeSubtitleLabel: String,
+    onBack: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onOpenMultiScreen: () -> Unit,
+    onEnterPip: () -> Unit,
+    onOpenVlc: () -> Unit,
+    onOpenOtherPlayer: () -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onSeekToFraction: (Float) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onReload: () -> Unit,
+    onSelectTarget: (PlaybackTarget) -> Unit,
+    onOpenArchive: () -> Unit,
+    onFullscreen: () -> Unit,
+    onCycleAspect: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onCycleAudio: () -> Unit,
+    onOpenSubtitles: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(ImColors.Panel)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HudButton(
+                label = "←",
+                onClick = onBack,
+                compact = true,
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = channel.name,
+                    color = ImColors.Accent,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 15.sp,
+                    letterSpacing = 1.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${(channel.group?.takeIf { it.isNotBlank() } ?: uncategorizedLabel).uppercase()} · ${channel.kind.name.uppercase()}",
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            if (settings.clockVisibility != PlayerClockVisibility.DISABLED) {
+                PlayerClockPill(transparency = settings.clockTransparency)
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+            SleepTimerButton(
+                endAtMs = sleepTimerEndAtMs,
+                onClick = onOpenSleepTimer,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            HudButton(
+                label = if (isFavorite) "★ FAV" else "☆ FAV",
+                onClick = { viewModel.toggleFavorite(channel.id) },
+                accentColor = if (isFavorite) ImColors.Amber else ImColors.Accent,
+                compact = true,
+            )
+            if (channel.kind == ChannelKind.LIVE) {
+                Spacer(modifier = Modifier.width(8.dp))
+                PlayerIconButton(
+                    iconRes = R.drawable.ic_multiscreen,
+                    contentDescription = stringResource(R.string.player_multi_screen),
+                    onClick = onOpenMultiScreen,
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            HudButton(
+                label = "PIP",
+                onClick = onEnterPip,
+                compact = true,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(Color.Black),
+        ) {
+            PlayerVideoSurface(
+                exoPlayer = exoPlayer,
+                aspectMode = aspectMode,
+                subtitleScalePercent = settings.subtitleScalePercent,
+                subtitleColor = settings.subtitleColor,
+                subtitleOutline = settings.subtitleOutline,
+                subtitleBackground = settings.subtitleBackground,
+                subtitlePosition = settings.subtitlePosition,
+                loadingIndicator = settings.loadingIndicator,
+                frameGrabber = frameGrabber,
+                useTextureView = settings.channelTransition.requiresTextureView(),
+                modifier = Modifier.fillMaxSize(),
+            )
+            transitionFrame?.let { frame ->
+                Image(
+                    bitmap = frame.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .then(swipeModifier),
+            )
+            PlayerStatusOverlay(
+                playbackError = playbackError,
+                isBuffering = isBuffering,
+                reconnectMessage = reconnectMessage,
+                loadingIndicator = settings.loadingIndicator,
+                isPlayWhenReady = isPlayWhenReady,
+                playbackEnded = engineStatus == "ENDED",
+                resumePromptVisible = resumePromptMs > 0L,
+                onOpenVlc = onOpenVlc,
+                onChooseExternalPlayer = onOpenOtherPlayer,
+                modifier = Modifier.fillMaxSize(),
+            )
+            ExternalSubtitleOverlay(
+                exoPlayer = exoPlayer,
+                cues = externalSubtitleCues,
+                active = externalSubtitleActive,
+                delayMs = subtitleDelayMs,
+                scalePercent = settings.subtitleScalePercent,
+                textColor = settings.subtitleColor,
+                outline = settings.subtitleOutline,
+                background = settings.subtitleBackground,
+                position = settings.subtitlePosition,
+                modifier = Modifier.fillMaxSize(),
+            )
+            PlayerGestureNotice(
+                notice = gestureNotice,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            HudRow(
+                label = stringResource(R.string.player_engine),
+                value = when (engineStatus) {
+                    "BUFFERING" -> stringResource(R.string.player_engine_buffering)
+                    "READY" -> stringResource(R.string.player_engine_ready)
+                    "ENDED" -> stringResource(R.string.player_engine_ended)
+                    "ERROR" -> stringResource(R.string.player_engine_error)
+                    "IDLE" -> stringResource(R.string.player_engine_idle)
+                    "INIT" -> stringResource(R.string.player_engine_init)
+                    else -> stringResource(R.string.player_engine_unknown)
+                },
+            )
+            HudRow(label = stringResource(R.string.player_kind_label), value = channel.kind.name.uppercase())
+            HudRow(label = "URL", value = PlayerUrls.maskStreamUrl(streamUrl))
+        }
+
+        externalNotice?.let { notice ->
+            Text(
+                text = notice,
+                color = ImColors.Amber,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 10.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .border(1.dp, ImColors.Amber, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (isResumable) {
+                PlayerSeekRow(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    backStepMs = seekBackStepMs,
+                    forwardStepMs = seekForwardStepMs,
+                    onSeekBy = onSeekBy,
+                    onSeekToFraction = onSeekToFraction,
+                    onTogglePlayPause = onTogglePlayPause,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isResumable) {
+                    HoldSeekButton(
+                        label = "-${PlayerSeekSteps.shortLabel(seekBackStepMs.toInt())}",
+                        onStep = { onSeekBy(-seekBackStepMs) },
+                        compact = true,
+                    )
+                }
+                HudButton(
+                    label = if (isPlayWhenReady) stringResource(R.string.player_pause) else stringResource(R.string.player_play),
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.focusRequester(playFocus),
+                    primary = true,
+                )
+                if (isResumable) {
+                    HoldSeekButton(
+                        label = "+${PlayerSeekSteps.shortLabel(seekForwardStepMs.toInt())}",
+                        onStep = { onSeekBy(seekForwardStepMs) },
+                        compact = true,
+                    )
+                }
+                HudButton(
+                    label = stringResource(R.string.player_reload),
+                    onClick = onReload,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HudButton(
+                    label = "VLC",
+                    onClick = onOpenVlc,
+                )
+                HudButton(
+                    label = stringResource(R.string.player_other_players),
+                    onClick = onOpenOtherPlayer,
+                )
+                previousTarget?.let { prev ->
+                    if (!PlayerChannels.sameTarget(prev, currentTarget)) {
+                        HudButton(
+                            label = stringResource(R.string.player_previous),
+                            onClick = { onSelectTarget(prev) },
+                            compact = true,
+                        )
+                    }
+                }
+                if (channel.hasArchive && !channel.isArchivePlayback) {
+                    HudButton(
+                        label = stringResource(R.string.player_archive),
+                        onClick = onOpenArchive,
+                        compact = true,
+                    )
+                }
+                HudButton(
+                    label = stringResource(R.string.player_fullscreen),
+                    onClick = onFullscreen,
+                    compact = true,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HudButton(
+                    label = stringResource(R.string.player_aspect, aspectLabel),
+                    onClick = onCycleAspect,
+                    compact = true,
+                )
+                if (channel.kind != ChannelKind.LIVE) {
+                    HudButton(
+                        label = stringResource(R.string.player_speed, formatSpeed(playbackSpeed)),
+                        onClick = onCycleSpeed,
+                        compact = true,
+                    )
+                }
+                if (audioTracks.isNotEmpty()) {
+                    val trackLabel = audioTracks.getOrNull(audioSelection)?.label
+                        ?: stringResource(R.string.player_track_auto)
+                    HudButton(
+                        label = stringResource(R.string.player_audio, trackLabel.take(14)),
+                        onClick = onCycleAudio,
+                        compact = true,
+                    )
+                }
+                HudButton(
+                    label = stringResource(R.string.player_subtitle, activeSubtitleLabel.take(14)),
+                    onClick = onOpenSubtitles,
+                    compact = true,
+                )
+            }
         }
     }
 }
