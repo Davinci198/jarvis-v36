@@ -158,7 +158,8 @@ class PlayerHistoryTest {
         )
         assertEquals(PlayerExitActions.indexOf(PlayerExitAction.HISTORY), PlayerExitActions.moveHorizontal(0, 1))
         assertEquals(PlayerExitActions.indexOf(PlayerExitAction.STAY), PlayerExitActions.moveHorizontal(0, 2))
-        assertEquals(PlayerExitActions.indexOf(PlayerExitAction.SERIES), PlayerExitActions.moveVertical(1, 2))
+        assertEquals(PlayerExitActions.indexOf(PlayerExitAction.EXIT), PlayerExitActions.moveVertical(1, 2))
+        assertEquals(PlayerExitActions.indexOf(PlayerExitAction.SERIES), PlayerExitActions.moveVertical(0, 2))
         assertEquals(PlayerExitActions.indexOf(PlayerExitAction.EXIT), PlayerExitActions.moveVertical(5, 1))
         assertEquals(PlayerExitActions.indexOf(PlayerExitAction.STAY), PlayerExitActions.moveVertical(0, -1))
     }
