@@ -105,4 +105,37 @@ class XmltvParserTest {
         val result = XmltvParser.parse(StringReader(xml), emptySet(), options(utcMillis(2026, Calendar.DECEMBER, 20, 18, 0)))
         assertTrue(result.isEmpty())
     }
+
+    @Test
+    fun matchesChannelsByDisplayNameAcrossMultiDayWindow() {
+        val now = utcMillis(2026, Calendar.DECEMBER, 20, 18, 0)
+        val xml = """
+            <tv>
+              <channel id="pro.ro"><display-name>Pro TV HD</display-name></channel>
+              <programme start="20261222180000 +0000" stop="20261222190000 +0000" channel="pro.ro">
+                <title>Movie</title>
+              </programme>
+            </tv>
+        """.trimIndent()
+        val result = XmltvParser.parse(
+            reader = StringReader(xml),
+            wantedTvgIds = emptySet(),
+            options = XmltvParser.Options(
+                nowMs = now,
+                timeZone = utc,
+                wantedChannelNames = setOf("Pro TV"),
+            ),
+        )
+
+        assertEquals(72L * 60L * 60L * 1000L, XmltvParser.DEFAULT_WINDOW_MS)
+        val key = EpgSourceUrls.nameLookupKey(EpgSourceUrls.normalizeChannelName("Pro TV"))
+        assertEquals(listOf("Movie"), result[key].orEmpty().map { it.title })
+    }
+
+    @Test
+    fun normalizeChannelNameStripsDiacriticsAndQualitySuffixes() {
+        assertEquals("pro tv", EpgSourceUrls.normalizeChannelName(" Pro  TV HD "))
+        assertEquals("antena 1", EpgSourceUrls.normalizeChannelName("Antena 1 FHD"))
+        assertEquals("stiri", EpgSourceUrls.normalizeChannelName("Știri"))
+    }
 }

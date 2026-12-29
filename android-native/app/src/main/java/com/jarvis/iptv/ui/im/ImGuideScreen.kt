@@ -51,7 +51,18 @@ import com.jarvis.iptv.ui.channels.ChannelFilters
 
 private const val GUIDE_SLOT_MS = 30L * 60L * 1000L
 private const val GUIDE_SLOTS = 8
+private const val GUIDE_BLOCK_MS = GUIDE_SLOT_MS * GUIDE_SLOTS
+private const val GUIDE_BLOCKS_PER_DAY = 6
+private const val GUIDE_DAY_COUNT = 3
+private const val GUIDE_TOTAL_BLOCKS = GUIDE_BLOCKS_PER_DAY * GUIDE_DAY_COUNT
+private const val GUIDE_DAY_MS = 24L * 60L * 60L * 1000L
 private val GUIDE_CHANNEL_WIDTH = 200.dp
+
+private fun guideBlockForNow(nowMs: Long): Int {
+    val dayStart = GuidePrograms.dayStartMs(nowMs)
+    return (((nowMs - dayStart) / GUIDE_BLOCK_MS).toInt())
+        .coerceIn(0, GUIDE_BLOCKS_PER_DAY - 1)
+}
 
 @Composable
 internal fun ImGuideScreen(
@@ -73,11 +84,18 @@ internal fun ImGuideScreen(
     val channels = live
     var focusedIndex by rememberSaveable { mutableIntStateOf(0) }
     var slotIndex by rememberSaveable { mutableIntStateOf(0) }
+    val initialNow = remember { System.currentTimeMillis() }
+    var blockIndex by rememberSaveable {
+        mutableIntStateOf(guideBlockForNow(initialNow))
+    }
     val rootFocus = remember { FocusRequester() }
     val centerHold = remember { ImCenterHold() }
     val listState = rememberLazyListState()
     val now by rememberImNow(30_000L)
-    val windowStart = (now / GUIDE_SLOT_MS) * GUIDE_SLOT_MS
+    val safeBlockIndex = blockIndex.coerceIn(0, GUIDE_TOTAL_BLOCKS - 1)
+    val dayStartBase = GuidePrograms.dayStartMs(now)
+    val windowStart = dayStartBase + safeBlockIndex * GUIDE_BLOCK_MS
+    val dayOffset = safeBlockIndex / GUIDE_BLOCKS_PER_DAY
     val focusedChannel = channels.getOrNull(focusedIndex.coerceIn(0, (channels.size - 1).coerceAtLeast(0)))
     val slotStart = windowStart + slotIndex * GUIDE_SLOT_MS
     val focusedPrograms = ui.epg.programsFor(focusedChannel)
@@ -86,7 +104,7 @@ internal fun ImGuideScreen(
         GuidePrograms.catchupProgram(it, focusedPrograms, slotStart, GUIDE_SLOT_MS, now)
     }
 
-    LaunchedEffect(focusedChannel?.id, slotIndex) {
+    LaunchedEffect(focusedChannel?.id, slotIndex, safeBlockIndex) {
         centerHold.reset()
     }
 
@@ -139,6 +157,17 @@ internal fun ImGuideScreen(
             }
             return false
         }
+        if (action == KeyEvent.ACTION_DOWN &&
+            (key == KeyEvent.KEYCODE_PAGE_UP || key == KeyEvent.KEYCODE_PAGE_DOWN)
+        ) {
+            blockIndex = if (key == KeyEvent.KEYCODE_PAGE_UP) {
+                (safeBlockIndex - 1).coerceAtLeast(0)
+            } else {
+                (safeBlockIndex + 1).coerceAtMost(GUIDE_TOTAL_BLOCKS - 1)
+            }
+            slotIndex = 0
+            return true
+        }
         if (center) {
             val channel = focusedChannel
             val archiveProgram = catchupProgram
@@ -171,8 +200,22 @@ internal fun ImGuideScreen(
         when (key) {
             KeyEvent.KEYCODE_DPAD_UP -> focusedIndex = (focusedIndex - 1).coerceAtLeast(0)
             KeyEvent.KEYCODE_DPAD_DOWN -> focusedIndex = (focusedIndex + 1).coerceAtMost(channels.lastIndex)
-            KeyEvent.KEYCODE_DPAD_LEFT -> slotIndex = (slotIndex - 1).coerceAtLeast(0)
-            KeyEvent.KEYCODE_DPAD_RIGHT -> slotIndex = (slotIndex + 1).coerceAtMost(GUIDE_SLOTS - 1)
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (slotIndex > 0) {
+                    slotIndex -= 1
+                } else if (safeBlockIndex > 0) {
+                    blockIndex = safeBlockIndex - 1
+                    slotIndex = GUIDE_SLOTS - 1
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (slotIndex < GUIDE_SLOTS - 1) {
+                    slotIndex += 1
+                } else if (safeBlockIndex < GUIDE_TOTAL_BLOCKS - 1) {
+                    blockIndex = safeBlockIndex + 1
+                    slotIndex = 0
+                }
+            }
         }
         return true
     }
@@ -245,6 +288,60 @@ internal fun ImGuideScreen(
                 )
             }
             Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (day in 0 until GUIDE_DAY_COUNT) {
+                    val dayStart = dayStartBase + day * GUIDE_DAY_MS
+                    val selected = day == dayOffset
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (selected) ImColors.Accent.copy(alpha = 0.28f) else ImColors.Menu,
+                            )
+                            .then(
+                                if (selected) {
+                                    Modifier.border(1.dp, ImColors.Accent, RoundedCornerShape(10.dp))
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .imTap {
+                                rootFocus.requestFocus()
+                                blockIndex = if (day == 0) {
+                                    guideBlockForNow(now)
+                                } else {
+                                    day * GUIDE_BLOCKS_PER_DAY
+                                }
+                                slotIndex = 0
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = GuidePrograms.dayLabel(dayStart),
+                            color = if (selected) ImColors.Accent else ImColors.TextDim,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "${ImFormat.clockTime24(windowStart)} – " +
+                        ImFormat.clockTime24(windowStart + GUIDE_BLOCK_MS),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                )
+            }
             selectedProgram?.let { program ->
                 Column(
                     modifier = Modifier

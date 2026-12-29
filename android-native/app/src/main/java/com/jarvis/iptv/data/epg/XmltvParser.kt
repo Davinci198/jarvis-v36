@@ -13,8 +13,8 @@ import org.xml.sax.XMLReader
 import org.xml.sax.helpers.DefaultHandler
 
 object XmltvParser {
-    const val DEFAULT_WINDOW_MS = 24L * 60 * 60 * 1000
-    const val DEFAULT_MAX_PER_CHANNEL = 24
+    const val DEFAULT_WINDOW_MS = 72L * 60 * 60 * 1000
+    const val DEFAULT_MAX_PER_CHANNEL = 120
     private const val MAX_TOTAL_PROGRAMS = 250_000
     private const val TITLE_MAX_CHARS = 200
     private const val DESC_MAX_CHARS = 400
@@ -30,6 +30,7 @@ object XmltvParser {
         val windowMs: Long = DEFAULT_WINDOW_MS,
         val maxPerChannel: Int = DEFAULT_MAX_PER_CHANNEL,
         val timeZone: TimeZone = TimeZone.getDefault(),
+        val wantedChannelNames: Set<String> = emptySet(),
     )
 
     fun parse(
@@ -38,8 +39,11 @@ object XmltvParser {
         options: Options,
     ): Map<String, List<EpgProgram>> {
         val wanted = wantedTvgIds.mapNotNull { EpgSourceUrls.normalizeTvgId(it) }.toSet()
-        if (wanted.isEmpty()) return emptyMap()
-        val handler = Handler(wanted, options)
+        val wantedNames = options.wantedChannelNames
+            .mapNotNull { name -> EpgSourceUrls.normalizeChannelName(name).takeIf { it.isNotEmpty() } }
+            .toSet()
+        if (wanted.isEmpty() && wantedNames.isEmpty()) return emptyMap()
+        val handler = Handler(wanted, wantedNames, options)
         val xmlReader = SAXParserFactory.newInstance().apply {
             isNamespaceAware = false
         }.newSAXParser().xmlReader
@@ -112,14 +116,22 @@ object XmltvParser {
 
     private class Handler(
         private val wanted: Set<String>,
+        private val wantedNames: Set<String>,
         private val options: Options,
     ) : DefaultHandler() {
         private val horizonMs = options.nowMs + options.windowMs
         private val result = LinkedHashMap<String, MutableList<EpgProgram>>()
+        private val nameKeysByXmlId = LinkedHashMap<String, MutableSet<String>>()
         private var total = 0
+
+        private var inChannel = false
+        private var channelXmlId: String? = null
+        private var capturingDisplayName = false
+        private var displayNameBuf: StringBuilder? = null
 
         private var inProgramme = false
         private var channelId: String? = null
+        private var programmeKeys: List<String> = emptyList()
         private var startMs = 0L
         private var endMs = 0L
         private var capturingTitle = false
@@ -135,6 +147,18 @@ object XmltvParser {
         ) {
             val name = elementName(localName, qName)
             when (name) {
+                "channel" -> {
+                    inChannel = true
+                    channelXmlId = attributes?.getValue("id")?.let { EpgSourceUrls.normalizeTvgId(it) }
+                    capturingDisplayName = false
+                    displayNameBuf = null
+                }
+
+                "display-name" -> if (inChannel) {
+                    capturingDisplayName = true
+                    displayNameBuf = StringBuilder()
+                }
+
                 "programme" -> {
                     inProgramme = false
                     capturingTitle = false
@@ -142,16 +166,24 @@ object XmltvParser {
                     titleBuf = null
                     descBuf = null
                     channelId = null
+                    programmeKeys = emptyList()
                     val attrs = attributes ?: return
                     val channel = attrs.getValue("channel")
                         ?.let { EpgSourceUrls.normalizeTvgId(it) }
-                    if (channel == null || channel !in wanted) return
+                        ?: return
+                    val keys = LinkedHashSet<String>()
+                    if (channel in wanted) keys += channel
+                    nameKeysByXmlId[channel]?.forEach { nameKey ->
+                        keys += EpgSourceUrls.nameLookupKey(nameKey)
+                    }
+                    if (keys.isEmpty()) return
                     val start = parseTimestamp(attrs.getValue("start"), options.timeZone)
                     val stop = parseTimestamp(attrs.getValue("stop"), options.timeZone)
                     if (start == null || stop == null) return
                     if (stop <= start || stop <= options.nowMs || start >= horizonMs) return
                     inProgramme = true
                     channelId = channel
+                    programmeKeys = keys.toList()
                     startMs = start
                     endMs = stop
                 }
@@ -169,6 +201,7 @@ object XmltvParser {
         }
 
         override fun characters(ch: CharArray, start: Int, length: Int) {
+            if (capturingDisplayName) displayNameBuf?.append(ch, start, length)
             if (!inProgramme) return
             if (capturingTitle) titleBuf?.append(ch, start, length)
             if (capturingDesc) descBuf?.append(ch, start, length)
@@ -176,12 +209,34 @@ object XmltvParser {
 
         override fun endElement(uri: String?, localName: String?, qName: String?) {
             when (elementName(localName, qName)) {
+                "display-name" -> {
+                    if (inChannel && capturingDisplayName) {
+                        val xmlId = channelXmlId
+                        val nameKey = EpgSourceUrls.normalizeChannelName(displayNameBuf?.toString())
+                        if (xmlId != null && nameKey.isNotEmpty() && nameKey in wantedNames) {
+                            nameKeysByXmlId.getOrPut(xmlId) { LinkedHashSet() }.add(nameKey)
+                        }
+                    }
+                    capturingDisplayName = false
+                    displayNameBuf = null
+                }
+
+                "channel" -> {
+                    inChannel = false
+                    channelXmlId = null
+                    capturingDisplayName = false
+                    displayNameBuf = null
+                }
+
                 "title" -> capturingTitle = false
+
                 "desc" -> capturingDesc = false
+
                 "programme" -> {
                     if (inProgramme) finishProgramme()
                     inProgramme = false
                     channelId = null
+                    programmeKeys = emptyList()
                     capturingTitle = false
                     capturingDesc = false
                     titleBuf = null
@@ -192,9 +247,7 @@ object XmltvParser {
 
         private fun finishProgramme() {
             if (total >= MAX_TOTAL_PROGRAMS) return
-            val channel = channelId ?: return
-            val list = result.getOrPut(channel) { mutableListOf() }
-            if (list.size >= options.maxPerChannel) return
+            if (programmeKeys.isEmpty()) return
             val title = titleBuf?.toString()
                 ?.replace(WS_RE, " ")
                 ?.trim()
@@ -206,13 +259,19 @@ object XmltvParser {
                 ?.trim()
                 ?.take(DESC_MAX_CHARS)
                 ?.takeIf { it.isNotEmpty() }
-            list += EpgProgram(
+            val program = EpgProgram(
                 startMs = startMs,
                 endMs = endMs,
                 title = title,
                 description = description,
             )
-            total += 1
+            for (key in programmeKeys) {
+                if (total >= MAX_TOTAL_PROGRAMS) break
+                val list = result.getOrPut(key) { mutableListOf() }
+                if (list.size >= options.maxPerChannel) continue
+                list += program
+                total += 1
+            }
         }
 
         fun result(): Map<String, List<EpgProgram>> =

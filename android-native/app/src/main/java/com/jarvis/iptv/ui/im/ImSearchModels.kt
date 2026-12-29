@@ -1,5 +1,7 @@
 package com.jarvis.iptv.ui.im
 
+import com.jarvis.iptv.data.epg.EpgProgram
+import com.jarvis.iptv.data.epg.EpgState
 import com.jarvis.iptv.data.model.ActiveProviderChannels
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
@@ -11,6 +13,15 @@ internal data class ImSearchResult(
     val channel: Channel,
 ) {
     val key: String get() = "${listId.orEmpty()}|${channel.id}"
+}
+
+internal data class ImProgramResult(
+    val listId: String?,
+    val providerName: String?,
+    val channel: Channel,
+    val program: EpgProgram,
+) {
+    val key: String get() = "${listId.orEmpty()}|${channel.id}|${program.startMs}|${program.title}"
 }
 
 internal object ImSearchModel {
@@ -61,5 +72,45 @@ internal object ImSearchModel {
                         channel.group?.contains(trimmed, ignoreCase = true) == true
                     )
         }
+    }
+
+    fun searchPrograms(
+        candidates: List<ImSearchResult>,
+        epg: EpgState,
+        kind: ChannelKind?,
+        query: String,
+        nowMs: Long,
+        limit: Int = 60,
+    ): List<ImProgramResult> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        if (kind != null && kind != ChannelKind.LIVE) return emptyList()
+        val results = ArrayList<ImProgramResult>()
+        val seen = HashSet<String>()
+        for (candidate in candidates) {
+            val channel = candidate.channel
+            if (channel.kind != ChannelKind.LIVE) continue
+            for (program in epg.programsFor(channel)) {
+                if (program.endMs <= nowMs) continue
+                val matches = program.title.contains(trimmed, ignoreCase = true) ||
+                    program.description?.contains(trimmed, ignoreCase = true) == true
+                if (!matches) continue
+                val result = ImProgramResult(
+                    listId = candidate.listId,
+                    providerName = candidate.providerName,
+                    channel = channel,
+                    program = program,
+                )
+                if (!seen.add(result.key)) continue
+                results += result
+            }
+        }
+        return results
+            .sortedWith(
+                compareBy<ImProgramResult> { it.program.startMs }
+                    .thenBy { it.channel.name.lowercase() }
+                    .thenBy { it.listId.orEmpty() },
+            )
+            .take(limit.coerceAtLeast(0))
     }
 }

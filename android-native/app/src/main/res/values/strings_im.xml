@@ -67,7 +67,8 @@
     <string name="im_history_missing">“%1$s” no longer exists in the current list.</string>
 
     <string name="im_search_title">Search</string>
-    <string name="im_search_placeholder">Search channels, movies, series...</string>
+    <string name="im_search_placeholder">Search channels, movies, series, programs...</string>
+    <string name="im_search_programs_section">Programs</string>
     <string name="im_search_empty_title">No results</string>
     <string name="im_search_empty_hint">Try another name or switch the type filter.</string>
     <string name="im_search_kind_all">All</string>
@@ -172,7 +173,7 @@
     <string name="reminder_notification_text">%1$s starts in a few minutes</string>
     <string name="im_menu_guide">TV Guide</string>
     <string name="im_guide_title">TV Guide</string>
-    <string name="im_guide_hint">↑↓ channel · ←→ time · OK play</string>
+    <string name="im_guide_hint">↑↓ channel · ←→ time/day · OK play</string>
     <string name="im_guide_catchup_hint">HOLD OK = catch-up</string>
     <string name="im_live_reminder">MEMENTO</string>
     <string name="im_live_reminder_set">MEMENTO ✓</string>
@@ -483,4 +484,17 @@
     <string name="im_color_red">Red</string>
     <string name="im_color_teal">Teal</string>
     <string name="im_color_gold">Gold</string>
+    <string name="im_settings_epg_mapping">EPG mapping</string>
+    <string name="im_epg_mapping_hint">Match live channels to XMLTV channel IDs when a channel has no tvg-id or the guide shows the wrong programmes. Without a manual ID, channels are matched automatically by tvg-id and then by channel name.</string>
+    <string name="im_epg_mapping_info">Live channels: %1$d · Manual mappings: %2$d</string>
+    <string name="im_epg_mapping_no_playlist">Load a playlist first to configure EPG mapping.</string>
+    <string name="im_epg_mapping_manual">manual: %1$s</string>
+    <string name="im_epg_mapping_auto_id">auto: %1$s</string>
+    <string name="im_epg_mapping_by_name">auto (by name)</string>
+    <string name="im_epg_mapping_dialog_title">EPG channel ID</string>
+    <string name="im_epg_mapping_dialog_hint">Enter the channel id from the XMLTV guide (the channel attribute of programme entries). Leave empty to clear the manual mapping.</string>
+    <string name="im_epg_mapping_dialog_placeholder">e.g. protv.ro</string>
+    <string name="im_epg_mapping_save">Save</string>
+    <string name="im_epg_mapping_cancel">Cancel</string>
+    <string name="im_epg_refresh">Refresh EPG</string>
 </resources>

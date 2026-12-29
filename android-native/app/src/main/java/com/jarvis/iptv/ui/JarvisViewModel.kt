@@ -108,7 +108,11 @@ class JarvisViewModel(
                 }
                 scheduleCategoriesRefresh()
                 scheduleProviderChannelsRefresh()
-                epg?.prepare(sourceState.source, sourceState.channels)
+                epg?.prepare(
+                    sourceState.source,
+                    sourceState.channels,
+                    _ui.value.settings.epgChannelMap,
+                )
             }
         }
         val epgController = epg
@@ -827,6 +831,9 @@ class JarvisViewModel(
             )
         }
         settingsStore?.save(updated)
+        if (updated.epgChannelMap != previous.epgChannelMap) {
+            epg?.prepare(lastRepoState.source, lastRepoState.channels, updated.epgChannelMap)
+        }
         JarvisLog.i(
             "UI settings updated buffer=${updated.bufferMs} aspect=${updated.aspectMode} " +
                 "userAgent=${updated.userAgent} display=${updated.displayMode} " +
@@ -1025,6 +1032,18 @@ class JarvisViewModel(
 
     fun ensureEpg(channel: Channel? = null) {
         epg?.request(channel)
+    }
+
+    fun setEpgOverride(channelId: String, epgId: String?) {
+        val sourceId = repo.state.value.source?.sourceId
+        updateSettings { it.withEpgOverride(sourceId, channelId, epgId) }
+        showToast(
+            if (epgId.isNullOrBlank()) {
+                AppMessages.t("EPG mapping cleared.", "Maparea EPG a fost ștearsă.")
+            } else {
+                AppMessages.t("EPG mapping saved.", "Maparea EPG a fost salvată.")
+            },
+        )
     }
 
     fun toggleReminder(channel: Channel, program: EpgProgram) {

@@ -1,5 +1,7 @@
 package com.jarvis.iptv.ui.im
 
+import com.jarvis.iptv.data.epg.EpgProgram
+import com.jarvis.iptv.data.epg.EpgState
 import com.jarvis.iptv.data.model.ActiveProviderChannels
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
@@ -93,5 +95,40 @@ class ImSearchModelsTest {
         assertEquals(listOf("vod"), ImSearchModel.search(candidates, ChannelKind.VOD, "same").map { it.channel.id })
         assertEquals(listOf("series"), ImSearchModel.search(candidates, ChannelKind.SERIES, "same").map { it.channel.id })
         assertEquals(3, ImSearchModel.search(candidates, null, "same").size)
+    }
+
+    @Test
+    fun searchProgramsMatchesTitleAndDescriptionForUpcomingPrograms() {
+        val live = channel("live-1", "Pro TV", "News", ChannelKind.LIVE)
+        val vod = channel("vod-1", "Movie", "News", ChannelKind.VOD)
+        val candidates = listOf(
+            ImSearchResult("list-a", "Alpha", live),
+            ImSearchResult("list-a", "Alpha", vod),
+        )
+        val epg = EpgState(
+            sourceId = "src",
+            channelPrograms = mapOf(
+                "live-1" to listOf(
+                    EpgProgram(startMs = 1_000L, endMs = 2_000L, title = "Past show"),
+                    EpgProgram(startMs = 5_000L, endMs = 6_000L, title = "Evening News"),
+                    EpgProgram(
+                        startMs = 7_000L,
+                        endMs = 8_000L,
+                        title = "Documentary",
+                        description = "A story about space",
+                    ),
+                ),
+                "vod-1" to listOf(EpgProgram(startMs = 5_000L, endMs = 6_000L, title = "News movie")),
+            ),
+        )
+
+        val news = ImSearchModel.searchPrograms(candidates, epg, ChannelKind.LIVE, "news", nowMs = 3_000L)
+        assertEquals(listOf("Evening News"), news.map { it.program.title })
+        assertEquals("live-1", news.single().channel.id)
+
+        val byDescription = ImSearchModel.searchPrograms(candidates, epg, null, "space", nowMs = 3_000L)
+        assertEquals(listOf("Documentary"), byDescription.map { it.program.title })
+        assertTrue(ImSearchModel.searchPrograms(candidates, epg, ChannelKind.VOD, "news", nowMs = 3_000L).isEmpty())
+        assertTrue(ImSearchModel.searchPrograms(candidates, epg, ChannelKind.LIVE, "past", nowMs = 3_000L).isEmpty())
     }
 }

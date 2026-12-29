@@ -1,5 +1,6 @@
 package com.jarvis.iptv.data.settings
 
+import com.jarvis.iptv.data.epg.EpgSourceUrls
 import com.jarvis.iptv.data.model.Channel
 import java.security.MessageDigest
 import kotlinx.serialization.Serializable
@@ -77,6 +78,7 @@ data class AppSettings(
     val recentChannelsLimit: Int = RecentChannels.DEFAULT_LIMIT,
     val remoteKeyMap: Map<String, RemoteAction> = emptyMap(),
     val epgShiftMinutes: Int = 0,
+    val epgChannelMap: Map<String, String> = emptyMap(),
     val autoRefreshHours: Int = 0,
     val lastPlaylistRefreshAtMs: Long = 0L,
     val lastEpgRefreshAtMs: Long = 0L,
@@ -190,11 +192,17 @@ data class AppSettings(
         val pl = if (listId == null) lastPlaylistRefreshByList else lastPlaylistRefreshByList - listId
         val es = if (sourceId == null) lastEpgRefreshBySource else lastEpgRefreshBySource - sourceId
         val newReminders = reminders.filterNot { it.listId == listId }
+        val newEpgMap = if (sourceId == null) {
+            epgChannelMap
+        } else {
+            epgChannelMap.filterKeys { !it.startsWith("$sourceId|") }
+        }
         return copy(
             groupSelections = gs,
             lastPlaylistRefreshByList = pl,
             lastEpgRefreshBySource = es,
             reminders = newReminders,
+            epgChannelMap = newEpgMap,
         )
     }
 
@@ -204,7 +212,23 @@ data class AppSettings(
             lastPlaylistRefreshByList = lastPlaylistRefreshByList.filterKeys { it in listIds },
             lastEpgRefreshBySource = lastEpgRefreshBySource.filterKeys { it in sourceIds },
             reminders = reminders.filter { it.listId != null && it.listId in listIds },
+            epgChannelMap = epgChannelMap.filterKeys { key ->
+                key.substringBefore('|') in sourceIds
+            },
         )
+    }
+
+    fun epgOverrideFor(sourceId: String?, channelId: String): String? =
+        epgChannelMap[EpgSourceUrls.epgMapKey(sourceId, channelId)]
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+    fun withEpgOverride(sourceId: String?, channelId: String, epgId: String?): AppSettings {
+        val key = EpgSourceUrls.epgMapKey(sourceId, channelId)
+        val value = epgId?.trim()?.takeIf { it.isNotEmpty() }
+        val next = epgChannelMap.toMutableMap()
+        if (value == null) next.remove(key) else next[key] = value
+        return copy(epgChannelMap = next)
     }
 
     companion object {

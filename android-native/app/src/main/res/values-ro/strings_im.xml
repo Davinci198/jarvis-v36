@@ -67,7 +67,8 @@
     <string name="im_history_missing">„%1$s” nu mai există în lista curentă.</string>
 
     <string name="im_search_title">Căutare</string>
-    <string name="im_search_placeholder">Caută canale, filme, seriale...</string>
+    <string name="im_search_placeholder">Caută canale, filme, seriale, emisiuni...</string>
+    <string name="im_search_programs_section">Emisiuni</string>
     <string name="im_search_empty_title">Niciun rezultat</string>
     <string name="im_search_empty_hint">Încearcă alt nume sau schimbă filtrul de tip.</string>
     <string name="im_search_kind_all">Toate</string>
@@ -172,7 +173,7 @@
     <string name="reminder_notification_text">%1$s începe în câteva minute</string>
     <string name="im_menu_guide">Ghid TV</string>
     <string name="im_guide_title">Ghid TV</string>
-    <string name="im_guide_hint">↑↓ canal · ←→ oră · OK redare</string>
+    <string name="im_guide_hint">↑↓ canal · ←→ oră/zi · OK redare</string>
     <string name="im_guide_catchup_hint">ȚINE OK = arhivă</string>
     <string name="im_live_reminder">MEMENTO</string>
     <string name="im_live_reminder_set">MEMENTO ✓</string>
@@ -483,4 +484,17 @@
     <string name="im_color_red">Roșu</string>
     <string name="im_color_teal">Turcoaz</string>
     <string name="im_color_gold">Auriu</string>
+    <string name="im_settings_epg_mapping">Mapare EPG</string>
+    <string name="im_epg_mapping_hint">Potrivește canalele live cu ID-urile de canal XMLTV când un canal nu are tvg-id sau ghidul afișează emisiunile greșite. Fără un ID manual, canalele sunt potrivite automat după tvg-id și apoi după numele canalului.</string>
+    <string name="im_epg_mapping_info">Canale live: %1$d · Mapări manuale: %2$d</string>
+    <string name="im_epg_mapping_no_playlist">Încarcă întâi o listă pentru a configura maparea EPG.</string>
+    <string name="im_epg_mapping_manual">manual: %1$s</string>
+    <string name="im_epg_mapping_auto_id">automat: %1$s</string>
+    <string name="im_epg_mapping_by_name">automat (după nume)</string>
+    <string name="im_epg_mapping_dialog_title">ID canal EPG</string>
+    <string name="im_epg_mapping_dialog_hint">Introdu ID-ul canalului din ghidul XMLTV (atributul channel al emisiunilor). Lasă gol pentru a șterge maparea manuală.</string>
+    <string name="im_epg_mapping_dialog_placeholder">ex. protv.ro</string>
+    <string name="im_epg_mapping_save">Salvează</string>
+    <string name="im_epg_mapping_cancel">Anulează</string>
+    <string name="im_epg_refresh">Reîncarcă EPG</string>
 </resources>

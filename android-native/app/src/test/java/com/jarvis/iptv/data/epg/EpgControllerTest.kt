@@ -17,6 +17,7 @@ class EpgControllerTest {
     private class FakeRemote : EpgRemote {
         var playlistUrls: List<String> = emptyList()
         var xmltvByTvg: Map<String, List<EpgProgram>> = emptyMap()
+        var xmltvByNameKey: Map<String, List<EpgProgram>> = emptyMap()
         var stalkerByChannel: Map<String, List<EpgProgram>> = emptyMap()
 
         var playlistCalls = 0
@@ -42,13 +43,18 @@ class EpgControllerTest {
             nowMs: Long,
             windowMs: Long,
             maxPerChannel: Int,
+            wantedChannelNames: Set<String>,
         ): Map<String, List<EpgProgram>> {
             xmltvCalls += 1
             lastXmltvUrl = url
             lastWanted += wantedTvgIds
-            return wantedTvgIds.mapNotNull { id ->
+            val byId = wantedTvgIds.mapNotNull { id ->
                 xmltvByTvg[id]?.let { id to it }
-            }.toMap()
+            }
+            val byName = wantedChannelNames.mapNotNull { key ->
+                xmltvByNameKey[key]?.let { EpgSourceUrls.nameLookupKey(key) to it }
+            }
+            return (byId + byName).toMap()
         }
 
         override suspend fun fetchStalkerShortEpg(
@@ -250,6 +256,7 @@ class EpgControllerTest {
                 nowMs: Long,
                 windowMs: Long,
                 maxPerChannel: Int,
+                wantedChannelNames: Set<String>,
             ): Map<String, List<EpgProgram>> = emptyMap()
             override suspend fun fetchStalkerShortEpg(
                 portal: String,
@@ -291,6 +298,7 @@ class EpgControllerTest {
                 nowMs: Long,
                 windowMs: Long,
                 maxPerChannel: Int,
+                wantedChannelNames: Set<String>,
             ): Map<String, List<EpgProgram>> = when (url) {
                 "http://epg.test/one.xml" -> mapOf("a.ro" to listOf(program("A")))
                 "http://epg.test/two.xml" -> mapOf("b.ro" to listOf(program("B")))
@@ -328,6 +336,7 @@ class EpgControllerTest {
                 nowMs: Long,
                 windowMs: Long,
                 maxPerChannel: Int,
+                wantedChannelNames: Set<String>,
             ): Map<String, List<EpgProgram>> = emptyMap()
             override suspend fun fetchStalkerShortEpg(
                 portal: String,
@@ -400,6 +409,7 @@ class EpgControllerTest {
                 nowMs: Long,
                 windowMs: Long,
                 maxPerChannel: Int,
+                wantedChannelNames: Set<String>,
             ): Map<String, List<EpgProgram>> = emptyMap()
 
             override suspend fun fetchStalkerShortEpg(
@@ -609,5 +619,52 @@ class EpgControllerTest {
         assertEquals(0, remote.stalkerBulkCalls)
         assertEquals(0, remote.stalkerCalls)
         file.parentFile?.deleteRecursively()
+    }
+
+    @Test
+    fun channelsWithoutTvgIdMatchByNormalizedName() = runTest {
+        val remote = FakeRemote().apply {
+            playlistUrls = listOf("http://epg.test/guide.xml")
+            xmltvByNameKey = mapOf("pro tv" to listOf(program("Știri")))
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val live = channel("live-1", tvgId = null).copy(name = "Pro TV HD")
+        val source = SourceConfig.M3uUrl("http://list.test/list.m3u", null, "src-1")
+
+        controller.prepare(source, listOf(live))
+        controller.request(null)
+        advanceUntilIdle()
+
+        assertEquals(EpgStatus.READY, controller.state.value.status)
+        assertEquals(listOf("Știri"), controller.state.value.programsFor(live).map { it.title })
+        assertTrue(remote.lastWanted.isEmpty())
+    }
+
+    @Test
+    fun manualEpgOverrideTakesPrecedenceAndReloadsOnChange() = runTest {
+        val remote = FakeRemote().apply {
+            playlistUrls = listOf("http://epg.test/guide.xml")
+            xmltvByTvg = mapOf(
+                "wrong.ro" to listOf(program("Wrong")),
+                "right.ro" to listOf(program("Right")),
+                "other.ro" to listOf(program("Other")),
+            )
+        }
+        val controller = EpgController(remote = remote, scope = this, clock = { 10_000L })
+        val live = channel("live-1", tvgId = "wrong.ro")
+        val source = SourceConfig.M3uUrl("http://list.test/list.m3u", null, "src-1")
+        val overrideKey = EpgSourceUrls.epgMapKey("src-1", "live-1")
+
+        controller.prepare(source, listOf(live), mapOf(overrideKey to "Right.RO"))
+        controller.request(null)
+        advanceUntilIdle()
+        assertEquals(listOf("Right"), controller.state.value.programsFor(live).map { it.title })
+        assertEquals(setOf("right.ro"), remote.lastWanted)
+
+        controller.prepare(source, listOf(live), mapOf(overrideKey to "other.ro"))
+        controller.request(null)
+        advanceUntilIdle()
+        assertEquals(listOf("Other"), controller.state.value.programsFor(live).map { it.title })
+        assertEquals(2, remote.xmltvCalls)
     }
 }
