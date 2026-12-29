@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -84,6 +86,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun PaneCard(
     modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     Column(
@@ -92,8 +95,8 @@ internal fun PaneCard(
             .clip(RoundedCornerShape(ImDimens.CardRadius))
             .background(ImColors.Menu)
             .border(
-                1.dp,
-                ImColors.Outline.copy(alpha = 0.6f),
+                if (highlighted) 2.dp else 1.dp,
+                if (highlighted) ImColors.Accent else ImColors.Outline.copy(alpha = 0.6f),
                 RoundedCornerShape(ImDimens.CardRadius),
             )
             .padding(16.dp),
@@ -101,6 +104,25 @@ internal fun PaneCard(
     ) {
         content()
     }
+}
+
+@Composable
+private fun DiagnosticsCard(
+    modifier: Modifier = Modifier,
+    onFocused: () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    PaneCard(
+        modifier = modifier
+            .onFocusChanged { state ->
+                focused = state.isFocused
+                if (state.isFocused) onFocused()
+            }
+            .focusable(),
+        highlighted = focused,
+        content = content,
+    )
 }
 
 @Composable
@@ -1802,8 +1824,17 @@ internal fun ImDiagnosticsPane(
         stringResource(R.string.im_diag_last_playback_error) to lastPlaybackFailureLabel,
         stringResource(R.string.im_diag_log_lines) to logLines.toString(),
     )
+    val listState = rememberLazyListState()
+    val rowChunks = rows.chunked(5)
+    val playbackIndex = 1 + rowChunks.size
+    val networkIndex = playbackIndex + 1
+    val avStartIndex = networkIndex + 1
+    val scrollTo: (Int) -> Unit = { index ->
+        scope.launch { listState.animateScrollToItem(index) }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1811,35 +1842,38 @@ internal fun ImDiagnosticsPane(
         item(key = "diag_header") {
             PaneHeader(title = stringResource(R.string.im_diag_title))
         }
-        item(key = "diag_rows") {
-            PaneCard {
-                rows.forEach { (label, value) ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = label,
-                            color = ImColors.TextDim,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 13.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = value,
-                            color = ImColors.Text,
-                            fontFamily = FontFamily.SansSerif,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+        rowChunks.forEachIndexed { chunkIndex, chunk ->
+            val index = chunkIndex + 1
+            item(key = "diag_rows_$chunkIndex") {
+                DiagnosticsCard(onFocused = { scrollTo(index) }) {
+                    chunk.forEach { (label, value) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = label,
+                                color = ImColors.TextDim,
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 13.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = value,
+                                color = ImColors.Text,
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
         }
         item(key = "diag_playback") {
-            PaneCard {
+            DiagnosticsCard(onFocused = { scrollTo(playbackIndex) }) {
                 SettingLabel(stringResource(R.string.im_diag_last_playback_error))
                 if (lastPlaybackFailure == null) {
                     Text(
@@ -1920,7 +1954,9 @@ internal fun ImDiagnosticsPane(
                         }
                     },
                     enabled = !probing,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { if (it.isFocused) scrollTo(networkIndex) },
                 )
                 probeResult?.let { result ->
                     Text(
@@ -1948,11 +1984,19 @@ internal fun ImDiagnosticsPane(
                 }
             }
         }
-        item(key = "diag_av") {
-            PaneCard {
+        item(key = "diag_av_audio") {
+            DiagnosticsCard(onFocused = { scrollTo(avStartIndex) }) {
                 SettingLabel(stringResource(R.string.im_diag_av_title))
                 CodecReportSection(stringResource(R.string.im_diag_audio_codecs), codecReport.audio)
+            }
+        }
+        item(key = "diag_av_video") {
+            DiagnosticsCard(onFocused = { scrollTo(avStartIndex + 1) }) {
                 CodecReportSection(stringResource(R.string.im_diag_video_codecs), codecReport.video)
+            }
+        }
+        item(key = "diag_av_hdr") {
+            DiagnosticsCard(onFocused = { scrollTo(avStartIndex + 2) }) {
                 CodecReportSection(stringResource(R.string.im_diag_hdr_display), codecReport.hdr)
             }
         }

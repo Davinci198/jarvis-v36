@@ -1734,13 +1734,6 @@ class JarvisViewModel(
                     }
                 }
                 showToast(AppMessages.t("EPG refreshed.", "EPG a fost actualizat."))
-            } else if (source is SourceConfig.Stalker) {
-                showToast(
-                    AppMessages.t(
-                        "EPG cache cleared; programs reload when you open a channel.",
-                        "Cache-ul EPG a fost golit; programele se reîncarcă la deschiderea unui canal.",
-                    ),
-                )
             } else {
                 showToast(AppMessages.t("EPG refresh failed.", "Actualizarea EPG a eșuat."))
             }

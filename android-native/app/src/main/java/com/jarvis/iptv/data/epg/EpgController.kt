@@ -261,7 +261,9 @@ class EpgController(
                 }
             }
             if (current.source is SourceConfig.Stalker) {
-                job = null
+                cache?.clear()
+                maybeStartStalkerBulk(current, clock())
+                job = stalkerBulkJob
             } else {
                 ensureBulk(current)
                 job = bulkJob
@@ -275,9 +277,13 @@ class EpgController(
         val current = active ?: return
         when (current.source) {
             is SourceConfig.Stalker -> {
-                val target = channel ?: return
-                if (target.kind != ChannelKind.LIVE || !target.stalker) return
                 val now = clock()
+                if (channel == null) {
+                    maybeStartStalkerBulk(current, now)
+                    return
+                }
+                val target = channel
+                if (target.kind != ChannelKind.LIVE || !target.stalker) return
                 val shouldSkip = synchronized(lock) {
                     val hasPrograms = _state.value.channelPrograms[target.id]
                         ?.any { it.endMs > now } == true
@@ -560,6 +566,11 @@ class EpgController(
                     val next = LinkedHashMap(state.channelPrograms)
                     next[channelId] = merged
                     state.copy(
+                        status = if (state.status == EpgStatus.ERROR && merged.isNotEmpty()) {
+                            EpgStatus.READY
+                        } else {
+                            state.status
+                        },
                         channelPrograms = next,
                         loadingChannelIds = state.loadingChannelIds - channelId,
                         updatedAtMs = now,
@@ -586,6 +597,13 @@ class EpgController(
             if (!refreshDue || stalkerBulkJob?.isActive == true) return
             stalkerBulkAttempted = true
             stalkerBulkAttemptedAtMs = now
+            _state.update { state ->
+                if (state.sourceId == current.sourceId) {
+                    state.copy(status = EpgStatus.LOADING)
+                } else {
+                    state
+                }
+            }
             val gen = generation
             stalkerBulkJob = scope.launch { loadStalkerBulk(current, gen) }
         }
@@ -633,7 +651,25 @@ class EpgController(
                 if (active?.sourceId == current.sourceId && generation == gen) {
                     if (unsupported) {
                         stalkerBulkDisabled = true
-                    } else if (!failed) {
+                    }
+                    if (failed || unsupported) {
+                        val now = clock()
+                        val hasFreshPrograms = _state.value.channelPrograms.values.any { programs ->
+                            programs.any { it.endMs > now }
+                        }
+                        val fallbackStatus = when {
+                            hasFreshPrograms -> EpgStatus.READY
+                            unsupported -> EpgStatus.IDLE
+                            else -> EpgStatus.ERROR
+                        }
+                        _state.update { state ->
+                            if (state.sourceId != current.sourceId) {
+                                state
+                            } else {
+                                state.copy(status = fallbackStatus)
+                            }
+                        }
+                    } else {
                         stalkerBulkLoadedAtMs = clock()
                     }
                 }
@@ -660,6 +696,7 @@ class EpgController(
                         )
                     }
                     state.copy(
+                        status = EpgStatus.READY,
                         channelPrograms = next,
                         updatedAtMs = now,
                     )

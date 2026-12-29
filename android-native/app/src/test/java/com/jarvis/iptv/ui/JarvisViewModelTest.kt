@@ -1252,8 +1252,9 @@ class JarvisViewModelTest {
         assertEquals("b-2", vm.ui.value.multiScreenTarget?.channel?.id)
         assertEquals("list-b", vm.ui.value.multiScreenTarget?.listId)
         assertEquals("list-a", repo.state.value.currentListId)
+        advanceUntilIdle()
         assertTrue(repo.state.value.history.any { it.channelId == "a-2" && it.listId == "list-a" })
-        assertTrue(repo.state.value.history.any { it.channelId == "b-2" && it.listId == "list-b" })
+        assertTrue(storage.data.history.any { it.channelId == "b-2" && it.listId == "list-b" })
     }
 
     @Test

@@ -245,8 +245,10 @@ class MultiScreenModelsTest {
         assertEquals(listOf("a", "b", "c"), zappable.map { it.id })
 
         val fromA = PlaybackTarget("list-a", zappable[0])
-        val otherB = PlaybackTarget("list-b", zappable[1])
-        assertEquals("c", MultiScreenModels.nextZapTarget(fromA, zappable, otherB, 1)?.channel?.id)
+        val otherSameProvider = PlaybackTarget("list-a", zappable[1])
+        val otherProvider = PlaybackTarget("list-b", zappable[1])
+        assertEquals("c", MultiScreenModels.nextZapTarget(fromA, zappable, otherSameProvider, 1)?.channel?.id)
+        assertEquals("b", MultiScreenModels.nextZapTarget(fromA, zappable, otherProvider, 1)?.channel?.id)
         assertEquals("c", MultiScreenModels.nextZapTarget(fromA, zappable, null, -1)?.channel?.id)
         assertEquals(
             "a",
