@@ -379,8 +379,6 @@ class EpgController(
                 JarvisLog.i("EPG unavailable reason=no-tvg-ids")
                 return
             }
-            val wantedKeys = current.wantedTvgIds +
-                current.wantedChannelNames.map { EpgSourceUrls.nameLookupKey(it) }
             val now = clock()
             val merged = linkedMapOf<String, List<EpgProgram>>()
             var lastError: Exception? = null
@@ -403,7 +401,12 @@ class EpgController(
                             .take(XmltvParser.DEFAULT_MAX_PER_CHANNEL)
                         if (combined.isNotEmpty()) merged[lookupKey] = combined
                     }
-                    if (merged.keys.containsAll(wantedKeys)) break
+                    val covered = if (current.wantedTvgIds.isNotEmpty()) {
+                        merged.keys.containsAll(current.wantedTvgIds)
+                    } else {
+                        current.wantedChannelNames.any { EpgSourceUrls.nameLookupKey(it) in merged }
+                    }
+                    if (covered) break
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
