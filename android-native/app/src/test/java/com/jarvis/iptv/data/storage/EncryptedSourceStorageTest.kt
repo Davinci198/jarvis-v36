@@ -542,4 +542,40 @@ class EncryptedSourceStorageTest {
         assertNull(loaded.currentListId)
         assertFalse(prefs.values.containsKey("jarvis.active.state.v1"))
     }
+
+    @Test
+    fun profileScopeIsolatesPersonalDataFromDefaultProfile() = runBlocking {
+        val prefs = MapKeyValueStore()
+        var scope: String? = null
+        val storage = EncryptedSourceStorage(
+            FakeCrypto(),
+            prefs,
+            tempFolder.root,
+            Dispatchers.Unconfined,
+        ) { scope }
+        storage.saveFavorites(setOf("fav-default"))
+        storage.saveActiveState(setOf("list-a"), "list-a")
+
+        scope = "p-guest"
+        val guest = EncryptedSourceStorage(
+            FakeCrypto(),
+            prefs,
+            tempFolder.root,
+            Dispatchers.Unconfined,
+        ) { scope }
+        assertTrue(guest.loadAll().favorites.isEmpty())
+        assertNull(guest.loadAll().currentListId)
+        guest.saveFavorites(setOf("fav-guest"))
+        guest.saveActiveState(setOf("list-b"), "list-b")
+
+        val guestData = guest.loadAll()
+        assertEquals(setOf("fav-guest"), guestData.favorites)
+        assertEquals("list-b", guestData.currentListId)
+        assertTrue(prefs.values.keys.any { it.contains(".profile.p-guest") })
+
+        scope = null
+        val defaultData = storage.loadAll()
+        assertEquals(setOf("fav-default"), defaultData.favorites)
+        assertEquals("list-a", defaultData.currentListId)
+    }
 }

@@ -497,4 +497,16 @@
     <string name="im_epg_mapping_save">Salvează</string>
     <string name="im_epg_mapping_cancel">Anulează</string>
     <string name="im_epg_refresh">Reîncarcă EPG</string>
+    <string name="im_settings_profiles">Profiluri</string>
+    <string name="im_profiles_hint">Fiecare profil are propriile setări, favorite, istoric, PIN parental, memento și categorii personalizate. Listele și providerii sunt partajați pe acest dispozitiv.</string>
+    <string name="im_profiles_active">Profil activ</string>
+    <string name="im_profiles_add">Adaugă profil</string>
+    <string name="im_profiles_rename">Redenumește profilul activ</string>
+    <string name="im_profiles_delete">Șterge profilul activ</string>
+    <string name="im_profiles_delete_confirm_title">Ștergi profilul?</string>
+    <string name="im_profiles_delete_confirm_desc">Profilul „%1$s” va fi eliminat de pe acest dispozitiv. Listele și providerii partajați rămân disponibili.</string>
+    <string name="im_profiles_name_hint">Nume profil (max. 32 de caractere)</string>
+    <string name="im_profiles_save">Salvează</string>
+    <string name="im_profiles_cancel">Anulează</string>
+    <string name="im_profiles_default_name">Implicit</string>
 </resources>

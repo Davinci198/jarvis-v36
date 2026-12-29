@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.jarvis.iptv.data.backup.BackupCodec
 import com.jarvis.iptv.data.epg.EpgController
 import com.jarvis.iptv.data.epg.EpgProgram
+import com.jarvis.iptv.data.epg.EpgState
 import com.jarvis.iptv.data.epg.EpgStatus
 import com.jarvis.iptv.data.model.ActiveProviderChannels
 import com.jarvis.iptv.data.model.Channel
@@ -17,6 +18,7 @@ import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.model.WatchHistoryEntry
+import com.jarvis.iptv.data.profiles.ProfileManager
 import com.jarvis.iptv.data.remote.PhoneListPayload
 import com.jarvis.iptv.data.remote.StalkerUtils
 import com.jarvis.iptv.data.remote.UrlSafety
@@ -58,6 +60,7 @@ class JarvisViewModel(
     private val settingsStore: AppSettingsStore? = null,
     private val omdb: OmdbRepository? = null,
     private val subtitleCache: SubtitleCache? = null,
+    private val profiles: ProfileManager? = null,
 ) : ViewModel() {
     private enum class DraftField {
         MODE, M3U_URL, M3U_MAC, EPG_URL, HOST, USERNAME, PASSWORD, PORTAL, MAC, LIST_NAME,
@@ -81,6 +84,7 @@ class JarvisViewModel(
     private var submitInFlight = false
     private var rawProviderChannels: List<ActiveProviderChannels> = emptyList()
     private val providerSwitchMutex = Mutex()
+    private val profileSwitchMutex = Mutex()
     private var downloadedUpdate: Pair<Int, File>? = null
     private val touchedBeforeHydration = mutableSetOf<DraftField>()
     @Volatile
@@ -95,6 +99,8 @@ class JarvisViewModel(
                 settings = initialSettings,
                 omdb = OmdbUiState(connected = omdb?.isConnected() == true),
                 savedSubtitlesCount = subtitleCache?.list()?.size ?: 0,
+                profiles = profiles?.profiles().orEmpty(),
+                activeProfileId = profiles?.activeProfileId() ?: ProfileManager.DEFAULT_PROFILE_ID,
             )
         }
         viewModelScope.launch {
@@ -832,7 +838,8 @@ class JarvisViewModel(
         }
         settingsStore?.save(updated)
         if (updated.epgChannelMap != previous.epgChannelMap) {
-            epg?.prepare(lastRepoState.source, lastRepoState.channels, updated.epgChannelMap)
+            val repoState = repo.state.value
+            epg?.prepare(repoState.source, repoState.channels, updated.epgChannelMap)
         }
         JarvisLog.i(
             "UI settings updated buffer=${updated.bufferMs} aspect=${updated.aspectMode} " +
@@ -843,6 +850,104 @@ class JarvisViewModel(
                 "movies:${updated.moviesGroup.ifBlank { "-" }} " +
                 "series:${updated.seriesGroup.ifBlank { "-" }}"
         )
+    }
+
+    fun switchProfile(profileId: String) {
+        val manager = profiles ?: return
+        if (manager.activeProfileId() == profileId) return
+        if (!manager.switchTo(profileId)) return
+        applyProfileChange(manager)
+    }
+
+    fun addProfile(name: String) {
+        val manager = profiles ?: return
+        manager.addProfile(name).onSuccess { profile ->
+            manager.switchTo(profile.id)
+            applyProfileChange(manager)
+        }.onFailure {
+            showToast(
+                AppMessages.t(
+                    "Profile could not be created. Use a unique name (max. 32 characters).",
+                    "Profilul nu a putut fi creat. Folosește un nume unic (max. 32 de caractere).",
+                ),
+            )
+        }
+    }
+
+    fun renameProfile(profileId: String, name: String) {
+        val manager = profiles ?: return
+        manager.renameProfile(profileId, name).onSuccess {
+            _ui.update {
+                it.copy(
+                    profiles = manager.profiles(),
+                    activeProfileId = manager.activeProfileId(),
+                )
+            }
+            showToast(AppMessages.t("Profile renamed.", "Profil redenumit."))
+        }.onFailure {
+            showToast(
+                AppMessages.t(
+                    "Profile could not be renamed. Use a unique name (max. 32 characters).",
+                    "Profilul nu a putut fi redenumit. Folosește un nume unic (max. 32 de caractere).",
+                ),
+            )
+        }
+    }
+
+    fun deleteProfile(profileId: String) {
+        val manager = profiles ?: return
+        val wasActive = manager.activeProfileId() == profileId
+        manager.deleteProfile(profileId).onSuccess {
+            if (wasActive) {
+                applyProfileChange(manager)
+            } else {
+                _ui.update {
+                    it.copy(
+                        profiles = manager.profiles(),
+                        activeProfileId = manager.activeProfileId(),
+                    )
+                }
+            }
+            showToast(AppMessages.t("Profile deleted.", "Profil șters."))
+        }.onFailure {
+            showToast(
+                AppMessages.t(
+                    "The default profile cannot be deleted.",
+                    "Profilul implicit nu poate fi șters.",
+                ),
+            )
+        }
+    }
+
+    private fun applyProfileChange(manager: ProfileManager) {
+        viewModelScope.launch {
+            profileSwitchMutex.withLock {
+                val loadedSettings = settingsStore?.load() ?: AppSettings()
+                UserAgentConfig.update(loadedSettings.userAgent)
+                epg?.prepare(null, emptyList(), loadedSettings.epgChannelMap)
+                _ui.update { state ->
+                    state.copy(
+                        settings = loadedSettings,
+                        profiles = manager.profiles(),
+                        activeProfileId = manager.activeProfileId(),
+                        source = SourceState(loading = true),
+                        activeListId = null,
+                        activeChannel = null,
+                        activeSeries = null,
+                        activeSeriesEpisodes = emptyList(),
+                        resolvedCategories = emptyList(),
+                        activeProviderChannels = emptyList(),
+                        epg = EpgState(),
+                    )
+                }
+                repo.hydrate()
+                migrateSettingsForCurrentProvider()
+                syncDraftFromCurrent()
+                scheduleCategoriesRefresh()
+                scheduleProviderChannelsRefresh()
+                JarvisLog.i("UI profile switched id=${manager.activeProfileId()}")
+            }
+        }
     }
 
     fun refreshSavedSubtitlesCount() {

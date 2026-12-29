@@ -44,6 +44,7 @@ class EncryptedSourceStorage(
     private val prefs: KeyValueStore,
     private val filesDir: File,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val profileScope: () -> String? = { null },
 ) : SourceStorage {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -60,7 +61,7 @@ class EncryptedSourceStorage(
         }
         val favorites = readFavorites()
         val savedLists = readSavedLists()
-        val hiddenGroups = readPref(KEY_HIDDEN_GROUPS) {
+        val hiddenGroups = readPref(keyFor(KEY_HIDDEN_GROUPS)) {
             json.decodeFromString(ProviderGroups.serializer(), it)
         } ?: ProviderGroups()
         val history = readHistory()
@@ -152,18 +153,18 @@ class EncryptedSourceStorage(
                 "vod=${groups.vod.size} series=${groups.series.size}"
         )
         prefs.put(
-            KEY_HIDDEN_GROUPS,
+            keyFor(KEY_HIDDEN_GROUPS),
             encryptToBase64(json.encodeToString(ProviderGroups.serializer(), groups)),
         )
     }
 
     override suspend fun saveActiveState(activeListIds: Set<String>, currentListId: String?) = withContext(io) {
         if (activeListIds.isEmpty() && currentListId == null) {
-            prefs.remove(KEY_ACTIVE_STATE)
+            prefs.remove(keyFor(KEY_ACTIVE_STATE))
         } else {
             val envelope = ActiveStateEnvelope(activeListIds, currentListId)
             prefs.put(
-                KEY_ACTIVE_STATE,
+                keyFor(KEY_ACTIVE_STATE),
                 encryptToBase64(json.encodeToString(ActiveStateEnvelope.serializer(), envelope)),
             )
         }
@@ -171,10 +172,10 @@ class EncryptedSourceStorage(
 
     override suspend fun saveFavoritesByList(favorites: Map<String, Set<String>>) = withContext(io) {
         if (favorites.isEmpty()) {
-            prefs.remove(KEY_FAVORITES_BY_LIST)
+            prefs.remove(keyFor(KEY_FAVORITES_BY_LIST))
         } else {
             prefs.put(
-                KEY_FAVORITES_BY_LIST,
+                keyFor(KEY_FAVORITES_BY_LIST),
                 encryptToBase64(
                     json.encodeToString(
                         MapSerializer(String.serializer(), SetSerializer(String.serializer())),
@@ -187,10 +188,10 @@ class EncryptedSourceStorage(
 
     override suspend fun saveHiddenGroupsByList(groups: Map<String, ProviderGroups>) = withContext(io) {
         if (groups.isEmpty()) {
-            prefs.remove(KEY_HIDDEN_GROUPS_BY_LIST)
+            prefs.remove(keyFor(KEY_HIDDEN_GROUPS_BY_LIST))
         } else {
             prefs.put(
-                KEY_HIDDEN_GROUPS_BY_LIST,
+                keyFor(KEY_HIDDEN_GROUPS_BY_LIST),
                 encryptToBase64(
                     json.encodeToString(
                         MapSerializer(String.serializer(), ProviderGroups.serializer()),
@@ -203,10 +204,10 @@ class EncryptedSourceStorage(
 
     override suspend fun saveHiddenChannelsByList(hidden: Map<String, Set<String>>) = withContext(io) {
         if (hidden.isEmpty()) {
-            prefs.remove(KEY_HIDDEN_CHANNELS_BY_LIST)
+            prefs.remove(keyFor(KEY_HIDDEN_CHANNELS_BY_LIST))
         } else {
             prefs.put(
-                KEY_HIDDEN_CHANNELS_BY_LIST,
+                keyFor(KEY_HIDDEN_CHANNELS_BY_LIST),
                 encryptToBase64(
                     json.encodeToString(
                         MapSerializer(String.serializer(), SetSerializer(String.serializer())),
@@ -219,10 +220,10 @@ class EncryptedSourceStorage(
 
     override suspend fun saveCustomCategories(categories: List<CustomCategory>) = withContext(io) {
         if (categories.isEmpty()) {
-            prefs.remove(KEY_CUSTOM_CATEGORIES)
+            prefs.remove(keyFor(KEY_CUSTOM_CATEGORIES))
         } else {
             prefs.put(
-                KEY_CUSTOM_CATEGORIES,
+                keyFor(KEY_CUSTOM_CATEGORIES),
                 encryptToBase64(
                     json.encodeToString(ListSerializer(CustomCategory.serializer()), categories),
                 ),
@@ -234,7 +235,7 @@ class EncryptedSourceStorage(
     override suspend fun saveHistory(entries: List<WatchHistoryEntry>) = withContext(io) {
         JarvisLog.i("STORAGE saveHistory count=${entries.size}")
         prefs.put(
-            KEY_HISTORY,
+            keyFor(KEY_HISTORY),
             encryptToBase64(json.encodeToString(ListSerializer(WatchHistoryEntry.serializer()), entries)),
         )
     }
@@ -242,7 +243,7 @@ class EncryptedSourceStorage(
     override suspend fun savePlaybackPositions(entries: List<PlaybackPositionEntry>) = withContext(io) {
         JarvisLog.i("STORAGE savePlaybackPositions count=${entries.size}")
         prefs.put(
-            KEY_PLAYBACK_POSITIONS,
+            keyFor(KEY_PLAYBACK_POSITIONS),
             encryptToBase64(
                 json.encodeToString(ListSerializer(PlaybackPositionEntry.serializer()), entries),
             ),
@@ -312,7 +313,7 @@ class EncryptedSourceStorage(
     override suspend fun saveFavorites(ids: Set<String>) = withContext(io) {
         JarvisLog.i("STORAGE saveFavorites count=${ids.size}")
         prefs.put(
-            KEY_FAVORITES,
+            keyFor(KEY_FAVORITES),
             json.encodeToString(SetSerializer(String.serializer()), ids),
         )
     }
@@ -338,8 +339,13 @@ class EncryptedSourceStorage(
         }
     }
 
+    private fun keyFor(baseKey: String): String {
+        val scope = profileScope()?.trim().orEmpty()
+        return if (scope.isEmpty() || scope == "default") baseKey else "$baseKey.profile.$scope"
+    }
+
     private fun readFavorites(): Set<String> {
-        val stored = prefs.get(KEY_FAVORITES) ?: return emptySet()
+        val stored = prefs.get(keyFor(KEY_FAVORITES)) ?: return emptySet()
         return try {
             json.decodeFromString(SetSerializer(String.serializer()), stored)
         } catch (error: Exception) {
@@ -354,22 +360,22 @@ class EncryptedSourceStorage(
         }.orEmpty()
 
     private fun readHistory(): List<WatchHistoryEntry> =
-        readPref(KEY_HISTORY) {
+        readPref(keyFor(KEY_HISTORY)) {
             json.decodeFromString(ListSerializer(WatchHistoryEntry.serializer()), it)
         }.orEmpty()
 
     private fun readPlaybackPositions(): List<PlaybackPositionEntry> =
-        readPref(KEY_PLAYBACK_POSITIONS) {
+        readPref(keyFor(KEY_PLAYBACK_POSITIONS)) {
             json.decodeFromString(ListSerializer(PlaybackPositionEntry.serializer()), it)
         }.orEmpty()
 
     private fun readActiveState(): ActiveStateEnvelope =
-        readPref(KEY_ACTIVE_STATE) {
+        readPref(keyFor(KEY_ACTIVE_STATE)) {
             json.decodeFromString(ActiveStateEnvelope.serializer(), it)
         } ?: ActiveStateEnvelope()
 
     private fun readFavoritesByList(): Map<String, Set<String>> =
-        readPref(KEY_FAVORITES_BY_LIST) {
+        readPref(keyFor(KEY_FAVORITES_BY_LIST)) {
             json.decodeFromString(
                 MapSerializer(String.serializer(), SetSerializer(String.serializer())),
                 it,
@@ -377,7 +383,7 @@ class EncryptedSourceStorage(
         } ?: emptyMap()
 
     private fun readHiddenGroupsByList(): Map<String, ProviderGroups> =
-        readPref(KEY_HIDDEN_GROUPS_BY_LIST) {
+        readPref(keyFor(KEY_HIDDEN_GROUPS_BY_LIST)) {
             json.decodeFromString(
                 MapSerializer(String.serializer(), ProviderGroups.serializer()),
                 it,
@@ -385,7 +391,7 @@ class EncryptedSourceStorage(
         } ?: emptyMap()
 
     private fun readHiddenChannelsByList(): Map<String, Set<String>> =
-        readPref(KEY_HIDDEN_CHANNELS_BY_LIST) {
+        readPref(keyFor(KEY_HIDDEN_CHANNELS_BY_LIST)) {
             json.decodeFromString(
                 MapSerializer(String.serializer(), SetSerializer(String.serializer())),
                 it,
@@ -393,7 +399,7 @@ class EncryptedSourceStorage(
         } ?: emptyMap()
 
     private fun readCustomCategories(): List<CustomCategory> =
-        readPref(KEY_CUSTOM_CATEGORIES) {
+        readPref(keyFor(KEY_CUSTOM_CATEGORIES)) {
             json.decodeFromString(ListSerializer(CustomCategory.serializer()), it)
         }.orEmpty()
 

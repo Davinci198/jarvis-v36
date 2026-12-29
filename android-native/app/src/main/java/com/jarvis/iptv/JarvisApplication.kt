@@ -16,6 +16,7 @@ import com.jarvis.iptv.data.omdb.EncryptedOmdbKeyStore
 import com.jarvis.iptv.data.omdb.OmdbClient
 import com.jarvis.iptv.data.omdb.OmdbKeyStore
 import com.jarvis.iptv.data.omdb.OmdbRepository
+import com.jarvis.iptv.data.profiles.ProfileManager
 import com.jarvis.iptv.data.repository.SourceRepository
 import com.jarvis.iptv.data.settings.SharedPrefsAppSettingsStore
 import com.jarvis.iptv.data.settings.UserAgentConfig
@@ -33,10 +34,12 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     private val http = HttpFetcher(userAgentProvider = { UserAgentConfig.requestUserAgent() })
 
+    val profiles: ProfileManager = ProfileManager(SharedPrefsKeyValueStore(appContext))
     val storage: SourceStorage = EncryptedSourceStorage(
         crypto = KeystoreCrypto(),
         prefs = SharedPrefsKeyValueStore(appContext),
         filesDir = appContext.filesDir,
+        profileScope = { profiles.storageScope() },
     )
     val m3u: M3uRemote = M3uClient(http)
     val xtream: XtreamRemote = XtreamClient(http)
@@ -47,7 +50,10 @@ class AppContainer(context: Context) {
         cache = EpgDiskCache(java.io.File(appContext.filesDir, "epg-cache.json")),
     )
     val updater: AppUpdater = AndroidAppUpdater(appContext)
-    val settingsStore: SharedPrefsAppSettingsStore = SharedPrefsAppSettingsStore(appContext)
+    val settingsStore: SharedPrefsAppSettingsStore = SharedPrefsAppSettingsStore(
+        context = appContext,
+        profileScope = { profiles.storageScope() },
+    )
     val subtitleCache: SubtitleCache = SubtitleCache(java.io.File(appContext.filesDir, "subtitles"))
     val omdbKeyStore: OmdbKeyStore = EncryptedOmdbKeyStore(
         crypto = KeystoreCrypto(),

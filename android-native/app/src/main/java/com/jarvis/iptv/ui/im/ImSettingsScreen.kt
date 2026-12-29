@@ -68,6 +68,7 @@ private const val SECTION_ABOUT = 7
 private const val SECTION_OMDB = 8
 private const val SECTION_REMOTE = 9
 private const val SECTION_EPG = 10
+private const val SECTION_PROFILES = 11
 
 @Composable
 internal fun ImSettingsScreen(
@@ -81,6 +82,7 @@ internal fun ImSettingsScreen(
 
     val sections = listOf(
         Triple(SECTION_LANGUAGE, R.drawable.ic_globe, stringResource(R.string.im_settings_general)),
+        Triple(SECTION_PROFILES, R.drawable.ic_series, stringResource(R.string.im_settings_profiles)),
         Triple(SECTION_PLAYER, R.drawable.ic_play_im, stringResource(R.string.im_settings_player)),
         Triple(SECTION_REMOTE, R.drawable.ic_settings_menu, stringResource(R.string.im_settings_remote)),
         Triple(SECTION_EPG, R.drawable.ic_playlist, stringResource(R.string.im_settings_epg_mapping)),
@@ -209,6 +211,7 @@ private fun SectionContent(
 ) {
     when (section) {
         SECTION_LANGUAGE -> LanguagePane(ui = ui, viewModel = viewModel, modifier = modifier)
+        SECTION_PROFILES -> ImProfilesPane(ui = ui, viewModel = viewModel, modifier = modifier)
         SECTION_PLAYER -> ImPlaybackSettingsPane(ui = ui, viewModel = viewModel, modifier = modifier)
         SECTION_REMOTE -> ImRemoteSettingsPane(ui = ui, viewModel = viewModel, modifier = modifier)
         SECTION_EPG -> ImEpgMappingPane(ui = ui, viewModel = viewModel, modifier = modifier)

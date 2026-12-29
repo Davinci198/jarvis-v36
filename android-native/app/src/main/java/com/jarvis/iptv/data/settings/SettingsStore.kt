@@ -20,7 +20,10 @@ class InMemoryAppSettingsStore(
     }
 }
 
-class SharedPrefsAppSettingsStore(context: Context) : AppSettingsStore {
+class SharedPrefsAppSettingsStore(
+    context: Context,
+    private val profileScope: () -> String? = { null },
+) : AppSettingsStore {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val json = Json {
@@ -28,8 +31,13 @@ class SharedPrefsAppSettingsStore(context: Context) : AppSettingsStore {
         encodeDefaults = true
     }
 
+    private fun key(): String {
+        val scope = profileScope()?.trim().orEmpty()
+        return if (scope.isEmpty() || scope == "default") KEY_SETTINGS else "$KEY_SETTINGS.profile.$scope"
+    }
+
     override fun load(): AppSettings {
-        val raw = prefs.getString(KEY_SETTINGS, null) ?: return AppSettings()
+        val raw = prefs.getString(key(), null) ?: return AppSettings()
         return try {
             json.decodeFromString(AppSettings.serializer(), raw)
         } catch (_: Exception) {
@@ -39,7 +47,7 @@ class SharedPrefsAppSettingsStore(context: Context) : AppSettingsStore {
 
     override fun save(settings: AppSettings) {
         prefs.edit()
-            .putString(KEY_SETTINGS, json.encodeToString(AppSettings.serializer(), settings))
+            .putString(key(), json.encodeToString(AppSettings.serializer(), settings))
             .apply()
     }
 
