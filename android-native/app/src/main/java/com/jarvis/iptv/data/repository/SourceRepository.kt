@@ -2091,6 +2091,105 @@ class SourceRepository(
         }
     }
 
+    /**
+     * Builds (or refreshes) the encrypted per-list channel cache without activating the
+     * list or switching the current provider. Used by the playlist manager Cache action
+     * so non-active or secondary providers are available for multi-screen/categories.
+     */
+    suspend fun cacheSavedList(id: String): Result<Int> {
+        val list = _state.value.savedLists.firstOrNull { it.id == id }
+            ?: return Result.failure(
+                IllegalStateException(
+                    AppMessages.t("The saved list does not exist.", "Lista salvată nu există."),
+                ),
+            )
+        JarvisLog.i("REPO cacheSavedList start id=$id type=${list.source.javaClass.simpleName}")
+        _state.update { it.copy(loading = true, error = null) }
+        val loaded = try {
+            val state = _state.value
+            if (state.currentListId == id && state.channels.isNotEmpty()) {
+                LoadedSource(
+                    state.source ?: list.source,
+                    state.channels,
+                    state.providerGroups,
+                )
+            } else {
+                loadSource(list.source)
+            }
+        } catch (cancelled: CancellationException) {
+            _state.update { it.copy(loading = false) }
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.e("REPO cacheSavedList failed id=$id", error)
+            _state.update { it.copy(loading = false) }
+            return Result.failure(error)
+        }
+        if (loaded.channels.isEmpty()) {
+            _state.update { it.copy(loading = false) }
+            return Result.failure(
+                IllegalStateException(
+                    AppMessages.t(
+                        "The provider returned no channels.",
+                        "Furnizorul nu a returnat niciun canal.",
+                    ),
+                ),
+            )
+        }
+        return try {
+            val state = _state.value
+            val existing = state.savedLists.firstOrNull { it.id == id }
+            if (existing == null) {
+                _state.update { it.copy(loading = false) }
+                return Result.failure(
+                    IllegalStateException(
+                        AppMessages.t("The saved list does not exist.", "Lista salvată nu există."),
+                    ),
+                )
+            }
+            val updatedList = existing.copy(
+                source = loaded.source,
+                channelCount = loaded.channels.size,
+                updatedAt = System.currentTimeMillis(),
+            )
+            val stored = StoredChannels(loaded.channels, loaded.groups)
+            listStoredCache[id] = stored
+            val updatedLists = state.savedLists.map { if (it.id == id) updatedList else it }
+            storage.saveSavedLists(updatedLists)
+            storage.saveListChannels(updatedList, loaded.channels, loaded.groups)
+            if (state.currentListId == id) {
+                storage.saveSource(loaded.source)
+                storage.saveChannels(loaded.source, loaded.channels, loaded.groups)
+                _state.update {
+                    it.copy(
+                        source = loaded.source,
+                        channels = loaded.channels,
+                        providerGroups = loaded.groups,
+                        savedLists = updatedLists,
+                        loading = false,
+                        error = null,
+                    )
+                }
+            } else {
+                _state.update {
+                    it.copy(
+                        savedLists = updatedLists,
+                        loading = false,
+                        error = null,
+                    )
+                }
+            }
+            JarvisLog.i("REPO cacheSavedList ok id=$id channels=${loaded.channels.size}")
+            Result.success(loaded.channels.size)
+        } catch (cancelled: CancellationException) {
+            _state.update { it.copy(loading = false) }
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.e("REPO cacheSavedList write failed id=$id", error)
+            _state.update { it.copy(loading = false) }
+            Result.failure(error)
+        }
+    }
+
     suspend fun refreshSavedList(id: String): Result<Unit> {
         val list = _state.value.savedLists.firstOrNull { it.id == id }
             ?: return Result.failure(
@@ -2691,12 +2790,15 @@ class SourceRepository(
     }
 
     /**
-     * Up to [maxCaches] cached channel snapshots for secondary providers (saved lists
-     * other than the current one, in saved-list order). Only the encrypted per-list
-     * channel cache is read; no network refresh and no EPG is loaded for them.
+     * Up to [maxCaches] cached channel snapshots for secondary providers, other than
+     * the current list. When [preferredListIds] is supplied, those lists are used in
+     * that order (skipping blank/missing/current/uncached entries); otherwise the next
+     * saved lists in saved-list order are used. Only the encrypted per-list channel
+     * cache is read; no network refresh and no EPG is loaded for them.
      */
     suspend fun resolveSecondaryProviderChannels(
         maxCaches: Int = MAX_SECONDARY_PROVIDER_CACHES,
+        preferredListIds: List<String>? = null,
     ): List<ActiveProviderChannels> {
         val limit = maxCaches.coerceAtLeast(0)
         if (limit == 0) return emptyList()
@@ -2704,8 +2806,16 @@ class SourceRepository(
         val currentId = state.currentListId
         val hiddenByList = hiddenChannelsByListState
         val result = mutableListOf<ActiveProviderChannels>()
-        for (list in state.savedLists) {
-            if (list.id == currentId) continue
+        val candidates = if (preferredListIds != null) {
+            preferredListIds.asSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && it != currentId }
+                .distinct()
+                .mapNotNull { id -> state.savedLists.firstOrNull { it.id == id } }
+        } else {
+            state.savedLists.asSequence().filter { it.id != currentId }
+        }
+        for (list in candidates) {
             if (result.size >= limit) break
             val channels = channelsForCategory(
                 listId = list.id,

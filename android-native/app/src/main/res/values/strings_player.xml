@@ -110,6 +110,8 @@
     <string name="player_multi_loading">Loading channel…</string>
     <string name="player_multi_error">Channel failed</string>
     <string name="player_multi_picker_title">Multi-screen: choose second channel</string>
-    <string name="player_multi_picker_hint">↑↓ select · OK start · Back close</string>
+    <string name="player_multi_picker_hint">↑↓ select · ←→ provider · OK start · Back close</string>
     <string name="player_multi_picker_empty">No other live channels available.</string>
+    <string name="player_multi_picker_providers">Active providers</string>
+    <string name="player_multi_picker_provider_fallback">Provider %1$d</string>
 </resources>

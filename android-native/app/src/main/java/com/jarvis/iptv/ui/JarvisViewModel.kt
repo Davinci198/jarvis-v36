@@ -25,6 +25,7 @@ import com.jarvis.iptv.data.remote.PhoneRemoteAction
 import com.jarvis.iptv.data.remote.PhoneRemoteServer
 import com.jarvis.iptv.data.remote.StalkerUtils
 import com.jarvis.iptv.data.remote.UrlSafety
+import com.jarvis.iptv.data.repository.MAX_SECONDARY_PROVIDER_CACHES
 import com.jarvis.iptv.data.repository.SourceRepository
 import com.jarvis.iptv.data.repository.SourceState
 import com.jarvis.iptv.data.settings.AppSettings
@@ -201,13 +202,28 @@ class JarvisViewModel(
                 do {
                     providerChannelsRefreshPending = false
                     val providers = repo.resolveActiveProviderChannels()
-                    val secondary = runCatching { repo.resolveSecondaryProviderChannels() }
+                    val settings = _ui.value.settings
+                    val preferredSecondary = if (settings.secondaryCacheSelectionManual) {
+                        listOf(
+                            settings.secondaryCacheSlot1Id,
+                            settings.secondaryCacheSlot2Id,
+                        ).filter { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                    val secondary = runCatching {
+                        repo.resolveSecondaryProviderChannels(preferredListIds = preferredSecondary)
+                    }
                         .onFailure { error ->
                             JarvisLog.w("UI resolveSecondaryProviderChannels failed: ${error.message}")
                         }
                         .getOrDefault(emptyList())
                     rawProviderChannels = providers
                     rawSecondaryProviderChannels = secondary
+                    JarvisLog.i(
+                        "UI providerChannels active=${providers.size} secondary=${secondary.size} " +
+                            "ids=${secondary.joinToString { it.listId }} manual=${settings.secondaryCacheSelectionManual}"
+                    )
                     _ui.update { state ->
                         state.copy(
                             activeProviderChannels = filterParentalProviders(providers, state.settings),
@@ -606,6 +622,91 @@ class JarvisViewModel(
         return result
     }
 
+    /**
+     * Selects the list used for the primary cache. Active providers are switched with
+     * [selectProvider]; an inactive saved list is activated first.
+     */
+    fun selectPrimaryCacheList(id: String) {
+        if (_ui.value.source.loading) return
+        val state = repo.state.value
+        if (id !in state.activeListIds) {
+            activateSavedList(id)
+        } else {
+            selectProvider(id)
+        }
+    }
+
+    /**
+     * Assigns [listId] (or clears the slot with null) to secondary cache slot [slot]
+     * (0 or 1) and switches to manual secondary cache selection.
+     */
+    fun setSecondaryCacheSlot(slot: Int, listId: String?) {
+        if (slot !in 0 until MAX_SECONDARY_PROVIDER_CACHES) return
+        val normalized = listId?.trim()?.takeIf { it.isNotEmpty() }
+        updateSettings { settings ->
+            val autoSlots = if (settings.secondaryCacheSelectionManual) {
+                listOf(
+                    settings.secondaryCacheSlot1Id,
+                    settings.secondaryCacheSlot2Id,
+                )
+            } else {
+                rawSecondaryProviderChannels
+                    .take(MAX_SECONDARY_PROVIDER_CACHES)
+                    .map { it.listId }
+            }
+            val slots = MutableList(MAX_SECONDARY_PROVIDER_CACHES) { index ->
+                autoSlots.getOrNull(index).orEmpty()
+            }
+            if (normalized != null) {
+                for (index in slots.indices) {
+                    if (index != slot && slots[index] == normalized) {
+                        slots[index] = ""
+                    }
+                }
+                slots[slot] = normalized
+            } else {
+                slots[slot] = ""
+            }
+            settings.copy(
+                secondaryCacheSelectionManual = true,
+                secondaryCacheSlot1Id = slots[0],
+                secondaryCacheSlot2Id = slots[1],
+            )
+        }
+    }
+
+    fun resetSecondaryCacheSelection() {
+        updateSettings {
+            it.copy(
+                secondaryCacheSelectionManual = false,
+                secondaryCacheSlot1Id = "",
+                secondaryCacheSlot2Id = "",
+            )
+        }
+    }
+
+    suspend fun cacheSavedList(id: String): Result<Int> {
+        JarvisLog.i("UI cacheSavedList id=$id")
+        val result = repo.cacheSavedList(id)
+        result.onSuccess { count ->
+            showToast(
+                AppMessages.t(
+                    "Cache saved: $count channels",
+                    "Cache salvat: $count canale",
+                ),
+            )
+        }.onFailure { error ->
+            JarvisLog.e("UI cacheSavedList failed id=$id", error)
+            showToast(
+                error.message ?: AppMessages.t(
+                    "The cache could not be updated.",
+                    "Cache-ul nu a putut fi actualizat.",
+                ),
+            )
+        }
+        return result
+    }
+
     suspend fun refreshSavedList(id: String): Result<Unit> {
         JarvisLog.i("UI refreshSavedList id=$id")
         val result = repo.refreshSavedList(id)
@@ -868,6 +969,13 @@ class JarvisViewModel(
         if (updated.epgChannelMap != previous.epgChannelMap) {
             val repoState = repo.state.value
             epg?.prepare(repoState.source, repoState.channels, updated.epgChannelMap)
+        }
+        if (
+            updated.secondaryCacheSelectionManual != previous.secondaryCacheSelectionManual ||
+            updated.secondaryCacheSlot1Id != previous.secondaryCacheSlot1Id ||
+            updated.secondaryCacheSlot2Id != previous.secondaryCacheSlot2Id
+        ) {
+            scheduleProviderChannelsRefresh()
         }
         JarvisLog.i(
             "UI settings updated buffer=${updated.bufferMs} aspect=${updated.aspectMode} " +

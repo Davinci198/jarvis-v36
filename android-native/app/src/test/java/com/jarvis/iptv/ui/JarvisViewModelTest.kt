@@ -1174,6 +1174,55 @@ class JarvisViewModelTest {
     }
 
     @Test
+    fun secondaryCacheSlotsAreManualAndControlSecondaryProviders() = runTest {
+        val (vm, _, _) = categoryViewModelFixture(includeInactive = true)
+        assertEquals(
+            listOf("list-b", "list-c"),
+            vm.ui.value.secondaryProviderChannels.map { it.listId },
+        )
+
+        vm.setSecondaryCacheSlot(1, "list-b")
+        advanceUntilIdle()
+        assertTrue(vm.ui.value.settings.secondaryCacheSelectionManual)
+        assertEquals("", vm.ui.value.settings.secondaryCacheSlot1Id)
+        assertEquals("list-b", vm.ui.value.settings.secondaryCacheSlot2Id)
+        assertEquals(
+            listOf("list-b"),
+            vm.ui.value.secondaryProviderChannels.map { it.listId },
+        )
+
+        vm.setSecondaryCacheSlot(0, "list-c")
+        advanceUntilIdle()
+        assertEquals("list-c", vm.ui.value.settings.secondaryCacheSlot1Id)
+        assertEquals("list-b", vm.ui.value.settings.secondaryCacheSlot2Id)
+        assertEquals(
+            listOf("list-c", "list-b"),
+            vm.ui.value.secondaryProviderChannels.map { it.listId },
+        )
+
+        vm.resetSecondaryCacheSelection()
+        advanceUntilIdle()
+        assertFalse(vm.ui.value.settings.secondaryCacheSelectionManual)
+        assertEquals("", vm.ui.value.settings.secondaryCacheSlot1Id)
+        assertEquals("", vm.ui.value.settings.secondaryCacheSlot2Id)
+        assertEquals(
+            listOf("list-b", "list-c"),
+            vm.ui.value.secondaryProviderChannels.map { it.listId },
+        )
+    }
+
+    @Test
+    fun selectPrimaryCacheListSwitchesActiveProvider() = runTest {
+        val (vm, repo, _) = categoryViewModelFixture(includeInactive = true)
+        vm.selectPrimaryCacheList("list-b")
+        advanceUntilIdle()
+        assertEquals("list-b", repo.state.value.currentListId)
+        assertEquals("list-b", vm.ui.value.activeListId)
+        assertEquals("Alpha", vm.ui.value.secondaryProviderChannels.first().providerName)
+        assertEquals("list-a", vm.ui.value.secondaryProviderChannels.first().listId)
+    }
+
+    @Test
     fun playTargetAndWithProviderSwitchOnlyWhenNeeded() = runTest {
         val (vm, repo, chans) = categoryViewModelFixture()
         val (chanA, _) = chans

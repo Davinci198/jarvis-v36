@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -799,20 +801,35 @@ internal fun MultiScreenPickerDialog(
     onSelect: (MultiScreenCandidate) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var focusIndex by remember(candidates) { mutableIntStateOf(0) }
+    val providerGroups = remember(candidates) {
+        MultiScreenModels.groupCandidatesByProvider(candidates)
+    }
+    var providerIndex by remember(providerGroups) { mutableIntStateOf(0) }
+    val safeProviderIndex = providerIndex.coerceIn(0, (providerGroups.size - 1).coerceAtLeast(0))
+    val activeGroup = providerGroups.getOrNull(safeProviderIndex)
+    val visibleCandidates = activeGroup?.candidates.orEmpty()
+    var focusIndex by remember(activeGroup?.providerKey, visibleCandidates.size) { mutableIntStateOf(0) }
     var centerDownSeen by remember { mutableStateOf(false) }
     val rootFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
+    val providerScroll = rememberScrollState()
+    val providerLabel = stringResource(R.string.player_multi_picker_providers)
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
         runCatching { rootFocus.requestFocus() }
     }
-    LaunchedEffect(focusIndex, candidates.size) {
-        if (candidates.isNotEmpty()) {
+    LaunchedEffect(providerIndex, visibleCandidates.size) {
+        if (visibleCandidates.isNotEmpty()) {
             runCatching {
-                listState.animateScrollToItem(focusIndex.coerceIn(0, candidates.lastIndex))
+                listState.animateScrollToItem(focusIndex.coerceIn(0, visibleCandidates.lastIndex))
             }
+        }
+    }
+    LaunchedEffect(providerIndex, providerGroups.size) {
+        if (providerGroups.size > 1) {
+            val target = (providerScroll.maxValue * providerIndex) / (providerGroups.size - 1)
+            runCatching { providerScroll.animateScrollTo(target) }
         }
     }
 
@@ -844,7 +861,7 @@ internal fun MultiScreenPickerDialog(
                                 val activate = centerDownSeen && native.repeatCount == 0
                                 centerDownSeen = false
                                 if (activate) {
-                                    candidates.getOrNull(focusIndex)?.let(onSelect)
+                                    visibleCandidates.getOrNull(focusIndex)?.let(onSelect)
                                 }
                             }
                             true
@@ -854,7 +871,19 @@ internal fun MultiScreenPickerDialog(
                             true
                         }
                         key == KeyEvent.KEYCODE_DPAD_DOWN && action == KeyEvent.ACTION_DOWN -> {
-                            if (focusIndex < candidates.lastIndex) focusIndex += 1
+                            if (focusIndex < visibleCandidates.lastIndex) focusIndex += 1
+                            true
+                        }
+                        key == KeyEvent.KEYCODE_DPAD_LEFT && action == KeyEvent.ACTION_DOWN -> {
+                            if (providerGroups.size > 1) {
+                                providerIndex = (safeProviderIndex - 1 + providerGroups.size) % providerGroups.size
+                            }
+                            true
+                        }
+                        key == KeyEvent.KEYCODE_DPAD_RIGHT && action == KeyEvent.ACTION_DOWN -> {
+                            if (providerGroups.size > 1) {
+                                providerIndex = (safeProviderIndex + 1) % providerGroups.size
+                            }
                             true
                         }
                         (key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE) &&
@@ -892,7 +921,7 @@ internal fun MultiScreenPickerDialog(
                     fontSize = 11.sp,
                 )
                 Spacer(Modifier.height(10.dp))
-                if (candidates.isEmpty()) {
+                if (providerGroups.isEmpty()) {
                     Text(
                         text = stringResource(R.string.player_multi_picker_empty),
                         color = ImColors.TextDim,
@@ -901,14 +930,59 @@ internal fun MultiScreenPickerDialog(
                         modifier = Modifier.padding(vertical = 18.dp),
                     )
                 } else {
+                    Text(
+                        text = providerLabel,
+                        color = ImColors.TextDim,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(providerScroll),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        providerGroups.forEachIndexed { index, group ->
+                            val selected = index == safeProviderIndex
+                            val label = group.providerName?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: stringResource(R.string.player_multi_picker_provider_fallback, index + 1)
+                            Text(
+                                text = label,
+                                color = if (selected) ImColors.Text else ImColors.TextDim,
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (selected) ImColors.Accent.copy(alpha = 0.55f) else ImColors.Card,
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selected) ImColors.Accent else ImColors.Outline.copy(alpha = 0.5f),
+                                        RoundedCornerShape(50),
+                                    )
+                                    .clickable {
+                                        providerIndex = index
+                                        focusIndex = 0
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 360.dp),
+                            .heightIn(max = 320.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        itemsIndexed(candidates, key = { _, candidate -> candidate.key }) { index, candidate ->
+                        itemsIndexed(visibleCandidates, key = { _, candidate -> candidate.key }) { index, candidate ->
                             val selected = index == focusIndex
                             val channel = candidate.channel
                             val subtitle = listOfNotNull(

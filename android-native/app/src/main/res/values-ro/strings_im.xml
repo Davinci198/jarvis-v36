@@ -121,6 +121,21 @@
     <string name="im_cache_vod">Filme</string>
     <string name="im_cache_series">Seriale</string>
     <string name="im_purge_cache">Golește cache-ul</string>
+    <string name="im_cache_primary">Cache primar</string>
+    <string name="im_cache_secondary">Cache secundar %1$d</string>
+    <string name="im_cache_select">Selectează</string>
+    <string name="im_cache_auto">Automat</string>
+    <string name="im_cache_none">Necompletat</string>
+    <string name="im_cache_missing">Fără cache. Folosește Cache din listă.</string>
+    <string name="im_cache_provider_stats">%1$d canale · %2$d live</string>
+    <string name="im_cache_reset_auto">Revină la automat</string>
+    <string name="im_cache_picker_primary_title">Selectează cache primar</string>
+    <string name="im_cache_picker_secondary_title">Selectează cache secundar %1$d</string>
+    <string name="im_cache_picker_empty">Nu există provideri activi.</string>
+    <string name="im_cache_picker_secondary_empty">Nu există alte liste salvate.</string>
+    <string name="im_cache_picker_auto">Automat (următoarele 2 liste salvate)</string>
+    <string name="im_cache_picker_current">Curent</string>
+    <string name="im_cache_action">Cache</string>
 
     <string name="im_add_playlist_title">Adăugați o listă nouă</string>
     <string name="im_add_list_cta">+ Adăugați o listă nouă</string>

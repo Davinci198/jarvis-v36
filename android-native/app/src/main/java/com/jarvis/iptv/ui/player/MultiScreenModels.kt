@@ -37,8 +37,15 @@ data class MultiScreenCandidate(
     val favorite: Boolean = false,
 ) {
     val key: String get() = "${listId.orEmpty()}|${channel.id}"
+    val providerKey: String get() = listId.orEmpty()
     fun toTarget(): PlaybackTarget = PlaybackTarget(listId, channel)
 }
+
+data class MultiScreenProviderGroup(
+    val providerKey: String,
+    val providerName: String?,
+    val candidates: List<MultiScreenCandidate>,
+)
 
 /** Pure layout, audio and channel-picker rules for the two-stream multi-screen player. */
 object MultiScreenModels {
@@ -128,6 +135,24 @@ object MultiScreenModels {
             }
         }
         return result
+    }
+
+    /**
+     * Splits the flat picker list into one group per provider, preserving first-seen
+     * provider order (primary provider first, then cached secondary providers).
+     */
+    fun groupCandidatesByProvider(candidates: List<MultiScreenCandidate>): List<MultiScreenProviderGroup> {
+        val grouped = LinkedHashMap<String, MutableList<MultiScreenCandidate>>()
+        for (candidate in candidates) {
+            grouped.getOrPut(candidate.providerKey) { mutableListOf() }.add(candidate)
+        }
+        return grouped.map { (providerKey, items) ->
+            MultiScreenProviderGroup(
+                providerKey = providerKey,
+                providerName = items.firstNotNullOfOrNull { it.providerName?.takeIf(String::isNotBlank) },
+                candidates = items,
+            )
+        }
     }
 
     fun liveCandidates(

@@ -93,6 +93,9 @@ data class AppSettings(
     val groupSelections: Map<String, GroupSelection> = emptyMap(),
     val lastPlaylistRefreshByList: Map<String, Long> = emptyMap(),
     val lastEpgRefreshBySource: Map<String, Long> = emptyMap(),
+    val secondaryCacheSelectionManual: Boolean = false,
+    val secondaryCacheSlot1Id: String = "",
+    val secondaryCacheSlot2Id: String = "",
 ) {
     val videoAspect: VideoAspect
         get() = VideoAspect.fromKey(aspectMode)
@@ -214,6 +217,8 @@ data class AppSettings(
             lastEpgRefreshBySource = es,
             reminders = newReminders,
             epgChannelMap = newEpgMap,
+            secondaryCacheSlot1Id = if (secondaryCacheSlot1Id == listId) "" else secondaryCacheSlot1Id,
+            secondaryCacheSlot2Id = if (secondaryCacheSlot2Id == listId) "" else secondaryCacheSlot2Id,
         )
     }
 
@@ -226,6 +231,8 @@ data class AppSettings(
             epgChannelMap = epgChannelMap.filterKeys { key ->
                 key.substringBefore('|') in sourceIds
             },
+            secondaryCacheSlot1Id = secondaryCacheSlot1Id.takeIf { it in listIds }.orEmpty(),
+            secondaryCacheSlot2Id = secondaryCacheSlot2Id.takeIf { it in listIds }.orEmpty(),
         )
     }
 

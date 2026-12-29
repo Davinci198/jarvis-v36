@@ -159,5 +159,11 @@ class MultiScreenModelsTest {
         assertTrue(result[2].favorite)
         assertEquals("Beta Same", result.last().channel.name)
         assertEquals("list-b", result.last().toTarget().listId)
+
+        val groups = MultiScreenModels.groupCandidatesByProvider(result)
+        assertEquals(listOf("list-a", "list-b"), groups.map { it.providerKey })
+        assertEquals(listOf("Alpha", "Beta"), groups.map { it.providerName })
+        assertEquals(listOf("list-a|fav", "list-a|a"), groups[0].candidates.map { it.key })
+        assertEquals(listOf("list-b|b-fav", "list-b|same"), groups[1].candidates.map { it.key })
     }
 }

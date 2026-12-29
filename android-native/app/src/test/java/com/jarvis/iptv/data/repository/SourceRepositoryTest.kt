@@ -3062,6 +3062,86 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun resolveSecondaryProviderChannelsHonorsPreferredSlots() = runTest {
+        val sourceA = SourceConfig.M3uUrl(url = "http://example.com/a.m3u", sourceId = "src-a")
+        val sourceB = SourceConfig.M3uUrl(url = "http://example.com/b.m3u", sourceId = "src-b")
+        val sourceC = SourceConfig.M3uUrl(url = "http://example.com/c.m3u", sourceId = "src-c")
+        val sourceD = SourceConfig.M3uUrl(url = "http://example.com/d.m3u", sourceId = "src-d")
+        val listA = SavedList("list-a", "Alpha", sourceA, channelCount = 1)
+        val listB = SavedList("list-b", "Beta", sourceB, channelCount = 1)
+        val listC = SavedList("list-c", "Gamma", sourceC, channelCount = 1)
+        val listD = SavedList("list-d", "Delta", sourceD, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceA,
+                channels = listOf(channel("a-1", "A1", "http://x/a1")),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(listA, listB, listC, listD),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-a",
+            ),
+        )
+        storage.listFiles["list-b"] = StoredChannels(listOf(channel("b-1", "B1")), ProviderGroups())
+        storage.listFiles["list-c"] = StoredChannels(listOf(channel("c-1", "C1")), ProviderGroups())
+        storage.listFiles["list-d"] = StoredChannels(listOf(channel("d-1", "D1")), ProviderGroups())
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        val ordered = repo.resolveSecondaryProviderChannels(
+            preferredListIds = listOf("list-c", "list-a", "list-missing", "list-b"),
+        )
+        assertEquals(listOf("list-c", "list-b"), ordered.map { it.listId })
+        assertEquals(listOf("Gamma", "Beta"), ordered.map { it.providerName })
+
+        // Explicit selection is not auto-filled with remaining saved lists.
+        val single = repo.resolveSecondaryProviderChannels(preferredListIds = listOf("list-d"))
+        assertEquals(listOf("list-d"), single.map { it.listId })
+
+        val none = repo.resolveSecondaryProviderChannels(preferredListIds = emptyList())
+        assertTrue(none.isEmpty())
+    }
+
+    @Test
+    fun cacheSavedListBuildsEncryptedListCacheWithoutSwitchingProvider() = runTest {
+        val sourceA = SourceConfig.M3uUrl(url = "http://example.com/a.m3u", sourceId = "src-a")
+        val sourceB = SourceConfig.M3uUrl(url = "http://example.com/b.m3u", sourceId = "src-b")
+        val listA = SavedList("list-a", "Alpha", sourceA, channelCount = 1)
+        val listB = SavedList("list-b", "Beta", sourceB, channelCount = 0)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceA,
+                channels = listOf(channel("a-1", "A1", "http://x/a1")),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(listA, listB),
+                activeListIds = setOf("list-a"),
+                currentListId = "list-a",
+            ),
+        )
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        val result = repo.cacheSavedList("list-b")
+        assertTrue(result.isSuccess)
+        assertEquals(2, result.getOrThrow())
+        assertEquals("list-a", repo.state.value.currentListId)
+        assertEquals(sourceA, repo.state.value.source)
+        assertEquals(2, repo.state.value.savedLists.first { it.id == "list-b" }.channelCount)
+        assertEquals(1, storage.listChannelWrites.size)
+        assertEquals("list-b", storage.listChannelWrites.single().first.id)
+        assertEquals(2, storage.listChannelWrites.single().second.size)
+        assertEquals(1, m3u.calls.size)
+
+        val loadsBefore = storage.listLoads.size
+        val secondary = repo.resolveSecondaryProviderChannels(preferredListIds = listOf("list-b"))
+        assertEquals(listOf("list-b"), secondary.map { it.listId })
+        assertEquals(2, secondary.single().channels.size)
+        assertEquals(loadsBefore, storage.listLoads.size)
+    }
+
+    @Test
     fun refreshInvalidatesCategoryChannelCache() = runTest {
         val sourceB = SourceConfig.M3uUrl(url = "http://example.com/b.m3u", sourceId = "m3u-list-b")
         val listA = SavedList(id = "list-a", name = "Alpha", source = xtreamSource, channelCount = 1)

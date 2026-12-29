@@ -121,6 +121,21 @@
     <string name="im_cache_vod">Movies</string>
     <string name="im_cache_series">Series</string>
     <string name="im_purge_cache">Purge Cache</string>
+    <string name="im_cache_primary">Primary cache</string>
+    <string name="im_cache_secondary">Secondary cache %1$d</string>
+    <string name="im_cache_select">Select</string>
+    <string name="im_cache_auto">Automatic</string>
+    <string name="im_cache_none">Not set</string>
+    <string name="im_cache_missing">No cache. Use Cache on the list.</string>
+    <string name="im_cache_provider_stats">%1$d channels · %2$d live</string>
+    <string name="im_cache_reset_auto">Back to automatic</string>
+    <string name="im_cache_picker_primary_title">Select primary cache</string>
+    <string name="im_cache_picker_secondary_title">Select secondary cache %1$d</string>
+    <string name="im_cache_picker_empty">No active providers.</string>
+    <string name="im_cache_picker_secondary_empty">No other saved lists.</string>
+    <string name="im_cache_picker_auto">Automatic (next 2 saved lists)</string>
+    <string name="im_cache_picker_current">Current</string>
+    <string name="im_cache_action">Cache</string>
 
     <string name="im_add_playlist_title">Add new playlist</string>
     <string name="im_add_list_cta">+ Add new playlist</string>
