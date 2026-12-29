@@ -1178,9 +1178,20 @@ class JarvisViewModel(
                 channelOpenMutex.withLock {
                     val resolved = repo.findChannel(request.channelId, request.listId)
                     if (resolved != null) {
-                        JarvisLog.i("UI openChannel resolved id=${resolved.channel.id} list=${resolved.listId}")
-                        playChannel(resolved.channel)
-                        bumpPlayRequest()
+                        val settings = _ui.value.settings
+                        if (settings.parentalLockEnabled && ParentalControl.isAdultChannel(resolved.channel)) {
+                            JarvisLog.w("UI openChannel blocked by parental lock id=${resolved.channel.id}")
+                            showToast(
+                                AppMessages.t(
+                                    "This channel is locked by parental control.",
+                                    "Acest canal este blocat de controlul parental.",
+                                ),
+                            )
+                        } else {
+                            JarvisLog.i("UI openChannel resolved id=${resolved.channel.id} list=${resolved.listId}")
+                            playChannel(resolved.channel)
+                            bumpPlayRequest()
+                        }
                     } else {
                         JarvisLog.w("UI openChannel not found id=${request.channelId}")
                         showToast(
