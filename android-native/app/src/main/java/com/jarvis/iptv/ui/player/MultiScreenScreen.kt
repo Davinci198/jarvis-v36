@@ -324,7 +324,22 @@ fun MultiScreenScreen(
                     }
                     isCenter || key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT -> {
                         if (action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
-                            activePane = MultiScreenModels.togglePane(activePane)
+                            val activeFailed = if (activePane == MultiScreenPane.PRIMARY) {
+                                primaryStream is MultiStreamState.Error || primaryPlaybackError != null
+                            } else {
+                                secondaryStream is MultiStreamState.Error || secondaryPlaybackError != null
+                            }
+                            if (isCenter && activeFailed) {
+                                if (activePane == MultiScreenPane.PRIMARY) {
+                                    primaryPlaybackError = null
+                                    primaryAttempt += 1
+                                } else {
+                                    secondaryPlaybackError = null
+                                    secondaryAttempt += 1
+                                }
+                            } else {
+                                activePane = MultiScreenModels.togglePane(activePane)
+                            }
                         }
                         true
                     }
