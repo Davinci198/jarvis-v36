@@ -1800,8 +1800,8 @@ class JarvisViewModel(
 
     fun playbackPosition(channelId: String): Long = repo.playbackPosition(channelId)
 
-    fun savePlaybackPosition(channelId: String, positionMs: Long) {
-        repo.recordPlaybackPosition(channelId, positionMs)
+    fun savePlaybackPosition(channelId: String, positionMs: Long, durationMs: Long = 0L) {
+        repo.recordPlaybackPosition(channelId, positionMs, durationMs)
     }
 
     fun clearPlaybackPosition(channelId: String) {

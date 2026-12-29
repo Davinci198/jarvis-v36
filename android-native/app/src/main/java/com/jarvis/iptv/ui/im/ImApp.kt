@@ -34,14 +34,17 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelRef
 import com.jarvis.iptv.data.model.PlaybackTarget
 import com.jarvis.iptv.data.model.ResolvedCategoryEntry
+import com.jarvis.iptv.data.model.SeriesResume
 import com.jarvis.iptv.data.profiles.ProfileManager
 import com.jarvis.iptv.data.settings.ParentalControl
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.channels.ChannelFilters
 import com.jarvis.iptv.ui.player.MultiScreenScreen
 import com.jarvis.iptv.ui.player.PlayerChannels
+import com.jarvis.iptv.ui.player.PlayerExitRoute
 import com.jarvis.iptv.ui.player.PlayerScreen
 import com.jarvis.iptv.util.AppMessages
+import com.jarvis.iptv.util.JarvisLog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -273,6 +276,17 @@ fun ImApp(viewModel: JarvisViewModel) {
         }
     }
 
+    fun exitPlayerTo(target: ImRoute) {
+        viewModel.stopMultiScreen()
+        playerOpen = false
+        detailChannel = null
+        seriesDetail = null
+        quickSeries = null
+        if (target != ImRoute.CATEGORY) selectedCategoryId = null
+        routeName = target.name
+        JarvisLog.i("UI player exit to route=${target.name}")
+    }
+
     fun openCategory(categoryId: String) {
         if (route != ImRoute.CATEGORY) {
             categoryReturnRouteName = route.name
@@ -410,6 +424,15 @@ fun ImApp(viewModel: JarvisViewModel) {
                                         openCategories = openCategories,
                                     )
                                 },
+                                onExitToRoute = { target ->
+                                    exitPlayerTo(
+                                        when (target) {
+                                            PlayerExitRoute.LIVE -> ImRoute.LIVE
+                                            PlayerExitRoute.MOVIES -> ImRoute.MOVIES
+                                            PlayerExitRoute.SERIES -> ImRoute.SERIES
+                                        },
+                                    )
+                                },
                             )
                         }
                     }
@@ -429,6 +452,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                             modifier = Modifier.fillMaxSize(),
                             hiddenChannelIds = ui.source.hiddenChannelIds,
                             loadMetadata = viewModel::loadOmdbMetadata,
+                            resumeTarget = SeriesResume.lastWatched(ui.source.history, series),
                         )
                     }
                 }
@@ -637,6 +661,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onPlay = { channel -> play(channel) },
                 onDismiss = { quickSeries = null },
                 hiddenChannelIds = ui.source.hiddenChannelIds,
+                resumeTarget = SeriesResume.lastWatched(ui.source.history, quick),
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.systemBars),

@@ -61,6 +61,7 @@ import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.SeriesEpisode
+import com.jarvis.iptv.data.model.SeriesResume
 import com.jarvis.iptv.data.model.seasonsForEpisodes
 import com.jarvis.iptv.ui.JarvisUiState
 import com.jarvis.iptv.ui.channels.ChannelFilters
@@ -218,6 +219,9 @@ internal fun ImBrowseScreen(
     }
 
     val paneSeries = if (showSeriesPane) focusedItem else null
+    val paneResumeTarget = remember(paneSeries?.id, paneSeries?.seriesId, ui.source.history) {
+        paneSeries?.let { SeriesResume.lastWatched(ui.source.history, it) }
+    }
     val episodeCache = remember { mutableStateMapOf<String, List<SeriesEpisode>>() }
     var paneLoading by remember { mutableStateOf(false) }
     var paneError by remember { mutableStateOf<String?>(null) }
@@ -225,14 +229,16 @@ internal fun ImBrowseScreen(
     var paneSeasonIndex by remember { mutableIntStateOf(0) }
     var paneEpisodeIndex by remember { mutableIntStateOf(0) }
     val paneLoadErrorFallback = stringResource(R.string.guide_series_error_load)
+    LaunchedEffect(paneSeries?.id) {
+        paneSeasonIndex = 0
+        paneEpisodeIndex = 0
+    }
     LaunchedEffect(paneSeries?.id, paneAttempt) {
         val series = paneSeries
         if (series == null) {
             paneLoading = false
             return@LaunchedEffect
         }
-        paneSeasonIndex = 0
-        paneEpisodeIndex = 0
         paneError = null
         if (episodeCache.containsKey(series.id)) {
             paneLoading = false
@@ -260,6 +266,21 @@ internal fun ImBrowseScreen(
     val paneSeason = paneSeasons.getOrNull(safePaneSeasonIndex)
     val paneSeasonEpisodes = paneSeason?.episodes.orEmpty()
     val safePaneEpisodeIndex = paneEpisodeIndex.coerceIn(0, (paneSeasonEpisodes.size - 1).coerceAtLeast(0))
+
+    fun paneEpisodeIndexForSeason(index: Int): Int {
+        val season = paneSeasons.getOrNull(index) ?: return 0
+        val target = paneResumeTarget ?: return 0
+        if (season.seasonNumber != target.seasonNumber) return 0
+        return season.episodes.indexOfFirst { it.episodeNumber == target.episodeNumber }
+            .takeIf { it >= 0 } ?: 0
+    }
+    LaunchedEffect(paneSeries?.id, paneSeasons, paneResumeTarget) {
+        if (paneSeries != null && paneSeasons.isNotEmpty()) {
+            val selection = SeriesResume.selection(paneSeasons, paneResumeTarget)
+            paneSeasonIndex = selection.seasonIndex
+            paneEpisodeIndex = selection.episodeIndex
+        }
+    }
 
     LaunchedEffect(gridIndex, columns, filtered.size) {
         if (filtered.isEmpty()) return@LaunchedEffect
@@ -381,7 +402,7 @@ internal fun ImBrowseScreen(
                                 when {
                                     paneSeasonEpisodes.isNotEmpty() -> {
                                         focusZone = BrowseZone.PANE_EPISODES
-                                        paneEpisodeIndex = 0
+                                        paneEpisodeIndex = paneEpisodeIndexForSeason(safePaneSeasonIndex)
                                     }
                                     paneError != null -> paneAttempt += 1
                                 }
@@ -459,19 +480,19 @@ internal fun ImBrowseScreen(
                         KeyEvent.KEYCODE_DPAD_UP -> {
                             if (safePaneSeasonIndex > 0) {
                                 paneSeasonIndex = safePaneSeasonIndex - 1
-                                paneEpisodeIndex = 0
+                                paneEpisodeIndex = paneEpisodeIndexForSeason(paneSeasonIndex)
                             }
                         }
                         KeyEvent.KEYCODE_DPAD_DOWN -> {
                             if (safePaneSeasonIndex < paneSeasons.lastIndex) {
                                 paneSeasonIndex = safePaneSeasonIndex + 1
-                                paneEpisodeIndex = 0
+                                paneEpisodeIndex = paneEpisodeIndexForSeason(paneSeasonIndex)
                             }
                         }
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
                             if (paneSeasonEpisodes.isNotEmpty()) {
                                 focusZone = BrowseZone.PANE_EPISODES
-                                paneEpisodeIndex = 0
+                                paneEpisodeIndex = paneEpisodeIndexForSeason(safePaneSeasonIndex)
                             }
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> focusZone = BrowseZone.GRID
@@ -651,7 +672,7 @@ internal fun ImBrowseScreen(
                         onRetry = { paneAttempt += 1 },
                         onSeasonTap = { index ->
                             paneSeasonIndex = index
-                            paneEpisodeIndex = 0
+                            paneEpisodeIndex = paneEpisodeIndexForSeason(index)
                             focusZone = BrowseZone.PANE_SEASONS
                         },
                         onEpisodeTap = { index ->

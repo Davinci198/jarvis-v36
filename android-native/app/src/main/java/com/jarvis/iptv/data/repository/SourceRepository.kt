@@ -914,7 +914,7 @@ class SourceRepository(
         if (entry.kind != ChannelKind.SERIES) {
             return cached?.let { HistoryEpisodeResolution(it, emptyList()) }
         }
-        val seriesId = entry.seriesId?.trim().orEmpty()
+        val seriesId = com.jarvis.iptv.data.model.SeriesResume.seriesKeyOf(entry).orEmpty()
         val season = entry.seasonNumber
         val number = entry.episodeNumber
         if (seriesId.isEmpty() || season == null || number == null) {
@@ -2456,7 +2456,7 @@ class SourceRepository(
     fun playbackPosition(channelId: String): Long =
         PlaybackPositions.positionFor(_state.value.playbackPositions, channelId, currentListIdState)
 
-    fun recordPlaybackPosition(channelId: String, positionMs: Long) {
+    fun recordPlaybackPosition(channelId: String, positionMs: Long, durationMs: Long = 0L) {
         val listId = currentListIdState
         val now = System.currentTimeMillis()
         playbackAllState = PlaybackPositions.record(
@@ -2465,6 +2465,7 @@ class SourceRepository(
             positionMs,
             now,
             listId = listId,
+            durationMs = durationMs,
         )
         val visible = if (listId != null) {
             playbackAllState.filter { it.listId == listId }

@@ -124,6 +124,7 @@ import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.PlaybackTarget
+import com.jarvis.iptv.data.model.SeriesResume
 import com.jarvis.iptv.data.model.seasonsForEpisodes
 import com.jarvis.iptv.data.settings.ChannelTransition
 import com.jarvis.iptv.data.settings.PlayerClockPosition
@@ -146,7 +147,6 @@ import com.jarvis.iptv.data.settings.UserAgentConfig
 import com.jarvis.iptv.data.settings.VideoAspect
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.channels.ChannelFilters
-import com.jarvis.iptv.ui.channels.ChannelHistory
 import com.jarvis.iptv.ui.channels.TvGlyph
 import com.jarvis.iptv.ui.components.rememberClockMillis
 import com.jarvis.iptv.ui.guide.TvGuideState
@@ -273,6 +273,7 @@ fun PlayerScreen(
     zapTargets: List<PlaybackTarget> = listOf(PlaybackTarget(null, channel)),
     scopeCategoryId: String? = null,
     onOpenChannelMenu: (Channel, String, Boolean) -> Unit = { _, _, _ -> },
+    onExitToRoute: (PlayerExitRoute) -> Unit = { onBack() },
 ) {
     var attempt by remember(channel) { mutableStateOf(0) }
     var streamState by remember(channel) { mutableStateOf<StreamState>(StreamState.Resolving) }
@@ -609,6 +610,9 @@ private fun PlayerContent(
     var historyIndex by remember { mutableIntStateOf(0) }
     var historyFooterIndex by remember { mutableIntStateOf(-1) }
     var historyTopIndex by remember { mutableIntStateOf(-1) }
+    var resolvingHistoryId by remember { mutableStateOf<String?>(null) }
+    var historyNotice by remember { mutableStateOf<String?>(null) }
+    val playerScope = rememberCoroutineScope()
     var sleepTimerDialogOpen by remember { mutableStateOf(false) }
     var showChannelBanner by remember(channel.id) { mutableStateOf(true) }
     var bannerProgramTitle by remember(channel.id) { mutableStateOf<String?>(null) }
@@ -618,18 +622,30 @@ private fun PlayerContent(
     val pickerListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
     val recentChannelsLimit = RecentChannels.normalize(settings.recentChannelsLimit)
-    val historyChannels = remember(
+    val historyItems = remember(
         uiState.source.history,
         uiState.source.channels,
+        uiState.source.playbackPositions,
         hiddenChannelIds,
         recentChannelsLimit,
     ) {
-        ChannelHistory.recentLive(
-            uiState.source.history,
-            uiState.source.channels,
-            limit = recentChannelsLimit,
+        PlayerHistory.build(
+            history = uiState.source.history,
+            channels = uiState.source.channels,
+            positions = uiState.source.playbackPositions,
             hidden = hiddenChannelIds,
+            limit = recentChannelsLimit,
         )
+    }
+    val seriesResumeTarget = remember(seriesParent?.id, uiState.source.history) {
+        seriesParent?.let { SeriesResume.lastWatched(uiState.source.history, it) }
+    }
+    fun seriesEpisodeIndexForSeason(index: Int): Int {
+        val season = seriesSeasons.getOrNull(index) ?: return 0
+        val target = seriesResumeTarget ?: return 0
+        if (season.seasonNumber != target.seasonNumber) return 0
+        return season.episodes.indexOfFirst { it.episodeNumber == target.episodeNumber }
+            .takeIf { it >= 0 } ?: 0
     }
     val pickerLiveChannels = remember(uiState.source.channels, hiddenChannelIds) {
         ChannelFilters.forTab(
@@ -866,14 +882,32 @@ private fun PlayerContent(
                         if (savedPositionMs > 0L) {
                             val target = PlayerSeek.resumePosition(savedPositionMs, duration)
                             if (target > 0L) {
-                                resumePromptMs = target
-                                resumePromptChoice = 0
-                                controlsVisible = false
-                                exoPlayer.pause()
-                                JarvisLog.i(
-                                    "PLAYER resume prompt id=${channel.id} savedMs=$savedPositionMs " +
-                                        "targetMs=$target durationMs=$duration"
-                                )
+                                when (PlayerResume.mode(channel.kind)) {
+                                    PlayerResumeMode.AUTO -> {
+                                        exoPlayer.seekTo(target)
+                                        positionMs = target
+                                        resumeNotice = context.getString(
+                                            R.string.player_resumed_from,
+                                            PlayerSeek.formatTime(target),
+                                        )
+                                        exoPlayer.play()
+                                        JarvisLog.i(
+                                            "PLAYER resume auto id=${channel.id} savedMs=$savedPositionMs " +
+                                                "targetMs=$target durationMs=$duration"
+                                        )
+                                    }
+                                    PlayerResumeMode.PROMPT -> {
+                                        resumePromptMs = target
+                                        resumePromptChoice = 0
+                                        controlsVisible = false
+                                        exoPlayer.pause()
+                                        JarvisLog.i(
+                                            "PLAYER resume prompt id=${channel.id} savedMs=$savedPositionMs " +
+                                                "targetMs=$target durationMs=$duration"
+                                        )
+                                    }
+                                    PlayerResumeMode.NONE -> Unit
+                                }
                             } else {
                                 if (exoPlayer.currentPosition != 0L) exoPlayer.seekTo(0L)
                                 positionMs = 0L
@@ -1013,9 +1047,10 @@ private fun PlayerContent(
                     JarvisLog.i("PLAYER position clear reason=dispose id=${channel.id} positionMs=$pos")
                 } else {
                     PlayerSeek.saveablePosition(pos, duration)?.let { saveable ->
-                        viewModel.savePlaybackPosition(channel.id, saveable)
+                        viewModel.savePlaybackPosition(channel.id, saveable, duration)
                         JarvisLog.i(
-                            "PLAYER position save reason=dispose id=${channel.id} positionMs=$saveable"
+                            "PLAYER position save reason=dispose id=${channel.id} positionMs=$saveable " +
+                                "durationMs=$duration"
                         )
                     }
                 }
@@ -1231,19 +1266,19 @@ private fun PlayerContent(
     LaunchedEffect(channelListOpen, pickerPreview?.id) {
         if (channelListOpen) pickerPreview?.let { viewModel.ensureEpg(it) }
     }
-    LaunchedEffect(historyListOpen, historyIndex, historyChannels.size) {
-        if (historyListOpen && historyChannels.isNotEmpty()) {
-            val target = (historyIndex.coerceIn(0, historyChannels.lastIndex) - 2).coerceAtLeast(0)
+    LaunchedEffect(historyListOpen, historyIndex, historyItems.size) {
+        if (historyListOpen && historyItems.isNotEmpty()) {
+            val target = (historyIndex.coerceIn(0, historyItems.lastIndex) - 2).coerceAtLeast(0)
             historyListState.scrollToItem(target)
         }
     }
-    LaunchedEffect(historyListOpen, historyChannels.size) {
-        if (historyChannels.isEmpty()) {
+    LaunchedEffect(historyListOpen, historyItems.size) {
+        if (historyItems.isEmpty()) {
             historyIndex = 0
             historyFooterIndex = -1
             historyTopIndex = -1
-        } else if (historyIndex > historyChannels.lastIndex) {
-            historyIndex = historyChannels.lastIndex
+        } else if (historyIndex > historyItems.lastIndex) {
+            historyIndex = historyItems.lastIndex
         }
     }
     LaunchedEffect(channel.id) {
@@ -1290,7 +1325,7 @@ private fun PlayerContent(
             return
         }
         val saveable = PlayerSeek.saveablePosition(pos, duration) ?: return
-        viewModel.savePlaybackPosition(channel.id, saveable)
+        viewModel.savePlaybackPosition(channel.id, saveable, duration)
         JarvisLog.i(
             "PLAYER position save reason=$reason id=${channel.id} " +
                 "positionMs=$saveable durationMs=$duration"
@@ -1620,17 +1655,18 @@ private fun PlayerContent(
     }
 
     fun openHistoryList() {
-        if (channel.kind != ChannelKind.LIVE) return
-        val currentIndex = historyChannels.indexOfFirst { it.id == channel.id }
+        val currentIndex = PlayerHistory.indexOf(historyItems, channel)
         historyIndex = if (currentIndex >= 0) currentIndex else 0
         historyFooterIndex = -1
         historyTopIndex = -1
+        resolvingHistoryId = null
+        historyNotice = null
         channelListOpen = false
         controlsVisible = false
         seekHudVisible = false
         historyListOpen = true
         interactionTick += 1
-        JarvisLog.i("PLAYER history open channels=${historyChannels.size} index=$historyIndex")
+        JarvisLog.i("PLAYER history open items=${historyItems.size} index=$historyIndex")
     }
 
     fun closeHistoryList() {
@@ -1638,13 +1674,14 @@ private fun PlayerContent(
         historyListOpen = false
         historyFooterIndex = -1
         historyTopIndex = -1
+        resolvingHistoryId = null
         JarvisLog.i("PLAYER history close")
     }
 
     fun removeSelectedHistoryChannel() {
-        val entry = historyChannels.getOrNull(historyIndex) ?: return
-        JarvisLog.i("PLAYER history remove id=${entry.id}")
-        viewModel.removeFromHistory(entry.id)
+        val item = historyItems.getOrNull(historyIndex) ?: return
+        JarvisLog.i("PLAYER history remove id=${item.entry.channelId}")
+        viewModel.removeFromHistory(item.entry.channelId)
     }
 
     fun selectTarget(target: PlaybackTarget) {
@@ -1668,6 +1705,37 @@ private fun PlayerContent(
             onPreviousTargetChange(currentTarget)
             viewModel.playTarget(target) {
                 if (capturedFrame != null) onTransitionFrame(capturedFrame)
+            }
+        }
+    }
+
+    fun playHistoryItem(item: PlayerHistoryItem) {
+        if (resolvingHistoryId != null) return
+        val listId = item.entry.listId ?: activeProviderListId
+        val resolvedChannel = item.channel
+        if (resolvedChannel != null) {
+            historyNotice = null
+            selectTarget(PlaybackTarget(listId, resolvedChannel))
+            return
+        }
+        if (!item.isResolvable) {
+            historyNotice = context.getString(R.string.player_history_unavailable)
+            return
+        }
+        historyNotice = null
+        resolvingHistoryId = item.entry.channelId
+        JarvisLog.i(
+            "PLAYER history resolve id=${item.entry.channelId} kind=${item.entry.kind} " +
+                "series=${item.entry.seriesId} season=${item.entry.seasonNumber} " +
+                "episode=${item.entry.episodeNumber}"
+        )
+        playerScope.launch {
+            val resolved = viewModel.resolveHistoryEpisode(item.entry)
+            resolvingHistoryId = null
+            if (resolved != null) {
+                selectTarget(PlaybackTarget(listId, resolved))
+            } else {
+                historyNotice = context.getString(R.string.player_history_unavailable)
             }
         }
     }
@@ -1994,7 +2062,7 @@ private fun PlayerContent(
             live = isLive,
             hasChannelsOrEpisodes = (isLive && (pickerTargets.isNotEmpty() || canBrowsePickerGroups)) ||
                 (isSeriesEpisode && seriesSeasons.isNotEmpty()),
-            hasRecent = historyChannels.isNotEmpty(),
+            hasRecent = historyItems.isNotEmpty(),
         )
         when (startMenu) {
             PlayerOsdStartMenu.CHANNEL_LIST -> {
@@ -2060,6 +2128,15 @@ private fun PlayerContent(
                 JarvisLog.i("UI player exit double-back hint id=${channel.id}")
             }
         }
+    }
+
+    fun exitToRoute(target: PlayerExitRoute) {
+        exitConfirmOpen = false
+        lastExitBackAtMs = 0L
+        exitHintVisible = false
+        controlsVisible = false
+        JarvisLog.i("UI player exit route=${target.name} id=${channel.id}")
+        onExitToRoute(target)
     }
 
     fun triggerContextBack() {
@@ -2348,7 +2425,7 @@ private fun PlayerContent(
                                     if (safeSeriesEpisodeIndex > 0) seriesPanelEpisodeIndex = safeSeriesEpisodeIndex - 1
                                 } else if (safeSeriesSeasonIndex > 0) {
                                     seriesPanelSeasonIndex = safeSeriesSeasonIndex - 1
-                                    seriesPanelEpisodeIndex = 0
+                                    seriesPanelEpisodeIndex = seriesEpisodeIndexForSeason(seriesPanelSeasonIndex)
                                 }
                             }
 
@@ -2359,14 +2436,14 @@ private fun PlayerContent(
                                     }
                                 } else if (safeSeriesSeasonIndex < seriesSeasons.lastIndex) {
                                     seriesPanelSeasonIndex = safeSeriesSeasonIndex + 1
-                                    seriesPanelEpisodeIndex = 0
+                                    seriesPanelEpisodeIndex = seriesEpisodeIndexForSeason(seriesPanelSeasonIndex)
                                 }
                             }
 
                             isRight -> {
                                 if (!seriesPanelZoneEpisodes && activeSeasonEpisodes.isNotEmpty()) {
                                     seriesPanelZoneEpisodes = true
-                                    seriesPanelEpisodeIndex = 0
+                                    seriesPanelEpisodeIndex = seriesEpisodeIndexForSeason(safeSeriesSeasonIndex)
                                 }
                             }
 
@@ -2383,7 +2460,7 @@ private fun PlayerContent(
                                     if (!seriesPanelZoneEpisodes) {
                                         if (activeSeasonEpisodes.isNotEmpty()) {
                                             seriesPanelZoneEpisodes = true
-                                            seriesPanelEpisodeIndex = 0
+                                            seriesPanelEpisodeIndex = seriesEpisodeIndexForSeason(safeSeriesSeasonIndex)
                                         }
                                     } else {
                                         activeSeasonEpisodes.getOrNull(safeSeriesEpisodeIndex)?.let { episode ->
@@ -2409,7 +2486,7 @@ private fun PlayerContent(
                             when {
                                 isDown -> {
                                     historyTopIndex = -1
-                                    if (historyChannels.isNotEmpty()) historyIndex = 0
+                                    if (historyItems.isNotEmpty()) historyIndex = 0
                                 }
 
                                 isLeft -> historyTopIndex = 0
@@ -2453,28 +2530,28 @@ private fun PlayerContent(
                         } else {
                             when {
                                 isUp -> {
-                                    if (historyChannels.isNotEmpty()) {
+                                    if (historyItems.isNotEmpty()) {
                                         if (historyIndex == 0) {
                                             historyTopIndex = 0
                                         } else {
                                             historyIndex = PlayerChannels.stepIndex(
                                                 historyIndex,
                                                 -1,
-                                                historyChannels.size,
+                                                historyItems.size,
                                             )
                                         }
                                     }
                                 }
 
                                 isDown -> {
-                                    if (historyChannels.isNotEmpty()) {
-                                        if (historyIndex >= historyChannels.lastIndex) {
+                                    if (historyItems.isNotEmpty()) {
+                                        if (historyIndex >= historyItems.lastIndex) {
                                             historyFooterIndex = 0
                                         } else {
                                             historyIndex = PlayerChannels.stepIndex(
                                                 historyIndex,
                                                 1,
-                                                historyChannels.size,
+                                                historyItems.size,
                                             )
                                         }
                                     }
@@ -2482,8 +2559,8 @@ private fun PlayerContent(
 
                                 isCenterKey -> {
                                     if (native.repeatCount == 0) {
-                                        historyChannels.getOrNull(historyIndex)?.let { entry ->
-                                            selectTarget(PlaybackTarget(activeProviderListId, entry))
+                                        historyItems.getOrNull(historyIndex)?.let { item ->
+                                            playHistoryItem(item)
                                         }
                                     }
                                 }
@@ -3286,7 +3363,7 @@ private fun PlayerContent(
                     onRetry = {},
                     onSeasonTap = { index ->
                         seriesPanelSeasonIndex = index
-                        seriesPanelEpisodeIndex = 0
+                        seriesPanelEpisodeIndex = seriesEpisodeIndexForSeason(index)
                         seriesPanelZoneEpisodes = false
                     },
                     onEpisodeTap = { index ->
@@ -3342,11 +3419,13 @@ private fun PlayerContent(
                         .background(Color.Black.copy(alpha = 0.55f)),
                 )
                 HistoryPanel(
-                    channels = historyChannels,
+                    items = historyItems,
                     selectedIndex = historyIndex,
                     currentChannelId = channel.id,
                     listState = historyListState,
-                    onSelect = { selectTarget(PlaybackTarget(activeProviderListId, it)) },
+                    resolvingId = resolvingHistoryId,
+                    notice = historyNotice,
+                    onSelect = { playHistoryItem(it) },
                     onRemoveSelected = { removeSelectedHistoryChannel() },
                     onClearAll = {
                         JarvisLog.i("PLAYER history clear")
@@ -3688,6 +3767,15 @@ private fun PlayerContent(
                 lastExitBackAtMs = 0L
             },
             onStay = { exitConfirmOpen = false },
+            onHistory = {
+                exitConfirmOpen = false
+                lastExitBackAtMs = 0L
+                exitHintVisible = false
+                openHistoryList()
+            },
+            onOpenLive = { exitToRoute(PlayerExitRoute.LIVE) },
+            onOpenMovies = { exitToRoute(PlayerExitRoute.MOVIES) },
+            onOpenSeries = { exitToRoute(PlayerExitRoute.SERIES) },
             onExit = {
                 exitConfirmOpen = false
                 lastExitBackAtMs = 0L
@@ -5366,7 +5454,7 @@ private fun PlayerOverlayIconRow(
                 onClick = onChannels,
             )
         }
-        if (isLive && showHistory) {
+        if (showHistory) {
             PlayerIconButton(
                 iconRes = R.drawable.ic_history,
                 contentDescription = stringResource(R.string.im_menu_history),

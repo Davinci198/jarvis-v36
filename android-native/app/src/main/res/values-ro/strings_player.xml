@@ -53,10 +53,16 @@
     <string name="player_stream_failed">STREAM EȘUAT</string>
     <string name="player_stream_failed_hint">Încearcă „VLC” — unele stream-uri merg doar în player extern.</string>
     <string name="player_buffering_stream">SE ÎNCARCĂ STREAMUL...</string>
-    <string name="player_history_title">ISTORIC CANALE</string>
-    <string name="player_history_empty_hint">Canalele redate recent apar aici · ←/→/Back închide</string>
-    <string name="player_history_hint">%1$d canale recente · ↑↓ selectează · OK redă · ↑/↓ = acțiuni · BACK închide</string>
-    <string name="player_history_empty">NICIUN CANAL ÎN ISTORIC</string>
+    <string name="player_history_title">ISTORIC</string>
+    <string name="player_history_empty_hint">Canalele, filmele și serialele redate recent apar aici · Back închide</string>
+    <string name="player_history_hint">%1$d intrări recente · ↑↓ selectează · OK redă · BACK închide</string>
+    <string name="player_history_empty">NICIUN ISTORIC ÎNCĂ</string>
+    <string name="player_history_kind_live">LIVE</string>
+    <string name="player_history_kind_movie">FILM</string>
+    <string name="player_history_kind_series">SERIAL</string>
+    <string name="player_history_resolving">Se încarcă episodul...</string>
+    <string name="player_history_unavailable">Această intrare nu mai poate fi redată.</string>
+    <string name="player_history_progress">%1$s / %2$s</string>
     <string name="player_now_playing">▶ ACUM</string>
     <string name="player_choose_player">Alege player</string>
     <string name="player_error_open_vlc">DESCHIDE ÎN VLC</string>
@@ -84,7 +90,7 @@
     <string name="player_archive_day_yesterday">Ieri</string>
     <string name="player_archive_day_ago">Acum %1$d zile</string>
     <string name="player_archive_play">▶ REDĂ</string>
-    <string name="player_history_remove">Șterge canalul</string>
+    <string name="player_history_remove">Șterge din istoric</string>
     <string name="player_history_clear_all">Golește tot</string>
     <string name="player_sleep">Somn</string>
     <string name="player_sleep_active">Somn %1$dm</string>
@@ -97,6 +103,10 @@
     <string name="player_exit_confirm_title">Închizi playerul?</string>
     <string name="player_exit_confirm_message">Vrei să ieși din redare?</string>
     <string name="player_exit_stay">RĂMÂI</string>
+    <string name="player_exit_history">ISTORIC</string>
+    <string name="player_exit_live">LIVE TV</string>
+    <string name="player_exit_movies">FILME</string>
+    <string name="player_exit_series">SERIALE</string>
     <string name="player_exit_leave">IEȘI</string>
     <string name="player_exit_double_back_hint">Apasă din nou Înapoi pentru a ieși</string>
     <string name="player_multi_screen">Ecran multiplu</string>
