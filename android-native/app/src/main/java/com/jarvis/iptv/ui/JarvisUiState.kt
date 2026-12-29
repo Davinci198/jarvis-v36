@@ -59,6 +59,7 @@ data class JarvisUiState(
     val epg: EpgState = EpgState(),
     val omdb: OmdbUiState = OmdbUiState(),
     val activeChannel: Channel? = null,
+    val multiScreenChannel: Channel? = null,
     val activeListId: String? = null,
     val resolvedCategories: List<ResolvedCustomCategory> = emptyList(),
     val activeProviderChannels: List<ActiveProviderChannels> = emptyList(),

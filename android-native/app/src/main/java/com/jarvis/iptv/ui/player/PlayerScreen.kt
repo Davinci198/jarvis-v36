@@ -242,24 +242,6 @@ private fun collectTrackChoices(
     return result
 }
 
-private fun buildPlayerMediaItem(
-    streamUrl: String,
-    subtitleFilePath: String?,
-    subtitleLabel: String?,
-): MediaItem {
-    val builder = MediaItem.Builder().setUri(streamUrl)
-    if (!subtitleFilePath.isNullOrBlank() && !subtitleLabel.isNullOrBlank()) {
-        val subtitleConfig = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(File(subtitleFilePath)))
-            .setMimeType(MimeTypes.APPLICATION_SUBRIP)
-            .setLanguage("ro")
-            .setLabel(subtitleLabel)
-            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-            .build()
-        builder.setSubtitleConfigurations(listOf(subtitleConfig))
-    }
-    return builder.build()
-}
-
 private fun formatSpeed(speed: Float): String =
     if (speed == speed.toInt().toFloat()) "${speed.toInt()}.0x" else "${speed}x"
 
@@ -773,6 +755,7 @@ private fun PlayerContent(
     var videoBadge by remember(channel.id) { mutableStateOf<String?>(null) }
     var subtitleDialogOpen by remember { mutableStateOf(false) }
     var subtitleSearchDialogOpen by remember { mutableStateOf(false) }
+    var multiScreenPickerOpen by remember { mutableStateOf(false) }
     var exitConfirmOpen by remember { mutableStateOf(false) }
     var lastExitBackAtMs by remember { mutableLongStateOf(0L) }
     var exitHintVisible by remember { mutableStateOf(false) }
@@ -813,58 +796,21 @@ private fun PlayerContent(
     val latestSettings by rememberUpdatedState(settings)
 
     val httpClient = remember(streamUrl, streamHeaders) {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .addNetworkInterceptor { chain ->
-                val response = chain.proceed(chain.request())
-                JarvisLog.i(
-                    "PLAYER HTTP ${response.code} ${PlayerUrls.maskStreamUrl(response.request.url.toString())}"
-                )
-                response
-            }
-            .build()
+        createPlayerHttpClient()
     }
     val exoPlayer = remember(streamUrl, streamHeaders, httpClient, settings.bufferMs, settings.userAgent) {
         JarvisLog.i(
             "PLAYER setup id=${channel.id} url=${PlayerUrls.maskStreamUrl(streamUrl)} " +
                 "headers=${streamHeaders.keys.sorted()} bufferMs=${settings.bufferMs}"
         )
-        val requestHeaders = buildMap {
-            putAll(streamHeaders)
-            if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-                put("User-Agent", UserAgentConfig.streamUserAgent(settings.userAgent))
-            }
-            if (keys.none { it.equals("Accept-Encoding", ignoreCase = true) }) {
-                put("Accept-Encoding", "identity")
-            }
-        }
-        val dataSourceFactory = OkHttpDataSource.Factory(httpClient)
-            .setDefaultRequestProperties(requestHeaders)
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-        val bufferMs = settings.bufferMs.coerceIn(10_000, 120_000)
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                minOf(15_000, bufferMs),
-                bufferMs,
-                1_500,
-                3_000,
-            )
-            .build()
-        val renderersFactory = SubtitleOffsetRenderersFactory(context) { subtitleDelayUs.get() }
-        ExoPlayer.Builder(context, mediaSourceFactory)
-            .setRenderersFactory(renderersFactory)
-            .setLoadControl(loadControl)
-            .build().apply {
-            setMediaItem(buildPlayerMediaItem(streamUrl, null, null))
-            setPlayWhenReady(true)
-            trackSelectionParameters = trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                .build()
-            prepare()
-        }
+        createStreamExoPlayer(
+            context = context,
+            streamUrl = streamUrl,
+            streamHeaders = streamHeaders,
+            settings = settings,
+            httpClient = httpClient,
+            subtitleDelayUsProvider = { subtitleDelayUs.get() },
+        )
     }
 
     DisposableEffect(exoPlayer, httpClient) {
@@ -1062,9 +1008,7 @@ private fun PlayerContent(
             exoPlayer.removeListener(listener)
             exoPlayer.release()
             // Local lifecycle cleanup only; dispose after player release.
-            httpClient.dispatcher.executorService.shutdown()
-            httpClient.connectionPool.evictAll()
-            httpClient.cache?.close()
+            shutdownPlayerHttpClient(httpClient)
         }
     }
 
@@ -3051,6 +2995,7 @@ private fun PlayerContent(
                                 channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
                                 onReload = { reloadStream() },
                                 onPip = { enterPip() },
+                                onMultiScreen = { multiScreenPickerOpen = true },
                                 onChannels = { if (isSeriesEpisode) openSeriesPanel() else openChannelList() },
                                 onHistory = { openHistoryList() },
                                 onGroups = { openPlayerChannelMenu(currentTarget, openCategories = true) },
@@ -3077,6 +3022,7 @@ private fun PlayerContent(
                             channelsLabel = if (isSeriesEpisode) stringResource(R.string.player_episodes) else stringResource(R.string.player_channels),
                             onReload = { reloadStream() },
                             onPip = { enterPip() },
+                            onMultiScreen = { multiScreenPickerOpen = true },
                             onChannels = { if (isSeriesEpisode) openSeriesPanel() else openChannelList() },
                             onHistory = { openHistoryList() },
                             onGroups = { openPlayerChannelMenu(currentTarget, openCategories = true) },
@@ -3449,6 +3395,14 @@ private fun PlayerContent(
                         accentColor = if (isFavorite) ImColors.Amber else ImColors.Accent,
                         compact = true,
                     )
+                    if (channel.kind == ChannelKind.LIVE) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        PlayerIconButton(
+                            iconRes = R.drawable.ic_multiscreen,
+                            contentDescription = stringResource(R.string.player_multi_screen),
+                            onClick = { multiScreenPickerOpen = true },
+                        )
+                    }
                     Spacer(modifier = Modifier.width(8.dp))
                     HudButton(
                         label = "PIP",
@@ -3787,6 +3741,32 @@ private fun PlayerContent(
                 channel = channel,
                 onDismiss = { archiveOpen = false },
                 onPlay = { startMs, endMs -> playArchive(startMs, endMs) },
+            )
+        }
+        if (multiScreenPickerOpen && !isInPip) {
+            val multiScreenCandidates = remember(
+                uiState.source.channels,
+                uiState.source.hiddenChannelIds,
+                uiState.source.hiddenGroups.live,
+                uiState.source.favorites,
+                channel.id,
+            ) {
+                MultiScreenModels.liveCandidates(
+                    channels = uiState.source.channels,
+                    currentChannelId = channel.id,
+                    hiddenChannelIds = uiState.source.hiddenChannelIds,
+                    hiddenLiveGroups = uiState.source.hiddenGroups.live.toSet(),
+                    favorites = uiState.source.favorites,
+                )
+            }
+            MultiScreenPickerDialog(
+                candidates = multiScreenCandidates,
+                favorites = uiState.source.favorites,
+                onSelect = { target ->
+                    multiScreenPickerOpen = false
+                    viewModel.startMultiScreen(target)
+                },
+                onDismiss = { multiScreenPickerOpen = false },
             )
         }
     }
@@ -5000,7 +4980,7 @@ private fun PlayerStatusOverlay(
     }
 }
 
-private fun Context.findActivity(): Activity? {
+internal fun Context.findActivity(): Activity? {
     var current: Context? = this
     while (current is ContextWrapper) {
         if (current is Activity) return current
@@ -5303,6 +5283,7 @@ private fun PlayerOverlayIconRow(
     channelsLabel: String,
     onReload: () -> Unit,
     onPip: () -> Unit,
+    onMultiScreen: (() -> Unit)? = null,
     onChannels: () -> Unit,
     onHistory: () -> Unit,
     onGroups: () -> Unit,
@@ -5326,6 +5307,13 @@ private fun PlayerOverlayIconRow(
             contentDescription = "PiP",
             onClick = onPip,
         )
+        if (isLive && onMultiScreen != null) {
+            PlayerIconButton(
+                iconRes = R.drawable.ic_multiscreen,
+                contentDescription = stringResource(R.string.player_multi_screen),
+                onClick = onMultiScreen,
+            )
+        }
         if (showChannels) {
             PlayerIconButton(
                 iconRes = R.drawable.ic_playlist,
