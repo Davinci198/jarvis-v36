@@ -92,6 +92,7 @@ class JarvisViewModel(
     private val channelOpenMutex = Mutex()
     private var submitInFlight = false
     private var rawProviderChannels: List<ActiveProviderChannels> = emptyList()
+    private var rawSecondaryProviderChannels: List<ActiveProviderChannels> = emptyList()
     private val providerSwitchMutex = Mutex()
     private val profileSwitchMutex = Mutex()
     private var downloadedUpdate: Pair<Int, File>? = null
@@ -200,10 +201,17 @@ class JarvisViewModel(
                 do {
                     providerChannelsRefreshPending = false
                     val providers = repo.resolveActiveProviderChannels()
+                    val secondary = runCatching { repo.resolveSecondaryProviderChannels() }
+                        .onFailure { error ->
+                            JarvisLog.w("UI resolveSecondaryProviderChannels failed: ${error.message}")
+                        }
+                        .getOrDefault(emptyList())
                     rawProviderChannels = providers
+                    rawSecondaryProviderChannels = secondary
                     _ui.update { state ->
                         state.copy(
                             activeProviderChannels = filterParentalProviders(providers, state.settings),
+                            secondaryProviderChannels = filterParentalProviders(secondary, state.settings),
                         )
                     }
                 } while (providerChannelsRefreshPending)
@@ -852,6 +860,7 @@ class JarvisViewModel(
                 settings = updated,
                 source = filterParental(lastRepoState, updated),
                 activeProviderChannels = filterParentalProviders(rawProviderChannels, updated),
+                secondaryProviderChannels = filterParentalProviders(rawSecondaryProviderChannels, updated),
                 epg = state.epg.copy(shiftMs = EpgShift.shiftMs(updated.epgShiftMinutes)),
             )
         }
@@ -1000,11 +1009,12 @@ class JarvisViewModel(
                         source = SourceState(loading = true),
                         activeListId = null,
                         activeChannel = null,
-                        multiScreenChannel = null,
+                        multiScreenTarget = null,
                         activeSeries = null,
                         activeSeriesEpisodes = emptyList(),
                         resolvedCategories = emptyList(),
                         activeProviderChannels = emptyList(),
+                        secondaryProviderChannels = emptyList(),
                         epg = EpgState(),
                     )
                 }
@@ -1143,41 +1153,69 @@ class JarvisViewModel(
         _ui.update {
             it.copy(
                 activeChannel = channel,
-                multiScreenChannel = null,
+                multiScreenTarget = null,
                 activeListId = repo.state.value.currentListId,
             )
         }
         repo.recordWatch(channel)
     }
 
-    fun startMultiScreen(secondary: Channel) {
+    fun startMultiScreen(secondary: PlaybackTarget) {
         if (_ui.value.profileLocked) return
-        val primary = _ui.value.activeChannel
-        if (!MultiScreenModels.isValidPair(primary, secondary)) {
-            if (primary == null) {
-                showToast(AppMessages.t("Open a live channel first.", "Deschide mai întâi un canal live."))
-            } else if (primary.kind != ChannelKind.LIVE || secondary.kind != ChannelKind.LIVE) {
-                showToast(
-                    AppMessages.t(
-                        "Multi-screen works only with live channels.",
-                        "Multi-screen funcționează doar cu canale live.",
-                    ),
-                )
-            } else if (primary.id == secondary.id) {
-                showToast(AppMessages.t("Choose a different channel.", "Alege un alt canal."))
-            }
+        val primaryChannel = _ui.value.activeChannel
+        if (primaryChannel == null) {
+            showToast(AppMessages.t("Open a live channel first.", "Deschide mai întâi un canal live."))
             return
         }
-        val primaryChannel = primary ?: return
-        _ui.update { it.copy(multiScreenChannel = secondary) }
-        repo.recordWatch(secondary)
-        JarvisLog.i("UI startMultiScreen primary=${primaryChannel.id} secondary=${secondary.id}")
+        if (primaryChannel.kind != ChannelKind.LIVE || secondary.channel.kind != ChannelKind.LIVE) {
+            showToast(
+                AppMessages.t(
+                    "Multi-screen works only with live channels.",
+                    "Multi-screen funcționează doar cu canale live.",
+                ),
+            )
+            return
+        }
+        val currentListId = repo.state.value.currentListId
+        val primaryTarget = PlaybackTarget(currentListId, primaryChannel)
+        if (!MultiScreenModels.isValidPair(primaryTarget, secondary)) {
+            showToast(AppMessages.t("Choose a different channel.", "Alege un alt canal."))
+            return
+        }
+        val targetListId = secondary.listId
+        if (targetListId != null && targetListId != currentListId &&
+            repo.state.value.savedLists.none { it.id == targetListId }
+        ) {
+            showToast(
+                AppMessages.t(
+                    "The channel provider is no longer available.",
+                    "Providerul canalului nu mai este disponibil.",
+                ),
+            )
+            return
+        }
+        val settings = _ui.value.settings
+        if (settings.parentalLockEnabled && ParentalControl.isAdultChannel(secondary.channel)) {
+            showToast(
+                AppMessages.t(
+                    "This channel is locked by parental control.",
+                    "Acest canal este blocat de controlul parental.",
+                ),
+            )
+            return
+        }
+        _ui.update { it.copy(multiScreenTarget = secondary) }
+        repo.recordWatch(secondary.channel, targetListId ?: currentListId)
+        JarvisLog.i(
+            "UI startMultiScreen primary=${primaryChannel.id} primaryList=${currentListId ?: "none"} " +
+                "secondary=${secondary.channel.id} secondaryList=${targetListId ?: "current"}"
+        )
     }
 
     fun stopMultiScreen() {
-        if (_ui.value.multiScreenChannel == null) return
+        if (_ui.value.multiScreenTarget == null) return
         JarvisLog.i("UI stopMultiScreen")
-        _ui.update { it.copy(multiScreenChannel = null) }
+        _ui.update { it.copy(multiScreenTarget = null) }
     }
 
     fun reportPlaybackFailure(channel: Channel, reason: String) {
@@ -1603,9 +1641,9 @@ class JarvisViewModel(
         repo.clearPlaybackPosition(channelId)
     }
 
-    suspend fun resolveStream(channel: Channel): String {
-        JarvisLog.i("UI resolveStream id=${channel.id} kind=${channel.kind}")
-        return repo.resolveStream(channel)
+    suspend fun resolveStream(channel: Channel, listId: String? = null): String {
+        JarvisLog.i("UI resolveStream id=${channel.id} list=${listId ?: "current"} kind=${channel.kind}")
+        return repo.resolveStream(channel, listId)
     }
 
     suspend fun loadEpisodes(series: Channel): Result<List<SeriesEpisode>> {
@@ -1678,7 +1716,8 @@ class JarvisViewModel(
         _ui.update { it.copy(activeSeries = series, activeSeriesEpisodes = emptyList()) }
     }
 
-    fun streamHeaders(channel: Channel): Map<String, String> = repo.streamHeaders(channel)
+    fun streamHeaders(channel: Channel, listId: String? = null): Map<String, String> =
+        repo.streamHeaders(channel, listId)
 
     private suspend fun restoreDraft() {
         val stored = repo.loadStoredDraft()

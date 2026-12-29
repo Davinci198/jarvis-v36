@@ -524,6 +524,53 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun resolveStreamAndHeadersUseSecondaryListSource() = runTest {
+        val portalA = "http://portal-a.example/c/"
+        val portalB = "http://portal-b.example/c/"
+        val macA = "00:1A:79:AA:BB:CC"
+        val macB = "00:1A:79:11:22:33"
+        val sourceA = SourceConfig.Stalker(portal = portalA, mac = macA, sourceId = "stalker-a")
+        val sourceB = SourceConfig.Stalker(portal = portalB, mac = macB, sourceId = "stalker-b")
+        val listA = SavedList("list-a", "Alpha", sourceA, channelCount = 1)
+        val listB = SavedList("list-b", "Beta", sourceB, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceA,
+                channels = listOf(channel("a-1", "A1", "http://cdn.example/a.m3u8")),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(listA, listB),
+                activeListIds = setOf("list-a"),
+                currentListId = "list-a",
+            ),
+        )
+        val stalker = FakeStalker().apply { resolvedLink = "http://cdn.example/b.m3u8" }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+
+        val secondaryChannel = channel(
+            "b-stalker",
+            "B Stalker",
+            kind = ChannelKind.LIVE,
+            cmd = "create_link x",
+            stalker = true,
+        )
+        assertEquals("http://cdn.example/b.m3u8", repo.resolveStream(secondaryChannel, "list-b"))
+        assertEquals(
+            listOf(ResolveCall(portalB, macB, ChannelKind.LIVE, "create_link x")),
+            stalker.resolveCalls,
+        )
+
+        val headers = repo.streamHeaders(secondaryChannel, "list-b")
+        assertEquals("mac=$macB; stb_lang=en; timezone=Europe/Bucharest", headers["Cookie"])
+        assertEquals("http://portal-b.example/c/", headers["Referer"])
+
+        // The active provider stays untouched when resolving the cached secondary list.
+        assertEquals("list-a", repo.state.value.currentListId)
+        assertEquals(sourceA, repo.state.value.source)
+    }
+
+    @Test
     fun loadEpisodesBuildsStalkerEpisodeChannels() = runTest {
         val portal = "http://portal.example/c/"
         val mac = "00:1A:79:AA:BB:CC"
@@ -2943,6 +2990,75 @@ class SourceRepositoryTest {
         val loadsBefore = storage.listLoads.count { it == "list-b" }
         repo.resolveActiveProviderChannels()
         assertEquals(loadsBefore, storage.listLoads.count { it == "list-b" })
+    }
+
+    @Test
+    fun resolveSecondaryProviderChannelsUsesNextTwoCachedListsOnly() = runTest {
+        val sourceA = SourceConfig.M3uUrl(url = "http://example.com/a.m3u", sourceId = "src-a")
+        val sourceB = SourceConfig.M3uUrl(url = "http://example.com/b.m3u", sourceId = "src-b")
+        val sourceC = SourceConfig.M3uUrl(url = "http://example.com/c.m3u", sourceId = "src-c")
+        val sourceD = SourceConfig.M3uUrl(url = "http://example.com/d.m3u", sourceId = "src-d")
+        val listA = SavedList("list-a", "Alpha", sourceA, channelCount = 1)
+        val listB = SavedList("list-b", "Beta", sourceB, channelCount = 2)
+        val listC = SavedList("list-c", "Gamma", sourceC, channelCount = 1)
+        val listD = SavedList("list-d", "Delta", sourceD, channelCount = 1)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceA,
+                channels = listOf(channel("a-1", "A1", "http://x/a1")),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(listA, listB, listC, listD),
+                activeListIds = setOf("list-a", "list-d"),
+                currentListId = "list-a",
+                favoritesByList = mapOf("list-b" to setOf("b-fav")),
+                hiddenGroupsByList = mapOf(
+                    "list-b" to ProviderGroups(live = listOf(" Adult ", " ")),
+                ),
+                hiddenChannelsByList = mapOf("list-b" to setOf("b-hidden")),
+            ),
+        )
+        storage.listFiles["list-b"] = StoredChannels(
+            listOf(
+                channel("b-1", "B1", "http://x/b1"),
+                channel("b-hidden", "B Hidden", "http://x/b-hidden"),
+                channel("b-fav", "B Fav", "http://x/b-fav"),
+            ),
+            ProviderGroups(),
+        )
+        storage.listFiles["list-c"] = StoredChannels(
+            listOf(channel("c-1", "C1", "http://x/c1")),
+            ProviderGroups(),
+        )
+        storage.listFiles["list-d"] = StoredChannels(
+            listOf(channel("d-1", "D1", "http://x/d1")),
+            ProviderGroups(),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        val secondary = repo.resolveSecondaryProviderChannels()
+        assertEquals(listOf("list-b", "list-c"), secondary.map { it.listId })
+        assertEquals(listOf("Beta", "Gamma"), secondary.map { it.providerName })
+        assertEquals(listOf("b-1", "b-hidden", "b-fav"), secondary[0].channels.map { it.id })
+        assertEquals(setOf("b-hidden"), secondary[0].hiddenChannelIds)
+        assertEquals(setOf("Adult"), secondary[0].hiddenLiveGroups)
+        assertEquals(setOf("b-fav"), secondary[0].favorites)
+        assertEquals(listOf("c-1"), secondary[1].channels.map { it.id })
+        assertTrue(storage.listLoads.none { it == "list-d" })
+
+        val loadsBefore = storage.listLoads.count { it == "list-b" }
+        repo.resolveSecondaryProviderChannels()
+        assertEquals(loadsBefore, storage.listLoads.count { it == "list-b" })
+
+        // Custom categories reuse the warmed secondary cache without another disk read.
+        assertTrue(repo.createCategory("Mix").isSuccess)
+        val categoryId = repo.state.value.customCategories.single().id
+        assertTrue(repo.toggleCategoryMembership(categoryId, "list-c", "c-1").isSuccess)
+        val categoryLoadsBefore = storage.listLoads.size
+        val entries = repo.resolveCategories().single().entries
+        assertEquals("C1", entries.single().channel?.name)
+        assertEquals(categoryLoadsBefore, storage.listLoads.size)
     }
 
     @Test

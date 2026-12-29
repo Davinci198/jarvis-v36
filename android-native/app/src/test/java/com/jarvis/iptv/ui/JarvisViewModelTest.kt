@@ -1149,6 +1149,31 @@ class JarvisViewModelTest {
     }
 
     @Test
+    fun startMultiScreenUsesCachedSecondaryProviderWithoutSwitchingActiveList() = runTest {
+        val (vm, repo, chans) = categoryViewModelFixture()
+        val (chanA, chanB) = chans
+        vm.playChannel(chanA)
+        val secondaryCache = vm.ui.value.secondaryProviderChannels.single()
+        assertEquals("list-b", secondaryCache.listId)
+        assertEquals("Beta", secondaryCache.providerName)
+        assertEquals(listOf("b-1"), secondaryCache.channels.map { it.id })
+
+        val target = PlaybackTarget(secondaryCache.listId, chanB)
+        vm.startMultiScreen(target)
+        advanceUntilIdle()
+
+        assertEquals("list-a", repo.state.value.currentListId)
+        assertEquals("list-a", vm.ui.value.activeListId)
+        assertEquals("list-a", vm.ui.value.activeChannel?.id)
+        assertEquals("list-b", vm.ui.value.multiScreenTarget?.listId)
+        assertEquals("b-1", vm.ui.value.multiScreenTarget?.channel?.id)
+        assertEquals(listOf("list-a"), repo.state.value.history.map { it.listId })
+
+        vm.stopMultiScreen()
+        assertNull(vm.ui.value.multiScreenTarget)
+    }
+
+    @Test
     fun playTargetAndWithProviderSwitchOnlyWhenNeeded() = runTest {
         val (vm, repo, chans) = categoryViewModelFixture()
         val (chanA, _) = chans

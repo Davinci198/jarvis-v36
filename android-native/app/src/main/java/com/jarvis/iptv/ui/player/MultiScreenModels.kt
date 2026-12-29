@@ -1,8 +1,10 @@
 package com.jarvis.iptv.ui.player
 
+import com.jarvis.iptv.data.model.ActiveProviderChannels
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelVisibility
+import com.jarvis.iptv.data.model.PlaybackTarget
 
 enum class MultiScreenLayout {
     SPLIT,
@@ -28,6 +30,16 @@ data class MultiScreenPaneVolumes(
     val secondary: Float,
 )
 
+data class MultiScreenCandidate(
+    val listId: String?,
+    val providerName: String?,
+    val channel: Channel,
+    val favorite: Boolean = false,
+) {
+    val key: String get() = "${listId.orEmpty()}|${channel.id}"
+    fun toTarget(): PlaybackTarget = PlaybackTarget(listId, channel)
+}
+
 /** Pure layout, audio and channel-picker rules for the two-stream multi-screen player. */
 object MultiScreenModels {
     const val OVERLAY_WIDTH_FRACTION = 0.34f
@@ -51,6 +63,72 @@ object MultiScreenModels {
             primary.kind == ChannelKind.LIVE &&
             secondary.kind == ChannelKind.LIVE &&
             primary.id != secondary.id
+
+    fun isValidPair(primary: PlaybackTarget?, secondary: PlaybackTarget?): Boolean {
+        if (primary == null || secondary == null) return false
+        return primary.channel.kind == ChannelKind.LIVE &&
+            secondary.channel.kind == ChannelKind.LIVE &&
+            primary.key != secondary.key
+    }
+
+    /**
+     * Builds the picker list from the current provider plus the cached secondary
+     * providers (in provider-list order). Channels are hidden-filtered per provider;
+     * favorites sort first inside each provider. Same channel IDs from different
+     * providers remain distinct via their composite listId|channelId key.
+     */
+    fun liveCandidatesAcrossProviders(
+        primaryListId: String?,
+        primaryProviderName: String?,
+        primaryChannels: List<Channel>,
+        primaryHiddenChannelIds: Set<String>,
+        primaryHiddenLiveGroups: Set<String>,
+        primaryFavorites: Set<String>,
+        currentChannel: Channel,
+        secondaryProviders: List<ActiveProviderChannels>,
+    ): List<MultiScreenCandidate> {
+        val primaryKey = "${primaryListId.orEmpty()}|${currentChannel.id}"
+        val seen = mutableSetOf<String>()
+        val result = mutableListOf<MultiScreenCandidate>()
+        val primaryChannelsFiltered = liveCandidates(
+            channels = primaryChannels,
+            currentChannelId = currentChannel.id,
+            hiddenChannelIds = primaryHiddenChannelIds,
+            hiddenLiveGroups = primaryHiddenLiveGroups,
+            favorites = primaryFavorites,
+        )
+        for (channel in primaryChannelsFiltered) {
+            val key = "${primaryListId.orEmpty()}|${channel.id}"
+            if (key == primaryKey || !seen.add(key)) continue
+            result += MultiScreenCandidate(
+                listId = primaryListId,
+                providerName = primaryProviderName,
+                channel = channel,
+                favorite = channel.id in primaryFavorites,
+            )
+        }
+        for (provider in secondaryProviders) {
+            if (provider.listId == primaryListId) continue
+            val candidates = liveCandidates(
+                channels = provider.channels,
+                currentChannelId = "\u0000",
+                hiddenChannelIds = provider.hiddenChannelIds,
+                hiddenLiveGroups = provider.hiddenLiveGroups,
+                favorites = provider.favorites,
+            )
+            for (channel in candidates) {
+                val key = "${provider.listId}|${channel.id}"
+                if (key == primaryKey || !seen.add(key)) continue
+                result += MultiScreenCandidate(
+                    listId = provider.listId,
+                    providerName = provider.providerName,
+                    channel = channel,
+                    favorite = channel.id in provider.favorites,
+                )
+            }
+        }
+        return result
+    }
 
     fun liveCandidates(
         channels: List<Channel>,

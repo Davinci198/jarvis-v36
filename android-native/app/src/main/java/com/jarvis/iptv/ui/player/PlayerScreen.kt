@@ -3760,27 +3760,34 @@ private fun PlayerContent(
             )
         }
         if (multiScreenPickerOpen && !isInPip) {
+            val primaryProviderName = uiState.source.savedLists
+                .firstOrNull { it.id == uiState.activeListId }?.name
             val multiScreenCandidates = remember(
                 uiState.source.channels,
                 uiState.source.hiddenChannelIds,
                 uiState.source.hiddenGroups.live,
                 uiState.source.favorites,
+                uiState.secondaryProviderChannels,
+                uiState.activeListId,
+                primaryProviderName,
                 channel.id,
             ) {
-                MultiScreenModels.liveCandidates(
-                    channels = uiState.source.channels,
-                    currentChannelId = channel.id,
-                    hiddenChannelIds = uiState.source.hiddenChannelIds,
-                    hiddenLiveGroups = uiState.source.hiddenGroups.live.toSet(),
-                    favorites = uiState.source.favorites,
+                MultiScreenModels.liveCandidatesAcrossProviders(
+                    primaryListId = uiState.activeListId,
+                    primaryProviderName = primaryProviderName,
+                    primaryChannels = uiState.source.channels,
+                    primaryHiddenChannelIds = uiState.source.hiddenChannelIds,
+                    primaryHiddenLiveGroups = uiState.source.hiddenGroups.live.toSet(),
+                    primaryFavorites = uiState.source.favorites,
+                    currentChannel = channel,
+                    secondaryProviders = uiState.secondaryProviderChannels,
                 )
             }
             MultiScreenPickerDialog(
                 candidates = multiScreenCandidates,
-                favorites = uiState.source.favorites,
-                onSelect = { target ->
+                onSelect = { candidate ->
                     multiScreenPickerOpen = false
-                    viewModel.startMultiScreen(target)
+                    viewModel.startMultiScreen(candidate.toTarget())
                 },
                 onDismiss = { multiScreenPickerOpen = false },
             )

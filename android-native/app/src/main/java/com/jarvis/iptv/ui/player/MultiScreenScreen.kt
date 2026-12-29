@@ -74,6 +74,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.PlaybackTarget
 import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.im.ImColors
@@ -139,10 +140,12 @@ private fun rememberPaneEngine(
 @Composable
 fun MultiScreenScreen(
     viewModel: JarvisViewModel,
-    primary: Channel,
-    secondary: Channel,
+    primaryTarget: PlaybackTarget,
+    secondaryTarget: PlaybackTarget,
     onBack: () -> Unit,
 ) {
+    val primary = primaryTarget.channel
+    val secondary = secondaryTarget.channel
     val context = LocalContext.current
     val localView = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -151,55 +154,61 @@ fun MultiScreenScreen(
     val activity = remember(context) { context.findActivity() }
     val rootFocus = remember { FocusRequester() }
 
-    var activePane by remember(primary.id, secondary.id) {
+    var activePane by remember(primaryTarget.key, secondaryTarget.key) {
         mutableStateOf(MultiScreenPane.PRIMARY)
     }
     var layout by remember { mutableStateOf(MultiScreenLayout.SPLIT) }
-    var primaryAttempt by remember(primary.id) { mutableIntStateOf(0) }
-    var secondaryAttempt by remember(secondary.id) { mutableIntStateOf(0) }
-    var primaryStream by remember(primary.id) {
+    var primaryAttempt by remember(primaryTarget.key) { mutableIntStateOf(0) }
+    var secondaryAttempt by remember(secondaryTarget.key) { mutableIntStateOf(0) }
+    var primaryStream by remember(primaryTarget.key) {
         mutableStateOf<MultiStreamState>(MultiStreamState.Resolving)
     }
-    var secondaryStream by remember(secondary.id) {
+    var secondaryStream by remember(secondaryTarget.key) {
         mutableStateOf<MultiStreamState>(MultiStreamState.Resolving)
     }
-    var primaryPlaybackError by remember(primary.id) { mutableStateOf<String?>(null) }
-    var secondaryPlaybackError by remember(secondary.id) { mutableStateOf<String?>(null) }
+    var primaryPlaybackError by remember(primaryTarget.key) { mutableStateOf<String?>(null) }
+    var secondaryPlaybackError by remember(secondaryTarget.key) { mutableStateOf<String?>(null) }
 
     val fallbackMessage = stringResource(R.string.player_stream_unavailable_fallback)
 
-    LaunchedEffect(primary.id, primaryAttempt) {
+    LaunchedEffect(primaryTarget.key, primaryAttempt) {
         primaryStream = MultiStreamState.Resolving
         primaryStream = try {
-            val url = viewModel.resolveStream(primary)
-            val headers = viewModel.streamHeaders(primary)
+            val url = viewModel.resolveStream(primary, primaryTarget.listId)
+            val headers = viewModel.streamHeaders(primary, primaryTarget.listId)
             JarvisLog.i(
-                "MULTI resolve ok pane=primary id=${primary.id} url=${PlayerUrls.maskStreamUrl(url)} " +
-                    "headers=${headers.keys.sorted()}"
+                "MULTI resolve ok pane=primary id=${primary.id} list=${primaryTarget.listId ?: "current"} " +
+                    "url=${PlayerUrls.maskStreamUrl(url)} headers=${headers.keys.sorted()}"
             )
             MultiStreamState.Ready(url, headers)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            JarvisLog.e("MULTI resolve failed pane=primary id=${primary.id}", error)
+            JarvisLog.e(
+                "MULTI resolve failed pane=primary id=${primary.id} list=${primaryTarget.listId ?: "current"}",
+                error,
+            )
             MultiStreamState.Error(error.message ?: fallbackMessage)
         }
     }
 
-    LaunchedEffect(secondary.id, secondaryAttempt) {
+    LaunchedEffect(secondaryTarget.key, secondaryAttempt) {
         secondaryStream = MultiStreamState.Resolving
         secondaryStream = try {
-            val url = viewModel.resolveStream(secondary)
-            val headers = viewModel.streamHeaders(secondary)
+            val url = viewModel.resolveStream(secondary, secondaryTarget.listId)
+            val headers = viewModel.streamHeaders(secondary, secondaryTarget.listId)
             JarvisLog.i(
-                "MULTI resolve ok pane=secondary id=${secondary.id} url=${PlayerUrls.maskStreamUrl(url)} " +
-                    "headers=${headers.keys.sorted()}"
+                "MULTI resolve ok pane=secondary id=${secondary.id} list=${secondaryTarget.listId ?: "current"} " +
+                    "url=${PlayerUrls.maskStreamUrl(url)} headers=${headers.keys.sorted()}"
             )
             MultiStreamState.Ready(url, headers)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            JarvisLog.e("MULTI resolve failed pane=secondary id=${secondary.id}", error)
+            JarvisLog.e(
+                "MULTI resolve failed pane=secondary id=${secondary.id} list=${secondaryTarget.listId ?: "current"}",
+                error,
+            )
             MultiStreamState.Error(error.message ?: fallbackMessage)
         }
     }
@@ -786,9 +795,8 @@ private fun MultiScreenHud(
 
 @Composable
 internal fun MultiScreenPickerDialog(
-    candidates: List<Channel>,
-    favorites: Set<String>,
-    onSelect: (Channel) -> Unit,
+    candidates: List<MultiScreenCandidate>,
+    onSelect: (MultiScreenCandidate) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var focusIndex by remember(candidates) { mutableIntStateOf(0) }
@@ -900,8 +908,13 @@ internal fun MultiScreenPickerDialog(
                             .heightIn(max = 360.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        itemsIndexed(candidates, key = { _, channel -> channel.id }) { index, channel ->
+                        itemsIndexed(candidates, key = { _, candidate -> candidate.key }) { index, candidate ->
                             val selected = index == focusIndex
+                            val channel = candidate.channel
+                            val subtitle = listOfNotNull(
+                                channel.group?.trim()?.takeIf { it.isNotEmpty() },
+                                candidate.providerName?.trim()?.takeIf { it.isNotEmpty() },
+                            ).joinToString(" · ")
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -914,11 +927,11 @@ internal fun MultiScreenPickerDialog(
                                         if (selected) ImColors.Accent else ImColors.Outline.copy(alpha = 0.5f),
                                         RoundedCornerShape(10.dp),
                                     )
-                                    .clickable { onSelect(channel) }
+                                    .clickable { onSelect(candidate) }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (channel.id in favorites) {
+                                if (candidate.favorite) {
                                     Text(
                                         text = "★",
                                         color = ImColors.Amber,
@@ -935,9 +948,9 @@ internal fun MultiScreenPickerDialog(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    channel.group?.takeIf { it.isNotBlank() }?.let { group ->
+                                    if (subtitle.isNotEmpty()) {
                                         Text(
-                                            text = group,
+                                            text = subtitle,
                                             color = ImColors.TextDim,
                                             fontFamily = FontFamily.SansSerif,
                                             fontSize = 11.sp,

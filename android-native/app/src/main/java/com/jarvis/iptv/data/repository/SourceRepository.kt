@@ -60,6 +60,7 @@ import kotlinx.coroutines.sync.withLock
 
 private const val STALKER_SERIES_PREFIX = "stalker-series-"
 private const val XTREAM_SERIES_PREFIX = "series-"
+const val MAX_SECONDARY_PROVIDER_CACHES = 2
 
 data class HistoryEpisodeResolution(
     val channel: Channel,
@@ -722,8 +723,14 @@ class SourceRepository(
         return enriched to groups
     }
 
-    fun streamHeaders(channel: Channel): Map<String, String> {
-        val source = _state.value.source
+    private fun sourceForList(listId: String?): SourceConfig? {
+        val state = _state.value
+        if (listId == null || listId == state.currentListId) return state.source
+        return state.savedLists.firstOrNull { it.id == listId }?.source
+    }
+
+    fun streamHeaders(channel: Channel, listId: String? = null): Map<String, String> {
+        val source = sourceForList(listId)
         val headers = when (source) {
             is SourceConfig.Stalker -> if (channel.stalker || channel.url.isBlank()) {
                 magHeadersFor(source.portal, source.mac)
@@ -743,18 +750,20 @@ class SourceRepository(
             else -> emptyMap()
         }
         JarvisLog.i(
-            "REPO streamHeaders channel=${channel.id} headers=${headers.keys.sorted()}"
+            "REPO streamHeaders channel=${channel.id} list=${listId ?: "current"} " +
+                "headers=${headers.keys.sorted()}"
         )
         return headers
     }
 
-    suspend fun resolveStream(channel: Channel): String {
+    suspend fun resolveStream(channel: Channel, listId: String? = null): String {
         JarvisLog.i(
-            "REPO resolveStream id=${channel.id} kind=${channel.kind} stalker=${channel.stalker} " +
-                "hasUrl=${channel.url.isNotBlank()} archive=${channel.isArchivePlayback}"
+            "REPO resolveStream id=${channel.id} list=${listId ?: "current"} kind=${channel.kind} " +
+                "stalker=${channel.stalker} hasUrl=${channel.url.isNotBlank()} " +
+                "archive=${channel.isArchivePlayback}"
         )
         if (channel.isArchivePlayback && channel.stalker && !channel.cmd.isNullOrBlank()) {
-            val source = _state.value.source
+            val source = sourceForList(listId)
             if (source !is SourceConfig.Stalker) {
                 JarvisLog.w("REPO resolveStream failed: Stalker source not active for archive")
                 throw IllegalStateException(AppMessages.t("The Stalker source is not active — reload the portal from SRC.", "Sursa Stalker nu este activă — reîncarcă portalul din SRC."))
@@ -785,7 +794,7 @@ class SourceRepository(
         }
         val cmd = channel.cmd
         if (channel.stalker && !cmd.isNullOrBlank()) {
-            val source = _state.value.source
+            val source = sourceForList(listId)
             if (source !is SourceConfig.Stalker) {
                 JarvisLog.w("REPO resolveStream failed: Stalker source not active")
                 throw IllegalStateException(AppMessages.t("The Stalker source is not active — reload the portal from SRC.", "Sursa Stalker nu este activă — reîncarcă portalul din SRC."))
@@ -2294,18 +2303,18 @@ class SourceRepository(
         }
     }
 
-    fun recordWatch(channel: Channel) {
-        val listId = currentListIdState
+    fun recordWatch(channel: Channel, listId: String? = currentListIdState) {
+        val ownerListId = listId ?: currentListIdState
         val now = System.currentTimeMillis()
-        historyAllState = WatchHistory.record(historyAllState, channel, now, listId = listId)
-        val visible = if (listId != null) {
-            historyAllState.filter { it.listId == listId }
+        historyAllState = WatchHistory.record(historyAllState, channel, now, listId = ownerListId)
+        val visible = if (currentListIdState != null) {
+            historyAllState.filter { it.listId == currentListIdState }
         } else {
             historyAllState.filter { it.listId == null }
         }
         val total = visible.size
         _state.update { it.copy(history = visible) }
-        JarvisLog.i("REPO history add id=${channel.id} kind=${channel.kind} total=$total")
+        JarvisLog.i("REPO history add id=${channel.id} list=${ownerListId ?: "none"} kind=${channel.kind} total=$total")
         scope.launch {
             historyMutex.withLock {
                 runCatching { storage.saveHistory(historyAllState) }
@@ -2668,9 +2677,8 @@ class SourceRepository(
         return state.savedLists
             .filter { it.id in active }
             .map { list ->
-                ActiveProviderChannels(
-                    listId = list.id,
-                    providerName = list.name,
+                providerChannelsSnapshot(
+                    list = list,
                     channels = channelsForCategory(
                         listId = list.id,
                         currentId = currentId,
@@ -2680,6 +2688,64 @@ class SourceRepository(
                     hiddenChannelIds = hiddenByList[list.id].orEmpty(),
                 )
             }
+    }
+
+    /**
+     * Up to [maxCaches] cached channel snapshots for secondary providers (saved lists
+     * other than the current one, in saved-list order). Only the encrypted per-list
+     * channel cache is read; no network refresh and no EPG is loaded for them.
+     */
+    suspend fun resolveSecondaryProviderChannels(
+        maxCaches: Int = MAX_SECONDARY_PROVIDER_CACHES,
+    ): List<ActiveProviderChannels> {
+        val limit = maxCaches.coerceAtLeast(0)
+        if (limit == 0) return emptyList()
+        val state = _state.value
+        val currentId = state.currentListId
+        val hiddenByList = hiddenChannelsByListState
+        val result = mutableListOf<ActiveProviderChannels>()
+        for (list in state.savedLists) {
+            if (list.id == currentId) continue
+            if (result.size >= limit) break
+            val channels = channelsForCategory(
+                listId = list.id,
+                currentId = currentId,
+                currentChannels = state.channels,
+                list = list,
+            )
+            if (channels.isEmpty()) continue
+            result += providerChannelsSnapshot(
+                list = list,
+                channels = channels,
+                hiddenChannelIds = hiddenByList[list.id].orEmpty(),
+            )
+        }
+        if (result.isNotEmpty()) {
+            JarvisLog.i(
+                "REPO secondaryCaches count=${result.size} ids=${result.joinToString { it.listId }}"
+            )
+        }
+        return result
+    }
+
+    private fun providerChannelsSnapshot(
+        list: SavedList,
+        channels: List<Channel>,
+        hiddenChannelIds: Set<String>,
+    ): ActiveProviderChannels {
+        val hiddenGroups = hiddenGroupsByListState[list.id]?.live
+            .orEmpty()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        return ActiveProviderChannels(
+            listId = list.id,
+            providerName = list.name,
+            channels = channels,
+            hiddenChannelIds = hiddenChannelIds,
+            hiddenLiveGroups = hiddenGroups,
+            favorites = favoritesByListState[list.id].orEmpty(),
+        )
     }
 
     private suspend fun persistCategories(updated: List<CustomCategory>): Result<Unit> = try {

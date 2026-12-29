@@ -329,7 +329,7 @@ fun ImApp(viewModel: JarvisViewModel) {
         when {
             menuOpen -> menuOpen = false
             showingPlayer -> {
-                if (ui.multiScreenChannel != null) {
+                if (ui.multiScreenTarget != null) {
                     viewModel.stopMultiScreen()
                 } else {
                     playerOpen = false
@@ -384,13 +384,13 @@ fun ImApp(viewModel: JarvisViewModel) {
             when {
                 showingPlayer -> {
                     val channel = ui.activeChannel
-                    val multiChannel = ui.multiScreenChannel
+                    val multiTarget = ui.multiScreenTarget
                     if (channel != null) {
-                        if (multiChannel != null) {
+                        if (multiTarget != null) {
                             MultiScreenScreen(
                                 viewModel = viewModel,
-                                primary = channel,
-                                secondary = multiChannel,
+                                primaryTarget = PlaybackTarget(ui.activeListId, channel),
+                                secondaryTarget = multiTarget,
                                 onBack = { viewModel.stopMultiScreen() },
                             )
                         } else {

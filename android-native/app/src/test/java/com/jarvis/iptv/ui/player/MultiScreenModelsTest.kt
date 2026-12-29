@@ -1,7 +1,9 @@
 package com.jarvis.iptv.ui.player
 
+import com.jarvis.iptv.data.model.ActiveProviderChannels
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.PlaybackTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -103,5 +105,59 @@ class MultiScreenModelsTest {
             favorites = emptySet(),
         )
         assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun targetPairAllowsSameChannelIdFromDifferentProviders() {
+        val fromA = PlaybackTarget("list-a", channel("same"))
+        val fromA2 = PlaybackTarget("list-a", channel("same"))
+        val fromB = PlaybackTarget("list-b", channel("same"))
+        val otherB = PlaybackTarget("list-b", channel("other"))
+        assertTrue(MultiScreenModels.isValidPair(fromA, fromB))
+        assertFalse(MultiScreenModels.isValidPair(fromA, fromA2))
+        assertTrue(MultiScreenModels.isValidPair(fromA, otherB))
+        assertFalse(MultiScreenModels.isValidPair(null, fromB))
+    }
+
+    @Test
+    fun crossProviderCandidatesIncludeSecondaryCacheWithCompositeKeys() {
+        val primaryCurrent = channel("same", name = "Primary Current", group = "News")
+        val primaryOther = channel("a", name = "Alpha", group = "News")
+        val primaryHidden = channel("hidden", name = "Hidden")
+        val primaryFavorite = channel("fav", name = "Fav", group = "News")
+        val secondary = ActiveProviderChannels(
+            listId = "list-b",
+            providerName = "Beta",
+            channels = listOf(
+                channel("same", name = "Beta Same", group = "Sport"),
+                channel("b", name = "Beta B", group = "HiddenGroup"),
+                channel("b-fav", name = "Beta Fav", group = "Sport"),
+                channel("b-hidden", name = "Beta Hidden", group = "Sport"),
+            ),
+            hiddenChannelIds = setOf("b-hidden"),
+            hiddenLiveGroups = setOf("HiddenGroup"),
+            favorites = setOf("b-fav"),
+        )
+
+        val result = MultiScreenModels.liveCandidatesAcrossProviders(
+            primaryListId = "list-a",
+            primaryProviderName = "Alpha",
+            primaryChannels = listOf(primaryCurrent, primaryOther, primaryHidden, primaryFavorite),
+            primaryHiddenChannelIds = setOf("hidden"),
+            primaryHiddenLiveGroups = emptySet(),
+            primaryFavorites = setOf("fav"),
+            currentChannel = primaryCurrent,
+            secondaryProviders = listOf(secondary),
+        )
+
+        assertEquals(
+            listOf("list-a|fav", "list-a|a", "list-b|b-fav", "list-b|same"),
+            result.map { it.key },
+        )
+        assertEquals(listOf("Alpha", "Alpha", "Beta", "Beta"), result.map { it.providerName })
+        assertTrue(result[0].favorite)
+        assertTrue(result[2].favorite)
+        assertEquals("Beta Same", result.last().channel.name)
+        assertEquals("list-b", result.last().toTarget().listId)
     }
 }
