@@ -155,6 +155,57 @@ object MultiScreenModels {
         }
     }
 
+    /** Live visible channels of a provider in provider order, used for multi-screen zapping. */
+    fun zapChannels(
+        channels: List<Channel>,
+        hiddenChannelIds: Set<String>,
+        hiddenLiveGroups: Set<String>,
+    ): List<Channel> {
+        val hiddenGroups = hiddenLiveGroups
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        return channels.asSequence()
+            .filter { it.kind == ChannelKind.LIVE }
+            .filter { !it.isArchivePlayback }
+            .filterNot { ChannelVisibility.isHidden(it, hiddenChannelIds) }
+            .filterNot { channel ->
+                val group = channel.group?.trim().orEmpty()
+                group.isNotEmpty() && group in hiddenGroups
+            }
+            .toList()
+    }
+
+    /**
+     * Steps through [zapChannels] from [current] by [delta] (±1), wrapping around and
+     * skipping the channel already shown in the other multi-screen pane.
+     */
+    fun nextZapTarget(
+        current: PlaybackTarget,
+        zapChannels: List<Channel>,
+        other: PlaybackTarget?,
+        delta: Int,
+    ): PlaybackTarget? {
+        if (zapChannels.isEmpty() || delta == 0) return null
+        val currentIndex = zapChannels.indexOfFirst { it.id == current.channel.id }
+        val step = if (delta > 0) 1 else -1
+        var index = when {
+            currentIndex >= 0 -> currentIndex
+            step > 0 -> -1
+            else -> 0
+        }
+        var tries = 0
+        while (tries < zapChannels.size) {
+            index = ((index + step) % zapChannels.size + zapChannels.size) % zapChannels.size
+            val candidate = PlaybackTarget(current.listId, zapChannels[index])
+            if (candidate.key != current.key && candidate.key != other?.key) {
+                return candidate
+            }
+            tries += 1
+        }
+        return null
+    }
+
     fun liveCandidates(
         channels: List<Channel>,
         currentChannelId: String,

@@ -101,7 +101,7 @@
     <string name="player_exit_double_back_hint">Apasă din nou Înapoi pentru a ieși</string>
     <string name="player_multi_screen">Ecran multiplu</string>
     <string name="player_multi_title">Ecran multiplu</string>
-    <string name="player_multi_hint">OK / Stânga / Dreapta: schimbă audio • Meniu: schimbă aspectul • Înapoi: ieși</string>
+    <string name="player_multi_hint">↑↓ schimbă canalul · OK / Stânga / Dreapta: schimbă audio · Meniu: schimbă aspectul · Înapoi: ieși</string>
     <string name="player_multi_audio_chip">%1$s: %2$s</string>
     <string name="player_multi_audio_badge">AUDIO</string>
     <string name="player_multi_layout_split">1+1</string>

@@ -6,6 +6,7 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.PlaybackTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -165,5 +166,43 @@ class MultiScreenModelsTest {
         assertEquals(listOf("Alpha", "Beta"), groups.map { it.providerName })
         assertEquals(listOf("list-a|fav", "list-a|a"), groups[0].candidates.map { it.key })
         assertEquals(listOf("list-b|b-fav", "list-b|same"), groups[1].candidates.map { it.key })
+    }
+
+    @Test
+    fun zapChannelsFilterHiddenAndCycleWithinProviderSkippingOtherPane() {
+        val channels = listOf(
+            channel("a"),
+            channel("b"),
+            channel("c"),
+            channel("hidden"),
+            channel("adult", group = "Adult"),
+            channel("series", kind = ChannelKind.SERIES),
+            channel("archive", archiveStartMs = 1L, archiveEndMs = 2L),
+        )
+        val zappable = MultiScreenModels.zapChannels(
+            channels = channels,
+            hiddenChannelIds = setOf("hidden"),
+            hiddenLiveGroups = setOf("Adult"),
+        )
+        assertEquals(listOf("a", "b", "c"), zappable.map { it.id })
+
+        val fromA = PlaybackTarget("list-a", zappable[0])
+        val otherB = PlaybackTarget("list-b", zappable[1])
+        assertEquals("c", MultiScreenModels.nextZapTarget(fromA, zappable, otherB, 1)?.channel?.id)
+        assertEquals("c", MultiScreenModels.nextZapTarget(fromA, zappable, null, -1)?.channel?.id)
+        assertEquals(
+            "a",
+            MultiScreenModels.nextZapTarget(
+                PlaybackTarget("list-a", zappable[2]),
+                zappable,
+                null,
+                1,
+            )?.channel?.id,
+        )
+        assertEquals(
+            "list-a",
+            MultiScreenModels.nextZapTarget(fromA, zappable, null, 1)?.listId,
+        )
+        assertNull(MultiScreenModels.nextZapTarget(fromA, listOf(zappable[0]), null, 1))
     }
 }

@@ -101,7 +101,7 @@
     <string name="player_exit_double_back_hint">Press Back again to exit</string>
     <string name="player_multi_screen">Multi-screen</string>
     <string name="player_multi_title">Multi-screen</string>
-    <string name="player_multi_hint">OK / Left / Right: switch audio • Menu: change layout • Back: exit</string>
+    <string name="player_multi_hint">↑↓ change channel · OK / Left / Right: switch audio · Menu: change layout · Back: exit</string>
     <string name="player_multi_audio_chip">%1$s: %2$s</string>
     <string name="player_multi_audio_badge">AUDIO</string>
     <string name="player_multi_layout_split">SPLIT</string>

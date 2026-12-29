@@ -32,6 +32,7 @@ import com.jarvis.iptv.data.remote.XtreamEpisode
 import com.jarvis.iptv.data.remote.XtreamLoadResult
 import com.jarvis.iptv.data.remote.XtreamRemote
 import com.jarvis.iptv.data.repository.SourceRepository
+import com.jarvis.iptv.ui.player.MultiScreenPane
 import com.jarvis.iptv.data.storage.PersistedData
 import com.jarvis.iptv.data.storage.SourceStorage
 import com.jarvis.iptv.data.storage.StoredChannels
@@ -1209,6 +1210,50 @@ class JarvisViewModelTest {
             listOf("list-b", "list-c"),
             vm.ui.value.secondaryProviderChannels.map { it.listId },
         )
+    }
+
+    @Test
+    fun stepMultiScreenChannelZapsActivePaneWithinItsProvider() = runTest {
+        val sourceA = SourceConfig.M3uUrl(url = "http://example.com/a.m3u", sourceId = "src-a")
+        val sourceB = SourceConfig.M3uUrl(url = "http://example.com/b.m3u", sourceId = "src-b")
+        val listA = SavedList("list-a", "Alpha", sourceA, channelCount = 2)
+        val listB = SavedList("list-b", "Beta", sourceB, channelCount = 2)
+        val a1 = Channel(id = "a-1", name = "A1", url = "http://x/a1", kind = ChannelKind.LIVE)
+        val a2 = Channel(id = "a-2", name = "A2", url = "http://x/a2", kind = ChannelKind.LIVE)
+        val b1 = Channel(id = "b-1", name = "B1", url = "http://x/b1", kind = ChannelKind.LIVE)
+        val b2 = Channel(id = "b-2", name = "B2", url = "http://x/b2", kind = ChannelKind.LIVE)
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceA,
+                channels = listOf(a1, a2),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(listA, listB),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-a",
+            ),
+        )
+        storage.listFiles["list-b"] = StoredChannels(listOf(b1, b2), ProviderGroups())
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.playChannel(a1)
+        vm.startMultiScreen(PlaybackTarget("list-b", b1))
+        advanceUntilIdle()
+        assertEquals("a-1", vm.ui.value.activeChannel?.id)
+        assertEquals("b-1", vm.ui.value.multiScreenTarget?.channel?.id)
+
+        vm.stepMultiScreenChannel(MultiScreenPane.PRIMARY, 1)
+        assertEquals("a-2", vm.ui.value.activeChannel?.id)
+        assertEquals("b-1", vm.ui.value.multiScreenTarget?.channel?.id)
+
+        vm.stepMultiScreenChannel(MultiScreenPane.SECONDARY, 1)
+        assertEquals("b-2", vm.ui.value.multiScreenTarget?.channel?.id)
+        assertEquals("list-b", vm.ui.value.multiScreenTarget?.listId)
+        assertEquals("list-a", repo.state.value.currentListId)
+        assertTrue(repo.state.value.history.any { it.channelId == "a-2" && it.listId == "list-a" })
+        assertTrue(repo.state.value.history.any { it.channelId == "b-2" && it.listId == "list-b" })
     }
 
     @Test

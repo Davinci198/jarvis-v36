@@ -39,6 +39,7 @@ import com.jarvis.iptv.data.settings.SettingsTransferCodec
 import com.jarvis.iptv.data.settings.UserAgentConfig
 import com.jarvis.iptv.data.subtitles.SubtitleCache
 import com.jarvis.iptv.ui.player.MultiScreenModels
+import com.jarvis.iptv.ui.player.MultiScreenPane
 import com.jarvis.iptv.update.AppUpdater
 import com.jarvis.iptv.update.InstallPermissionRequiredException
 import com.jarvis.iptv.update.UpdateInfo
@@ -1324,6 +1325,64 @@ class JarvisViewModel(
         if (_ui.value.multiScreenTarget == null) return
         JarvisLog.i("UI stopMultiScreen")
         _ui.update { it.copy(multiScreenTarget = null) }
+    }
+
+    /**
+     * Changes the channel of the active multi-screen pane with D-pad up/down, cycling
+     * through the live visible channels of the pane's own provider. The provider is not
+     * switched and the other pane keeps playing.
+     */
+    fun stepMultiScreenChannel(pane: MultiScreenPane, delta: Int) {
+        if (delta == 0 || _ui.value.profileLocked) return
+        val state = _ui.value
+        val primaryChannel = state.activeChannel ?: return
+        val secondaryTarget = state.multiScreenTarget ?: return
+        val primaryTarget = PlaybackTarget(state.activeListId, primaryChannel)
+        val target = if (pane == MultiScreenPane.PRIMARY) primaryTarget else secondaryTarget
+        val other = if (pane == MultiScreenPane.PRIMARY) secondaryTarget else primaryTarget
+        val provider = providerChannelsForMultiScreenPane(state, target.listId) ?: return
+        val channels = MultiScreenModels.zapChannels(
+            channels = provider.channels,
+            hiddenChannelIds = provider.hiddenChannelIds,
+            hiddenLiveGroups = provider.hiddenLiveGroups,
+        )
+        val next = MultiScreenModels.nextZapTarget(target, channels, other, delta) ?: return
+        if (pane == MultiScreenPane.PRIMARY) {
+            _ui.update { it.copy(activeChannel = next.channel) }
+            repo.recordWatch(next.channel, next.listId)
+        } else {
+            _ui.update { it.copy(multiScreenTarget = next) }
+            repo.recordWatch(next.channel, next.listId)
+        }
+        JarvisLog.i(
+            "UI multiZap pane=$pane delta=$delta from=${target.channel.id} " +
+                "to=${next.channel.id} list=${next.listId ?: "current"}"
+        )
+    }
+
+    private fun providerChannelsForMultiScreenPane(
+        state: JarvisUiState,
+        listId: String?,
+    ): ActiveProviderChannels? {
+        val currentId = repo.state.value.currentListId
+        val resolvedId = listId ?: currentId
+        if (resolvedId == null || resolvedId == currentId || resolvedId == state.activeListId) {
+            if (state.source.source == null && state.source.channels.isEmpty()) return null
+            val name = state.source.savedLists.firstOrNull { it.id == currentId }?.name
+            return ActiveProviderChannels(
+                listId = currentId,
+                providerName = name,
+                channels = state.source.channels,
+                hiddenChannelIds = state.source.hiddenChannelIds,
+                hiddenLiveGroups = state.source.hiddenGroups.live
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .toSet(),
+                favorites = state.source.favorites,
+            )
+        }
+        return state.secondaryProviderChannels.firstOrNull { it.listId == resolvedId }
+            ?: state.activeProviderChannels.firstOrNull { it.listId == resolvedId }
     }
 
     fun reportPlaybackFailure(channel: Channel, reason: String) {
