@@ -37,6 +37,7 @@ import com.jarvis.iptv.data.model.ResolvedCategoryEntry
 import com.jarvis.iptv.data.settings.ParentalControl
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.channels.ChannelFilters
+import com.jarvis.iptv.ui.player.MultiScreenScreen
 import com.jarvis.iptv.ui.player.PlayerChannels
 import com.jarvis.iptv.ui.player.PlayerScreen
 import com.jarvis.iptv.util.AppMessages
@@ -313,7 +314,13 @@ fun ImApp(viewModel: JarvisViewModel) {
     ) {
         when {
             menuOpen -> menuOpen = false
-            showingPlayer -> playerOpen = false
+            showingPlayer -> {
+                if (ui.multiScreenChannel != null) {
+                    viewModel.stopMultiScreen()
+                } else {
+                    playerOpen = false
+                }
+            }
             settingsPinOpen -> settingsPinOpen = false
             quickSeries != null -> quickSeries = null
             detailChannel != null -> detailChannel = null
@@ -363,21 +370,34 @@ fun ImApp(viewModel: JarvisViewModel) {
             when {
                 showingPlayer -> {
                     val channel = ui.activeChannel
+                    val multiChannel = ui.multiScreenChannel
                     if (channel != null) {
-                        PlayerScreen(
-                            viewModel = viewModel,
-                            channel = channel,
-                            onBack = { playerOpen = false },
-                            zapTargets = playerZapTargets,
-                            scopeCategoryId = playerScopeCategoryId,
-                            onOpenChannelMenu = { targetChannel, listId, openCategories ->
-                                openChannelMenu(
-                                    channel = targetChannel,
-                                    listId = listId,
-                                    openCategories = openCategories,
-                                )
-                            },
-                        )
+                        if (multiChannel != null) {
+                            MultiScreenScreen(
+                                viewModel = viewModel,
+                                primary = channel,
+                                secondary = multiChannel,
+                                onBack = { viewModel.stopMultiScreen() },
+                            )
+                        } else {
+                            PlayerScreen(
+                                viewModel = viewModel,
+                                channel = channel,
+                                onBack = {
+                                    viewModel.stopMultiScreen()
+                                    playerOpen = false
+                                },
+                                zapTargets = playerZapTargets,
+                                scopeCategoryId = playerScopeCategoryId,
+                                onOpenChannelMenu = { targetChannel, listId, openCategories ->
+                                    openChannelMenu(
+                                        channel = targetChannel,
+                                        listId = listId,
+                                        openCategories = openCategories,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
 

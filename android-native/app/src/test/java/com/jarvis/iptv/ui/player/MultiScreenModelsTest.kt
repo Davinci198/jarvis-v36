@@ -1,0 +1,107 @@
+package com.jarvis.iptv.ui.player
+
+import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MultiScreenModelsTest {
+    private fun channel(
+        id: String,
+        name: String = id,
+        kind: ChannelKind = ChannelKind.LIVE,
+        group: String? = null,
+        archiveStartMs: Long? = null,
+        archiveEndMs: Long? = null,
+    ) = Channel(
+        id = id,
+        name = name,
+        url = "https://example.test/$id.m3u8",
+        group = group,
+        kind = kind,
+        archiveStartMs = archiveStartMs,
+        archiveEndMs = archiveEndMs,
+    )
+
+    @Test
+    fun volumesMuteOnlyInactivePane() {
+        val primary = MultiScreenModels.volumesFor(MultiScreenPane.PRIMARY)
+        assertEquals(1f, primary.primary, 0.001f)
+        assertEquals(0f, primary.secondary, 0.001f)
+
+        val secondary = MultiScreenModels.volumesFor(MultiScreenPane.SECONDARY)
+        assertEquals(0f, secondary.primary, 0.001f)
+        assertEquals(1f, secondary.secondary, 0.001f)
+    }
+
+    @Test
+    fun toggleSwitchesPaneAndLayout() {
+        assertEquals(MultiScreenPane.SECONDARY, MultiScreenModels.togglePane(MultiScreenPane.PRIMARY))
+        assertEquals(MultiScreenPane.PRIMARY, MultiScreenModels.togglePane(MultiScreenPane.SECONDARY))
+        assertEquals(MultiScreenLayout.OVERLAY, MultiScreenModels.nextLayout(MultiScreenLayout.SPLIT))
+        assertEquals(MultiScreenLayout.SPLIT, MultiScreenModels.nextLayout(MultiScreenLayout.OVERLAY))
+    }
+
+    @Test
+    fun splitAxisUsesRowOnLandscapeAndColumnOnPortrait() {
+        assertEquals(MultiScreenSplitAxis.ROW, MultiScreenModels.splitAxis(1280f, 720f))
+        assertEquals(MultiScreenSplitAxis.COLUMN, MultiScreenModels.splitAxis(360f, 800f))
+        assertEquals(MultiScreenSplitAxis.COLUMN, MultiScreenModels.splitAxis(600f, 600f))
+    }
+
+    @Test
+    fun validPairRequiresTwoDifferentLiveChannels() {
+        val liveA = channel("a")
+        val liveB = channel("b")
+        val vod = channel("v", kind = ChannelKind.VOD)
+        assertTrue(MultiScreenModels.isValidPair(liveA, liveB))
+        assertFalse(MultiScreenModels.isValidPair(liveA, liveA))
+        assertFalse(MultiScreenModels.isValidPair(liveA, vod))
+        assertFalse(MultiScreenModels.isValidPair(vod, liveA))
+        assertFalse(MultiScreenModels.isValidPair(null, liveB))
+        assertFalse(MultiScreenModels.isValidPair(liveA, null))
+    }
+
+    @Test
+    fun liveCandidatesFilterHiddenAndSortFavoritesFirst() {
+        val channels = listOf(
+            channel("z", name = "Zeta", group = "News"),
+            channel("b", name = "Beta", group = "Sports"),
+            channel("a", name = "Alpha", group = "News"),
+            channel("fav", name = "Zulu", group = "Sports"),
+            channel("hidden-id", name = "Hidden Id", group = "News"),
+            channel("hidden-group", name = "Hidden Group", group = " Adult "),
+            channel("current", name = "Current", group = "News"),
+            channel("movie", name = "Movie", kind = ChannelKind.VOD, group = "News"),
+            channel("archive", name = "Archive", group = "News", archiveStartMs = 1L, archiveEndMs = 2L),
+        )
+
+        val result = MultiScreenModels.liveCandidates(
+            channels = channels,
+            currentChannelId = "current",
+            hiddenChannelIds = setOf("hidden-id"),
+            hiddenLiveGroups = setOf("Adult", " "),
+            favorites = setOf("fav"),
+        )
+
+        assertEquals(
+            listOf("fav", "a", "b", "z"),
+            result.map { it.id },
+        )
+    }
+
+    @Test
+    fun liveCandidatesEmptyWhenNoOtherLiveChannel() {
+        val channels = listOf(channel("a"), channel("b", kind = ChannelKind.SERIES))
+        val result = MultiScreenModels.liveCandidates(
+            channels = channels,
+            currentChannelId = "a",
+            hiddenChannelIds = emptySet(),
+            hiddenLiveGroups = emptySet(),
+            favorites = emptySet(),
+        )
+        assertTrue(result.isEmpty())
+    }
+}

@@ -37,6 +37,7 @@ import com.jarvis.iptv.data.settings.ParentalControl
 import com.jarvis.iptv.data.settings.SettingsTransferCodec
 import com.jarvis.iptv.data.settings.UserAgentConfig
 import com.jarvis.iptv.data.subtitles.SubtitleCache
+import com.jarvis.iptv.ui.player.MultiScreenModels
 import com.jarvis.iptv.update.AppUpdater
 import com.jarvis.iptv.update.InstallPermissionRequiredException
 import com.jarvis.iptv.update.UpdateInfo
@@ -980,6 +981,7 @@ class JarvisViewModel(
                         source = SourceState(loading = true),
                         activeListId = null,
                         activeChannel = null,
+                        multiScreenChannel = null,
                         activeSeries = null,
                         activeSeriesEpisodes = emptyList(),
                         resolvedCategories = emptyList(),
@@ -1118,10 +1120,40 @@ class JarvisViewModel(
         _ui.update {
             it.copy(
                 activeChannel = channel,
+                multiScreenChannel = null,
                 activeListId = repo.state.value.currentListId,
             )
         }
         repo.recordWatch(channel)
+    }
+
+    fun startMultiScreen(secondary: Channel) {
+        val primary = _ui.value.activeChannel
+        if (!MultiScreenModels.isValidPair(primary, secondary)) {
+            if (primary == null) {
+                showToast(AppMessages.t("Open a live channel first.", "Deschide mai întâi un canal live."))
+            } else if (primary.kind != ChannelKind.LIVE || secondary.kind != ChannelKind.LIVE) {
+                showToast(
+                    AppMessages.t(
+                        "Multi-screen works only with live channels.",
+                        "Multi-screen funcționează doar cu canale live.",
+                    ),
+                )
+            } else if (primary.id == secondary.id) {
+                showToast(AppMessages.t("Choose a different channel.", "Alege un alt canal."))
+            }
+            return
+        }
+        val primaryChannel = primary ?: return
+        _ui.update { it.copy(multiScreenChannel = secondary) }
+        repo.recordWatch(secondary)
+        JarvisLog.i("UI startMultiScreen primary=${primaryChannel.id} secondary=${secondary.id}")
+    }
+
+    fun stopMultiScreen() {
+        if (_ui.value.multiScreenChannel == null) return
+        JarvisLog.i("UI stopMultiScreen")
+        _ui.update { it.copy(multiScreenChannel = null) }
     }
 
     fun reportPlaybackFailure(channel: Channel, reason: String) {
