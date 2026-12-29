@@ -3785,6 +3785,7 @@ private fun PlayerContent(
             }
             MultiScreenPickerDialog(
                 candidates = multiScreenCandidates,
+                categories = uiState.resolvedCategories,
                 onSelect = { candidate ->
                     multiScreenPickerOpen = false
                     viewModel.startMultiScreen(candidate.toTarget())

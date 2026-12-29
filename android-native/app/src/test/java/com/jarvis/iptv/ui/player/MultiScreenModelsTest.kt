@@ -3,7 +3,10 @@ package com.jarvis.iptv.ui.player
 import com.jarvis.iptv.data.model.ActiveProviderChannels
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.CustomCategory
 import com.jarvis.iptv.data.model.PlaybackTarget
+import com.jarvis.iptv.data.model.ResolvedCategoryEntry
+import com.jarvis.iptv.data.model.ResolvedCustomCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -166,6 +169,61 @@ class MultiScreenModelsTest {
         assertEquals(listOf("Alpha", "Beta"), groups.map { it.providerName })
         assertEquals(listOf("list-a|fav", "list-a|a"), groups[0].candidates.map { it.key })
         assertEquals(listOf("list-b|b-fav", "list-b|same"), groups[1].candidates.map { it.key })
+    }
+
+    @Test
+    fun pickerGroupsIncludeSpecialListsFavoritesAndProviders() {
+        val candidateA = channel("a", name = "A")
+        val candidateFav = channel("fav", name = "Fav")
+        val candidateB = channel("b", name = "B")
+        val candidateB2 = channel("b2", name = "B2")
+        val candidates = listOf(
+            MultiScreenCandidate("list-a", "Alpha", candidateFav, favorite = true),
+            MultiScreenCandidate("list-a", "Alpha", candidateA),
+            MultiScreenCandidate("list-b", "Beta", candidateB, favorite = true),
+            MultiScreenCandidate("list-b", "Beta", candidateB2),
+        )
+        val older = ResolvedCustomCategory(
+            category = CustomCategory(id = "cat-old", name = "Old list", createdAt = 1L),
+            entries = listOf(
+                ResolvedCategoryEntry("list-a", "a", candidateA, "Alpha", providerActive = true),
+                ResolvedCategoryEntry("list-b", "b", candidateB, "Beta", providerActive = true),
+                ResolvedCategoryEntry("list-b", "missing", null, "Beta", providerActive = true),
+            ),
+        )
+        val newer = ResolvedCustomCategory(
+            category = CustomCategory(id = "cat-new", name = "New list", createdAt = 2L),
+            entries = listOf(
+                ResolvedCategoryEntry("list-a", "fav", candidateFav, "Alpha", providerActive = true),
+                ResolvedCategoryEntry("list-b", "b2", candidateB2, "Beta", providerActive = false),
+            ),
+        )
+
+        val groups = MultiScreenModels.pickerGroups(candidates, listOf(older, newer))
+
+        assertEquals(
+            listOf(
+                MultiScreenPickerGroupKind.CATEGORY,
+                MultiScreenPickerGroupKind.CATEGORY,
+                MultiScreenPickerGroupKind.FAVORITES,
+                MultiScreenPickerGroupKind.PROVIDER,
+                MultiScreenPickerGroupKind.PROVIDER,
+            ),
+            groups.map { it.kind },
+        )
+        assertEquals(listOf("New list", "Old list"), groups.take(2).map { it.categoryName })
+        assertEquals(listOf("list-a|fav"), groups[0].candidates.map { it.key })
+        assertEquals(listOf("list-a|a", "list-b|b"), groups[1].candidates.map { it.key })
+        assertEquals(listOf("list-a|fav", "list-b|b"), groups[2].candidates.map { it.key })
+        assertEquals(listOf("Alpha", "Beta"), groups.drop(3).map { it.providerName })
+        assertEquals(
+            listOf("list-a|fav", "list-a|a"),
+            groups[3].candidates.map { it.key },
+        )
+        assertEquals(
+            listOf("list-b|b", "list-b|b2"),
+            groups[4].candidates.map { it.key },
+        )
     }
 
     @Test

@@ -1365,12 +1365,19 @@ class JarvisViewModel(
         listId: String?,
     ): ActiveProviderChannels? {
         val currentId = repo.state.value.currentListId
-        val resolvedId = listId ?: currentId
-        if (resolvedId == null || resolvedId == currentId || resolvedId == state.activeListId) {
+        val resolvedId = listId ?: currentId ?: return null
+        if (resolvedId == currentId || resolvedId == state.activeListId) {
             if (state.source.source == null && state.source.channels.isEmpty()) return null
-            val name = state.source.savedLists.firstOrNull { it.id == currentId }?.name
+            val name = state.source.savedLists
+                .firstOrNull { it.id == resolvedId }
+                ?.name
+                ?.takeIf { it.isNotBlank() }
+                ?: state.activeProviderChannels
+                    .firstOrNull { it.listId == resolvedId }
+                    ?.providerName
+                ?: ""
             return ActiveProviderChannels(
-                listId = currentId,
+                listId = resolvedId,
                 providerName = name,
                 channels = state.source.channels,
                 hiddenChannelIds = state.source.hiddenChannelIds,

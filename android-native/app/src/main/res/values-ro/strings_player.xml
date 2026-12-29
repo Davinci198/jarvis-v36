@@ -110,8 +110,10 @@
     <string name="player_multi_loading">Se încarcă canalul…</string>
     <string name="player_multi_error">Canalul nu a putut fi redat</string>
     <string name="player_multi_picker_title">Ecran multiplu: alege al doilea canal</string>
-    <string name="player_multi_picker_hint">↑↓ selectează · ←→ provider · OK pornește · Înapoi închide</string>
+    <string name="player_multi_picker_hint">↑↓ selectează · ←→ listă/provider · OK pornește · Înapoi închide</string>
     <string name="player_multi_picker_empty">Nu există alte canale live.</string>
+    <string name="player_multi_picker_empty_group">Nu există alte canale live în această listă.</string>
     <string name="player_multi_picker_providers">Provideri activi</string>
+    <string name="player_multi_picker_groups">Liste și provideri</string>
     <string name="player_multi_picker_provider_fallback">Provider %1$d</string>
 </resources>

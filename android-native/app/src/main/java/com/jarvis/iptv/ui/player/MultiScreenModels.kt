@@ -5,6 +5,7 @@ import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.PlaybackTarget
+import com.jarvis.iptv.data.model.ResolvedCustomCategory
 
 enum class MultiScreenLayout {
     SPLIT,
@@ -44,6 +45,20 @@ data class MultiScreenCandidate(
 data class MultiScreenProviderGroup(
     val providerKey: String,
     val providerName: String?,
+    val candidates: List<MultiScreenCandidate>,
+)
+
+enum class MultiScreenPickerGroupKind {
+    CATEGORY,
+    FAVORITES,
+    PROVIDER,
+}
+
+data class MultiScreenPickerGroup(
+    val id: String,
+    val kind: MultiScreenPickerGroupKind,
+    val categoryName: String? = null,
+    val providerName: String? = null,
     val candidates: List<MultiScreenCandidate>,
 )
 
@@ -153,6 +168,53 @@ object MultiScreenModels {
                 candidates = items,
             )
         }
+    }
+
+    private const val PICKER_CATEGORY_PREFIX = "__multi_category__:"
+    private const val PICKER_PROVIDER_PREFIX = "__multi_provider__:"
+    const val PICKER_FAVORITES = "__multi_favorites__"
+
+    /**
+     * Filter chips for the multi-screen picker: custom categories ("special lists",
+     * newest first), Favorites across all cached providers, then provider groups.
+     * Category entries only keep channels present in [candidates], so hidden,
+     * inactive, non-live and current-channel entries are already filtered out.
+     */
+    fun pickerGroups(
+        candidates: List<MultiScreenCandidate>,
+        categories: List<ResolvedCustomCategory>,
+    ): List<MultiScreenPickerGroup> {
+        val result = mutableListOf<MultiScreenPickerGroup>()
+        for (category in categories.sortedByDescending { it.category.createdAt }) {
+            val categoryKeys = category.entries.asSequence()
+                .filter { it.providerActive }
+                .filter { entry ->
+                    val channel = entry.channel
+                    channel != null && channel.kind == ChannelKind.LIVE && !channel.isArchivePlayback
+                }
+                .map { entry -> "${entry.listId}|${entry.channel?.id ?: entry.channelId}" }
+                .toSet()
+            result += MultiScreenPickerGroup(
+                id = PICKER_CATEGORY_PREFIX + category.id,
+                kind = MultiScreenPickerGroupKind.CATEGORY,
+                categoryName = category.name,
+                candidates = candidates.filter { it.key in categoryKeys },
+            )
+        }
+        result += MultiScreenPickerGroup(
+            id = PICKER_FAVORITES,
+            kind = MultiScreenPickerGroupKind.FAVORITES,
+            candidates = candidates.filter { it.favorite },
+        )
+        for (provider in groupCandidatesByProvider(candidates)) {
+            result += MultiScreenPickerGroup(
+                id = PICKER_PROVIDER_PREFIX + provider.providerKey,
+                kind = MultiScreenPickerGroupKind.PROVIDER,
+                providerName = provider.providerName,
+                candidates = provider.candidates,
+            )
+        }
+        return result
     }
 
     /** Live visible channels of a provider in provider order, used for multi-screen zapping. */
