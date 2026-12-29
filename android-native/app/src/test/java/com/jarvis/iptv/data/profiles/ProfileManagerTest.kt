@@ -56,7 +56,7 @@ class ProfileManagerTest {
         assertTrue(manager.addProfile("kids").isFailure)
         assertTrue(manager.renameProfile(first.id, "Default").isFailure)
         assertTrue(manager.renameProfile("missing", "Name").isFailure)
-        for (index in 1 until ProfileManager.MAX_PROFILES) {
+        for (index in 2 until ProfileManager.MAX_PROFILES) {
             manager.addProfile("Profile $index").getOrThrow()
         }
         assertEquals(ProfileManager.MAX_PROFILES, manager.profiles().size)
