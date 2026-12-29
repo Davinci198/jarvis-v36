@@ -509,4 +509,19 @@
     <string name="im_profiles_save">Salvează</string>
     <string name="im_profiles_cancel">Anulează</string>
     <string name="im_profiles_default_name">Implicit</string>
+    <string name="im_phone_remote_title">Telecomandă telefon &amp; setări LAN</string>
+    <string name="im_phone_remote_hint">Controlează acest TV din browserul telefonului prin Wi-Fi. Pagina transferă și setările ca fișier JSON între dispozitivele din aceeași rețea.</string>
+    <string name="im_phone_remote_start">Pornește telecomanda telefonului</string>
+    <string name="im_phone_remote_show">Arată codul QR</string>
+    <string name="im_phone_remote_stop">Oprește telecomanda telefonului</string>
+    <string name="im_phone_remote_active">Telecomanda este activă în rețeaua locală</string>
+    <string name="im_phone_remote_starting">Se pornește telecomanda…</string>
+    <string name="im_phone_remote_dialog_title">Telecomandă telefon &amp; setări LAN</string>
+    <string name="im_phone_remote_dialog_desc">Scanează codul QR cu telefonul sau deschide adresa în browserul telefonului. Ține aplicația TV deschisă cât folosești telecomanda. Pagina permite și descărcarea setărilor TV sau încărcarea unui fișier JSON de setări de pe telefon.</string>
+    <string name="im_phone_remote_url_hint">Sau deschide această adresă pe telefon:</string>
+    <string name="im_phone_remote_qr_desc">Cod QR pentru telecomanda telefonului</string>
+    <string name="im_phone_remote_expires">Sesiunea expiră după 60 de minute sau când este oprită.</string>
+    <string name="im_phone_remote_close">Închide</string>
+    <string name="im_phone_remote_retry">Reîncearcă</string>
+    <string name="im_phone_remote_start_failed">Telecomanda nu a putut porni. Conectează TV-ul la Wi-Fi/LAN și încearcă din nou.</string>
 </resources>

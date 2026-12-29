@@ -81,17 +81,75 @@ internal fun ImRemoteSettingsPane(
 ) {
     val settings = ui.settings
     var editingKey by remember { mutableStateOf<RemoteKey?>(null) }
+    var showPhoneRemote by remember { mutableStateOf(false) }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(18.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
         item(key = "remote_header") {
             PaneHeader(
                 title = stringResource(R.string.im_settings_remote),
                 subtitle = stringResource(R.string.im_remote_hint),
             )
+        }
+        item(key = "remote_phone") {
+            PaneCard {
+                Text(
+                    text = stringResource(R.string.im_phone_remote_title),
+                    color = ImColors.Text,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = stringResource(R.string.im_phone_remote_hint),
+                    color = ImColors.TextDim,
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+                if (ui.phoneRemote != null) {
+                    Text(
+                        text = stringResource(R.string.im_phone_remote_active),
+                        color = ImColors.Accent,
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                ImNativeButton(
+                    label = stringResource(
+                        if (ui.phoneRemote != null) {
+                            R.string.im_phone_remote_show
+                        } else {
+                            R.string.im_phone_remote_start
+                        },
+                    ),
+                    onClick = {
+                        showPhoneRemote = true
+                        if (ui.phoneRemote == null && !ui.phoneRemoteStarting) {
+                            viewModel.startPhoneRemote()
+                        }
+                    },
+                    enabled = !ui.phoneRemoteStarting,
+                    primary = ui.phoneRemote == null,
+                    height = 42.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (ui.phoneRemote != null) {
+                    ImNativeButton(
+                        label = stringResource(R.string.im_phone_remote_stop),
+                        onClick = { viewModel.stopPhoneRemote() },
+                        height = 40.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
         }
         item(key = "remote_reset") {
             PaneCard {
@@ -118,6 +176,16 @@ internal fun ImRemoteSettingsPane(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+        }
+    }
+
+    if (showPhoneRemote) {
+        ImPhoneRemoteDialog(
+            ui = ui,
+            onStart = { viewModel.startPhoneRemote() },
+            onStop = { viewModel.stopPhoneRemote() },
+            onDismiss = { showPhoneRemote = false },
+        )
     }
 
     editingKey?.let { key ->

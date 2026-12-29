@@ -20,6 +20,8 @@ import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.profiles.ProfileManager
 import com.jarvis.iptv.data.remote.PhoneListPayload
+import com.jarvis.iptv.data.remote.PhoneRemoteAction
+import com.jarvis.iptv.data.remote.PhoneRemoteServer
 import com.jarvis.iptv.data.remote.StalkerUtils
 import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.data.repository.SourceRepository
@@ -31,6 +33,7 @@ import com.jarvis.iptv.data.settings.EpgShift
 import com.jarvis.iptv.data.omdb.OmdbMetadata
 import com.jarvis.iptv.data.omdb.OmdbRepository
 import com.jarvis.iptv.data.settings.ParentalControl
+import com.jarvis.iptv.data.settings.SettingsTransferCodec
 import com.jarvis.iptv.data.settings.UserAgentConfig
 import com.jarvis.iptv.data.subtitles.SubtitleCache
 import com.jarvis.iptv.update.AppUpdater
@@ -86,6 +89,10 @@ class JarvisViewModel(
     private val providerSwitchMutex = Mutex()
     private val profileSwitchMutex = Mutex()
     private var downloadedUpdate: Pair<Int, File>? = null
+    private var phoneRemoteServer: PhoneRemoteServer? = null
+    private var phoneRemoteGeneration = 0
+    @Volatile
+    private var phoneRemoteHandler: ((PhoneRemoteAction) -> Unit)? = null
     private val touchedBeforeHydration = mutableSetOf<DraftField>()
     @Volatile
     private var lastRepoState: SourceState = SourceState()
@@ -948,6 +955,86 @@ class JarvisViewModel(
                 JarvisLog.i("UI profile switched id=${manager.activeProfileId()}")
             }
         }
+    }
+
+    fun setPhoneRemoteHandler(handler: ((PhoneRemoteAction) -> Unit)?) {
+        phoneRemoteHandler = handler
+    }
+
+    fun startPhoneRemote() {
+        if (phoneRemoteServer != null || _ui.value.phoneRemoteStarting) return
+        phoneRemoteGeneration += 1
+        val generation = phoneRemoteGeneration
+        _ui.update { it.copy(phoneRemoteStarting = true) }
+        viewModelScope.launch {
+            val server = PhoneRemoteServer(
+                settingsExport = { exportSettingsForLan() },
+                onImportSettings = { raw ->
+                    importSettingsFromLan(raw).exceptionOrNull()?.message
+                },
+                onAction = { action ->
+                    phoneRemoteHandler?.invoke(action)
+                },
+            )
+            val session = withContext(Dispatchers.IO) { server.start() }
+            if (generation != phoneRemoteGeneration) {
+                server.stop()
+                return@launch
+            }
+            if (session == null) {
+                _ui.update { it.copy(phoneRemoteStarting = false, phoneRemote = null) }
+                showToast(
+                    AppMessages.t(
+                        "No Wi-Fi/LAN address found. Connect the TV to the same network as the phone and try again.",
+                        "Nu a fost găsită o adresă Wi-Fi/LAN. Conectează TV-ul la aceeași rețea ca telefonul și încearcă din nou.",
+                    ),
+                )
+            } else {
+                phoneRemoteServer = server
+                _ui.update { it.copy(phoneRemoteStarting = false, phoneRemote = session) }
+                JarvisLog.i("UI phone remote started port=${session.port}")
+            }
+        }
+    }
+
+    fun stopPhoneRemote() {
+        phoneRemoteGeneration += 1
+        val server = phoneRemoteServer
+        phoneRemoteServer = null
+        if (server != null) runCatching { server.stop() }
+        val hadSession = _ui.value.phoneRemote != null || _ui.value.phoneRemoteStarting
+        _ui.update { it.copy(phoneRemote = null, phoneRemoteStarting = false) }
+        if (hadSession) JarvisLog.i("UI phone remote stopped")
+    }
+
+    fun exportSettingsForLan(): String = SettingsTransferCodec.export(_ui.value.settings)
+
+    fun importSettingsFromLan(raw: String): Result<Unit> {
+        val imported = SettingsTransferCodec.import(raw)
+        if (imported.isFailure) {
+            return Result.failure(imported.exceptionOrNull() ?: IllegalArgumentException("Invalid settings file"))
+        }
+        val portable = imported.getOrThrow()
+        val current = _ui.value.settings
+        val merged = portable.copy(
+            parentalLockEnabled = current.parentalLockEnabled,
+            parentalPinHash = current.parentalPinHash,
+            reminders = current.reminders,
+            epgChannelMap = current.epgChannelMap,
+            groupSelections = current.groupSelections,
+            lastPlaylistRefreshByList = current.lastPlaylistRefreshByList,
+            lastEpgRefreshBySource = current.lastEpgRefreshBySource,
+            lastPlaylistRefreshAtMs = current.lastPlaylistRefreshAtMs,
+            lastEpgRefreshAtMs = current.lastEpgRefreshAtMs,
+        )
+        updateSettings { merged }
+        showToast(AppMessages.t("Settings received from phone.", "Setări primite de pe telefon."))
+        return Result.success(Unit)
+    }
+
+    override fun onCleared() {
+        stopPhoneRemote()
+        super.onCleared()
     }
 
     fun refreshSavedSubtitlesCount() {

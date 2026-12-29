@@ -59,7 +59,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private object ImPhoneQr {
+internal object ImPhoneQr {
     fun bitmap(text: String, sizePx: Int): ImageBitmap? {
         val matrix = try {
             val hints = mapOf(
