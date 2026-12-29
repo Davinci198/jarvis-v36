@@ -9,6 +9,8 @@ import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.repository.SourceState
 import com.jarvis.iptv.data.settings.AppSettings
 import com.jarvis.iptv.data.omdb.OmdbConnectResult
+import com.jarvis.iptv.data.profiles.AppProfile
+import com.jarvis.iptv.data.profiles.ProfileManager
 import com.jarvis.iptv.update.UpdateInfo
 
 data class DraftState(
@@ -61,4 +63,6 @@ data class JarvisUiState(
     val refreshingEpg: Boolean = false,
     val backupBusy: Boolean = false,
     val savedSubtitlesCount: Int = 0,
+    val profiles: List<AppProfile> = emptyList(),
+    val activeProfileId: String = ProfileManager.DEFAULT_PROFILE_ID,
 )

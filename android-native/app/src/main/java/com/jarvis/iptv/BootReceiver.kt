@@ -3,8 +3,10 @@ package com.jarvis.iptv
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.jarvis.iptv.data.profiles.ProfileManager
 import com.jarvis.iptv.data.settings.BootAutostart
 import com.jarvis.iptv.data.settings.SharedPrefsAppSettingsStore
+import com.jarvis.iptv.data.storage.SharedPrefsKeyValueStore
 import com.jarvis.iptv.util.JarvisLog
 
 /** Starts MainActivity after boot when the user enabled "Start on boot" in Settings. */
@@ -13,7 +15,8 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent.action
         if (!BootAutostart.handlesAction(action)) return
         val enabled = runCatching {
-            SharedPrefsAppSettingsStore(context).load().autoStartOnBoot
+            val profiles = ProfileManager(SharedPrefsKeyValueStore(context))
+            SharedPrefsAppSettingsStore(context) { profiles.storageScope() }.load().autoStartOnBoot
         }.getOrDefault(false)
         if (!BootAutostart.shouldLaunch(action, enabled)) {
             JarvisLog.i("BOOT autostart skipped action=$action enabled=$enabled")

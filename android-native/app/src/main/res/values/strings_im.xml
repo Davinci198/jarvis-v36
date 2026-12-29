@@ -497,4 +497,16 @@
     <string name="im_epg_mapping_save">Save</string>
     <string name="im_epg_mapping_cancel">Cancel</string>
     <string name="im_epg_refresh">Refresh EPG</string>
+    <string name="im_settings_profiles">Profiles</string>
+    <string name="im_profiles_hint">Each profile keeps its own settings, favorites, history, parental PIN, reminders and custom categories. Playlists and providers are shared on this device.</string>
+    <string name="im_profiles_active">Active profile</string>
+    <string name="im_profiles_add">Add profile</string>
+    <string name="im_profiles_rename">Rename active profile</string>
+    <string name="im_profiles_delete">Delete active profile</string>
+    <string name="im_profiles_delete_confirm_title">Delete profile?</string>
+    <string name="im_profiles_delete_confirm_desc">The profile “%1$s” will be removed from this device. Shared playlists and providers stay available.</string>
+    <string name="im_profiles_name_hint">Profile name (max. 32 characters)</string>
+    <string name="im_profiles_save">Save</string>
+    <string name="im_profiles_cancel">Cancel</string>
+    <string name="im_profiles_default_name">Default</string>
 </resources>
