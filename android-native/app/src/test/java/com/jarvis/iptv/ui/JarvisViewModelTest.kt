@@ -1164,7 +1164,7 @@ class JarvisViewModelTest {
 
         assertEquals("list-a", repo.state.value.currentListId)
         assertEquals("list-a", vm.ui.value.activeListId)
-        assertEquals("list-a", vm.ui.value.activeChannel?.id)
+        assertEquals("a-1", vm.ui.value.activeChannel?.id)
         assertEquals("list-b", vm.ui.value.multiScreenTarget?.listId)
         assertEquals("b-1", vm.ui.value.multiScreenTarget?.channel?.id)
         assertEquals(listOf("list-a"), repo.state.value.history.map { it.listId })
