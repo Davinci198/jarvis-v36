@@ -2,6 +2,7 @@ package com.jarvis.iptv.data.remote
 
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.Socket
 import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -249,6 +250,63 @@ class PhoneRemoteServerTest {
             assertTrue(page.contains("settings/export"))
             assertTrue(page.contains("settings/import"))
             assertTrue(!page.contains("<details open"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun truncatedTextBodyIsIgnored() {
+        val received = AtomicReference<String?>(null)
+        val server = PhoneRemoteServer(
+            bindAddress = InetAddress.getByName("127.0.0.1"),
+            fixedToken = "trunc-token",
+            onAction = { },
+            onText = { received.set(it) },
+        )
+        val session = server.start()
+        try {
+            assertNotNull(session)
+            val body = "partial"
+            val partial = body.substring(0, body.length - 2)
+            val raw = "POST /r/trunc-token/text HTTP/1.1\r\n" +
+                "Host: 127.0.0.1\r\n" +
+                "Content-Type: text/plain\r\n" +
+                "Content-Length: ${body.length}\r\n" +
+                "Connection: close\r\n\r\n" +
+                partial
+            Socket("127.0.0.1", session!!.port).use { socket ->
+                socket.soTimeout = 3_000
+                socket.getOutputStream().write(raw.toByteArray(Charsets.UTF_8))
+                socket.getOutputStream().flush()
+                socket.shutdownOutput()
+                runCatching { socket.getInputStream().readBytes() }
+            }
+            assertNull(received.get())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun textFailureReturnsServerError() {
+        val server = PhoneRemoteServer(
+            bindAddress = InetAddress.getByName("127.0.0.1"),
+            fixedToken = "boom-token",
+            onAction = { },
+            onText = { throw IllegalStateException("boom") },
+        )
+        val session = server.start()
+        try {
+            assertNotNull(session)
+            val (code, body) = request(
+                "POST",
+                session!!.url + "/text",
+                body = "hello",
+                contentType = "text/plain",
+            )
+            assertEquals(500, code)
+            assertTrue(body.isNotBlank())
         } finally {
             server.stop()
         }
