@@ -180,8 +180,15 @@ class PhoneRemoteServer(
                     AppMessages.t("Text is too long.", "Textul este prea lung."),
                 )
                 else -> {
-                    onText(text)
-                    respondText(client, 200, "ok")
+                    if (runCatching { onText(text) }.isSuccess) {
+                        respondText(client, 200, "ok")
+                    } else {
+                        respondText(
+                            client,
+                            500,
+                            AppMessages.t("Text could not be sent.", "Textul nu a putut fi trimis."),
+                        )
+                    }
                 }
             }
             return
@@ -247,6 +254,7 @@ class PhoneRemoteServer(
             if (count <= 0) break
             read += count
         }
+        if (read != contentLength) return null
         val body = bodyBytes.copyOf(read).toString(Charsets.UTF_8)
         return HttpRequest(method, target, body)
     }
@@ -298,6 +306,7 @@ class PhoneRemoteServer(
             400 -> "Bad Request"
             404 -> "Not Found"
             405 -> "Method Not Allowed"
+            500 -> "Internal Server Error"
             else -> "Error"
         }
         val head = buildString {
