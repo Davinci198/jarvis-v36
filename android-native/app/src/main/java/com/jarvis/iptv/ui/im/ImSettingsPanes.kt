@@ -1706,7 +1706,9 @@ internal fun ImDiagnosticsPane(
     var probeResult by remember { mutableStateOf<NetworkProbeResult?>(null) }
     val logLines = remember(logTick) { JarvisLog.dump().lineSequence().count { it.isNotBlank() } }
     val codecReport = remember { AndroidCodecDiagnostics.query(context) }
-    val networkSummary = remember(context) { AndroidNetworkDiagnostics.connectionSummary(context) }
+    var networkSummary by remember(context) {
+        mutableStateOf(AndroidNetworkDiagnostics.connectionSummary(context))
+    }
     LaunchedEffect(codecReport) {
         JarvisLog.i(codecReport.logLine())
     }
@@ -1911,6 +1913,7 @@ internal fun ImDiagnosticsPane(
                                     )
                                 }
                                 probeResult = result
+                                networkSummary = AndroidNetworkDiagnostics.connectionSummary(context)
                                 probing = false
                                 JarvisLog.i("DIAG ${NetworkDiagnostics.exportLine(result)}")
                             }
@@ -1921,7 +1924,16 @@ internal fun ImDiagnosticsPane(
                 )
                 probeResult?.let { result ->
                     Text(
-                        text = NetworkDiagnostics.describe(result),
+                        text = if (result.reason == NetworkProbeReason.OK) {
+                            stringResource(
+                                R.string.im_diag_net_result_ok,
+                                result.target,
+                                result.dnsMs ?: 0L,
+                                result.connectMs ?: 0L,
+                            )
+                        } else {
+                            result.target
+                        },
                         color = ImColors.Text,
                         fontFamily = FontFamily.SansSerif,
                         fontSize = 12.sp,

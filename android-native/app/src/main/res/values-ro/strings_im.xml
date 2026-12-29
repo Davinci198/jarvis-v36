@@ -304,6 +304,7 @@
     <string name="im_diag_network_test">Testează rețeaua</string>
     <string name="im_diag_network_testing">Se testează rețeaua…</string>
     <string name="im_diag_net_ok">Accesibilă</string>
+    <string name="im_diag_net_result_ok">%1$s · DNS %2$d ms · TCP %3$d ms</string>
     <string name="im_diag_net_dns">Rezolvarea DNS a eșuat</string>
     <string name="im_diag_net_timeout">Conexiunea a expirat</string>
     <string name="im_diag_net_unreachable">Rețea inaccesibilă</string>
@@ -541,6 +542,7 @@
     <string name="im_profiles_remove_pin_title">Elimină PIN-ul profilului</string>
     <string name="im_profiles_remove_pin_hint">Introdu PIN-ul actual pentru „%1$s” pentru a elimina protecția.</string>
     <string name="im_profiles_remove_pin_confirm">Elimină PIN</string>
+    <string name="im_profiles_locked_title">Profil blocat</string>
     <string name="im_profiles_pin_title">PIN profil</string>
     <string name="im_profiles_pin_enter_hint">Introdu PIN-ul din 4 cifre pentru „%1$s”.</string>
     <string name="im_profiles_pin_continue">Deblochează</string>

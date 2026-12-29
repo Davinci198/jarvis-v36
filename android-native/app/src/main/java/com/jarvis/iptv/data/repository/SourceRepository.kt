@@ -1553,7 +1553,11 @@ class SourceRepository(
      * When a channel lives in another list, that provider is activated/selected so it
      * can be played.
      */
-    suspend fun findChannel(channelId: String, listId: String? = null): ResolvedChannel? {
+    suspend fun findChannel(
+        channelId: String,
+        listId: String? = null,
+        reject: (Channel) -> Boolean = { false },
+    ): ResolvedChannel? {
         val wanted = channelId.trim()
         if (wanted.isEmpty()) return null
         val state = _state.value
@@ -1567,6 +1571,7 @@ class SourceRepository(
             val loaded = loadListForSwitchSafe(preferred)
             val found = loaded?.channels?.firstOrNull { it.id == wanted }
             if (found != null) {
+                if (reject(found)) return ResolvedChannel(preferred.id, found)
                 val switched = switchToProviderForChannel(preferred.id)
                 if (switched.isSuccess) return ResolvedChannel(preferred.id, found)
             }
@@ -1582,6 +1587,7 @@ class SourceRepository(
             val channels = listStoredCache[list.id]?.takeIf { it.channels.isNotEmpty() }?.channels
                 ?: loadListForSwitchSafe(list)?.channels
             val found = channels?.firstOrNull { it.id == wanted } ?: continue
+            if (reject(found)) return ResolvedChannel(list.id, found)
             val switched = switchToProviderForChannel(list.id)
             if (switched.isSuccess) return ResolvedChannel(list.id, found)
         }

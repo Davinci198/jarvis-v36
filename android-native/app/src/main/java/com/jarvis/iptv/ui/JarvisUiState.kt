@@ -73,6 +73,7 @@ data class JarvisUiState(
     val savedSubtitlesCount: Int = 0,
     val profiles: List<AppProfile> = emptyList(),
     val activeProfileId: String = ProfileManager.DEFAULT_PROFILE_ID,
+    val profileLocked: Boolean = false,
     val phoneRemote: PhoneRemoteSession? = null,
     val phoneRemoteStarting: Boolean = false,
     val lastPlaybackError: PlaybackFailure? = null,

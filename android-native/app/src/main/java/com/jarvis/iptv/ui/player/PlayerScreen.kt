@@ -28,6 +28,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -318,7 +319,9 @@ fun PlayerScreen(
             throw cancelled
         } catch (error: Exception) {
             JarvisLog.e("PLAYER resolve failed id=${channel.id}", error)
-            StreamState.Error(error.message ?: streamUnavailableFallback)
+            val message = error.message ?: streamUnavailableFallback
+            viewModel.reportPlaybackFailure(channel, message)
+            StreamState.Error(message)
         }
     }
 
@@ -724,6 +727,19 @@ private fun PlayerContent(
     val playFocus = remember { FocusRequester() }
     val rootFocus = remember { FocusRequester() }
     val activity = remember(context) { context.findActivity() }
+    DisposableEffect(activity) {
+        val window = activity?.window
+        val originalBrightness = window?.attributes?.screenBrightness
+        onDispose {
+            if (window != null && originalBrightness != null) {
+                runCatching {
+                    val params = window.attributes
+                    params.screenBrightness = originalBrightness
+                    window.attributes = params
+                }
+            }
+        }
+    }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
@@ -4708,20 +4724,12 @@ private fun ExternalSubtitleOverlay(
             .padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = position.overlayBottomPaddingDp.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Text(
-            text = text,
-            color = Color(textColor.argb),
-            fontFamily = FontFamily.SansSerif,
+        val textStyle = TextStyle(
             fontSize = fontSize.sp,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
-            style = TextStyle(
-                shadow = if (outline) {
-                    Shadow(color = Color.Black, offset = Offset(0f, 2f), blurRadius = 4f)
-                } else {
-                    null
-                },
-            ),
+        )
+        Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(6.dp))
                 .then(
@@ -4732,7 +4740,36 @@ private fun ExternalSubtitleOverlay(
                     },
                 )
                 .padding(horizontal = 10.dp, vertical = 4.dp),
-        )
+            contentAlignment = Alignment.Center,
+        ) {
+            if (outline) {
+                val outlineOffsets = listOf(
+                    -1.5f to 0f,
+                    1.5f to 0f,
+                    0f to -1.5f,
+                    0f to 1.5f,
+                    -1.5f to -1.5f,
+                    1.5f to -1.5f,
+                    -1.5f to 1.5f,
+                    1.5f to 1.5f,
+                )
+                outlineOffsets.forEach { (dx, dy) ->
+                    Text(
+                        text = text,
+                        color = Color.Black,
+                        fontFamily = FontFamily.SansSerif,
+                        style = textStyle,
+                        modifier = Modifier.offset(dx.dp, dy.dp),
+                    )
+                }
+            }
+            Text(
+                text = text,
+                color = Color(textColor.argb),
+                fontFamily = FontFamily.SansSerif,
+                style = textStyle,
+            )
+        }
     }
 }
 

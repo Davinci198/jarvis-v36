@@ -34,6 +34,7 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelRef
 import com.jarvis.iptv.data.model.PlaybackTarget
 import com.jarvis.iptv.data.model.ResolvedCategoryEntry
+import com.jarvis.iptv.data.profiles.ProfileManager
 import com.jarvis.iptv.data.settings.ParentalControl
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.channels.ChannelFilters
@@ -59,6 +60,19 @@ private data class CategoryNameRequest(
 @Composable
 fun ImApp(viewModel: JarvisViewModel) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
+    if (ui.profileLocked) {
+        val lockedProfile = ui.profiles.firstOrNull { it.id == ui.activeProfileId }
+        val lockedName = if (lockedProfile == null ||
+            (lockedProfile.id == ProfileManager.DEFAULT_PROFILE_ID &&
+                lockedProfile.name == ProfileManager.DEFAULT_PROFILE_NAME)
+        ) {
+            stringResource(R.string.im_profiles_default_name)
+        } else {
+            lockedProfile.name
+        }
+        ImProfileLockScreen(profileName = lockedName, onUnlock = viewModel::unlockActiveProfile)
+        return
+    }
     val scope = rememberCoroutineScope()
     var routeName by rememberSaveable { mutableStateOf(ImRoute.LIVE.name) }
     val route = ImRoute.entries.firstOrNull { it.name == routeName } ?: ImRoute.LIVE

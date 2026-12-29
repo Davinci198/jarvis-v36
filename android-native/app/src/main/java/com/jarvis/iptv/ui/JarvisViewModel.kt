@@ -107,6 +107,7 @@ class JarvisViewModel(
         JarvisLog.i("UI ViewModel init")
         val initialSettings = settingsStore?.load() ?: AppSettings()
         UserAgentConfig.update(initialSettings.userAgent)
+        val activeLocked = profiles?.activeProfile()?.pinHash != null
         _ui.update {
             it.copy(
                 settings = initialSettings,
@@ -114,6 +115,7 @@ class JarvisViewModel(
                 savedSubtitlesCount = subtitleCache?.list()?.size ?: 0,
                 profiles = profiles?.profiles().orEmpty(),
                 activeProfileId = profiles?.activeProfileId() ?: ProfileManager.DEFAULT_PROFILE_ID,
+                profileLocked = activeLocked,
             )
         }
         viewModelScope.launch {
@@ -879,6 +881,21 @@ class JarvisViewModel(
     fun verifyProfilePin(profileId: String, pin: String): Boolean =
         profiles?.verifyPin(profileId, pin) == true
 
+    /** Unlocks the protected profile active at app startup; keeps pending deep links until unlocked. */
+    fun unlockActiveProfile(pin: String): Boolean {
+        val manager = profiles
+        if (manager == null) {
+            _ui.update { it.copy(profileLocked = false) }
+            return true
+        }
+        val active = manager.activeProfileId()
+        if (!manager.verifyPin(active, pin)) return false
+        _ui.update { it.copy(profileLocked = false) }
+        JarvisLog.i("UI profile unlocked id=$active")
+        tryProcessPendingChannelOpen()
+        return true
+    }
+
     /** Switches profiles only after verifying the target profile PIN when one is set. */
     fun switchProfileWithPin(profileId: String, pin: String): Boolean {
         val manager = profiles ?: return false
@@ -978,6 +995,8 @@ class JarvisViewModel(
                         settings = loadedSettings,
                         profiles = manager.profiles(),
                         activeProfileId = manager.activeProfileId(),
+                        profileLocked = false,
+                        lastPlaybackError = null,
                         source = SourceState(loading = true),
                         activeListId = null,
                         activeChannel = null,
@@ -1113,6 +1132,10 @@ class JarvisViewModel(
     }
 
     fun playChannel(channel: Channel) {
+        if (_ui.value.profileLocked) {
+            JarvisLog.w("UI playChannel blocked: profile locked")
+            return
+        }
         JarvisLog.i(
             "UI playChannel id=${channel.id} kind=${channel.kind} name=${channel.name.take(80)} " +
                 "stalking=${channel.stalker} hasUrl=${channel.url.isNotBlank()} hasCmd=${!channel.cmd.isNullOrBlank()}"
@@ -1128,6 +1151,7 @@ class JarvisViewModel(
     }
 
     fun startMultiScreen(secondary: Channel) {
+        if (_ui.value.profileLocked) return
         val primary = _ui.value.activeChannel
         if (!MultiScreenModels.isValidPair(primary, secondary)) {
             if (primary == null) {
@@ -1200,7 +1224,7 @@ class JarvisViewModel(
     }
 
     private fun tryProcessPendingChannelOpen() {
-        if (!_ui.value.source.hydrated) return
+        if (!_ui.value.source.hydrated || _ui.value.profileLocked) return
         val request = pendingChannelOpen ?: return
         if (channelOpenInFlight) return
         pendingChannelOpen = null
@@ -1208,9 +1232,11 @@ class JarvisViewModel(
         viewModelScope.launch {
             try {
                 channelOpenMutex.withLock {
-                    val resolved = repo.findChannel(request.channelId, request.listId)
+                    val settings = _ui.value.settings
+                    val resolved = repo.findChannel(request.channelId, request.listId) { channel ->
+                        settings.parentalLockEnabled && ParentalControl.isAdultChannel(channel)
+                    }
                     if (resolved != null) {
-                        val settings = _ui.value.settings
                         if (settings.parentalLockEnabled && ParentalControl.isAdultChannel(resolved.channel)) {
                             JarvisLog.w("UI openChannel blocked by parental lock id=${resolved.channel.id}")
                             showToast(
@@ -1236,7 +1262,7 @@ class JarvisViewModel(
                 }
             } finally {
                 channelOpenInFlight = false
-                if (pendingChannelOpen != null && _ui.value.source.hydrated) {
+                if (pendingChannelOpen != null && _ui.value.source.hydrated && !_ui.value.profileLocked) {
                     tryProcessPendingChannelOpen()
                 }
             }
