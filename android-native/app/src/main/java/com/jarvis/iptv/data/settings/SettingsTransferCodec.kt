@@ -80,6 +80,10 @@ object SettingsTransferCodec {
         lastEpgRefreshAtMs = 0L,
         parentalLockEnabled = false,
         parentalPinHash = null,
+        subtitleTextColor = SubtitleStyleSettings.normalizeColorKey(settings.subtitleTextColor),
+        subtitleOutline = settings.subtitleOutline,
+        subtitleBackground = settings.subtitleBackground,
+        subtitleVerticalPosition = SubtitleStyleSettings.normalizePositionKey(settings.subtitleVerticalPosition),
     )
 
     private fun sanitizeImported(settings: AppSettings, nowMs: Long): AppSettings {
@@ -94,6 +98,10 @@ object SettingsTransferCodec {
             seriesGroup = settings.seriesGroup.take(MAX_GROUP_CHARS),
             subtitleLanguage = language,
             subtitleScalePercent = settings.subtitleScalePercent.coerceIn(-100, 200),
+            subtitleTextColor = SubtitleStyleSettings.normalizeColorKey(settings.subtitleTextColor),
+            subtitleOutline = settings.subtitleOutline,
+            subtitleBackground = settings.subtitleBackground,
+            subtitleVerticalPosition = SubtitleStyleSettings.normalizePositionKey(settings.subtitleVerticalPosition),
             seekBackStepMs = PlayerSeekSteps.normalize(settings.seekBackStepMs),
             seekForwardStepMs = PlayerSeekSteps.normalize(settings.seekForwardStepMs),
             recentChannelsLimit = RecentChannels.normalize(settings.recentChannelsLimit),

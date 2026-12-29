@@ -61,6 +61,10 @@ data class AppSettings(
     val subtitlesEnabled: Boolean = true,
     val subtitleLanguage: String = "ro",
     val subtitleScalePercent: Int = 0,
+    val subtitleTextColor: String = SubtitleStyleSettings.DEFAULT_TEXT_COLOR_KEY,
+    val subtitleOutline: Boolean = SubtitleStyleSettings.DEFAULT_OUTLINE,
+    val subtitleBackground: Boolean = SubtitleStyleSettings.DEFAULT_BACKGROUND,
+    val subtitleVerticalPosition: String = SubtitleStyleSettings.DEFAULT_POSITION_KEY,
     val preferDolbyAudio: Boolean = true,
     val seekBackStepMs: Int = PlayerSeekSteps.DEFAULT_MS,
     val seekForwardStepMs: Int = PlayerSeekSteps.DEFAULT_MS,
@@ -92,6 +96,12 @@ data class AppSettings(
 ) {
     val videoAspect: VideoAspect
         get() = VideoAspect.fromKey(aspectMode)
+
+    val subtitleColor: SubtitleColor
+        get() = SubtitleStyleSettings.color(subtitleTextColor)
+
+    val subtitlePosition: SubtitlePosition
+        get() = SubtitleStyleSettings.position(subtitleVerticalPosition)
 
     fun withReminder(reminder: EpgReminder): AppSettings {
         val existing = reminders.firstOrNull { it.id == reminder.id }

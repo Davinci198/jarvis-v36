@@ -111,4 +111,62 @@ class SettingsTransferCodecTest {
         )
         assertTrue(SettingsTransferCodec.import("x".repeat(SettingsTransferCodec.MAX_BYTES + 1)).isFailure)
     }
+
+    @Test
+    fun subtitleStyleFieldsRoundTripAndNormalize() {
+        val settings = AppSettings(
+            subtitleTextColor = "YELLOW",
+            subtitleOutline = false,
+            subtitleBackground = false,
+            subtitleVerticalPosition = "High",
+        )
+        val imported = SettingsTransferCodec.import(SettingsTransferCodec.export(settings)).getOrThrow()
+        assertEquals("yellow", imported.subtitleTextColor)
+        assertFalse(imported.subtitleOutline)
+        assertFalse(imported.subtitleBackground)
+        assertEquals("high", imported.subtitleVerticalPosition)
+    }
+
+    @Test
+    fun importSanitizesInvalidSubtitleStyleValuesToDefaults() {
+        val raw = """
+            {
+              "format": "jarvis-settings",
+              "version": 1,
+              "settings": {
+                "subtitleTextColor": "neon",
+                "subtitleOutline": false,
+                "subtitleBackground": false,
+                "subtitleVerticalPosition": "ceiling"
+              }
+            }
+        """.trimIndent()
+        val imported = SettingsTransferCodec.import(raw).getOrThrow()
+        assertEquals("white", imported.subtitleTextColor)
+        assertFalse(imported.subtitleOutline)
+        assertFalse(imported.subtitleBackground)
+        assertEquals("normal", imported.subtitleVerticalPosition)
+        assertEquals(SubtitleColor.WHITE, imported.subtitleColor)
+        assertEquals(SubtitlePosition.NORMAL, imported.subtitlePosition)
+
+        val exportedWithBadValues = AppSettings(
+            subtitleTextColor = "purple",
+            subtitleVerticalPosition = "midair",
+        )
+        val sanitizedRoundTrip =
+            SettingsTransferCodec.import(SettingsTransferCodec.export(exportedWithBadValues)).getOrThrow()
+        assertEquals("white", sanitizedRoundTrip.subtitleTextColor)
+        assertEquals("normal", sanitizedRoundTrip.subtitleVerticalPosition)
+    }
+
+    @Test
+    fun legacySettingsWithoutSubtitleStyleUseDefaults() {
+        val raw = """{"subtitleScalePercent":120}"""
+        val imported = SettingsTransferCodec.import(raw).getOrThrow()
+        assertEquals(120, imported.subtitleScalePercent)
+        assertEquals("white", imported.subtitleTextColor)
+        assertTrue(imported.subtitleOutline)
+        assertTrue(imported.subtitleBackground)
+        assertEquals("normal", imported.subtitleVerticalPosition)
+    }
 }
