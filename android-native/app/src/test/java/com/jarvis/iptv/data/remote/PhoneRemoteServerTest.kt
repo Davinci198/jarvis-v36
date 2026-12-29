@@ -168,9 +168,105 @@ class PhoneRemoteServerTest {
     }
 
     @Test
+    fun sendsTextToFocusedFieldAndValidatesInput() {
+        val received = AtomicReference<String?>(null)
+        val server = PhoneRemoteServer(
+            bindAddress = InetAddress.getByName("127.0.0.1"),
+            fixedToken = "text-token",
+            onAction = { },
+            onText = { received.set(it) },
+        )
+        val session = server.start()
+        try {
+            assertNotNull(session)
+            val resolved = session!!
+            val payload = "Căutare: http://x/y?a=1&b=2"
+            val (okCode, okBody) = request(
+                "POST",
+                resolved.url + "/text",
+                body = payload,
+                contentType = "text/plain; charset=utf-8",
+            )
+            assertEquals(200, okCode)
+            assertEquals("ok", okBody)
+            assertEquals(payload, received.get())
+            val (emptyCode, _) = request(
+                "POST",
+                resolved.url + "/text",
+                body = "",
+                contentType = "text/plain",
+            )
+            assertEquals(400, emptyCode)
+            val (longCode, _) = request(
+                "POST",
+                resolved.url + "/text",
+                body = "x".repeat(4097),
+                contentType = "text/plain",
+            )
+            assertEquals(400, longCode)
+            val (methodCode, _) = request("GET", resolved.url + "/text")
+            assertEquals(405, methodCode)
+            val (wrongTokenCode, _) = request(
+                "POST",
+                "http://127.0.0.1:${resolved.port}/r/wrong/text",
+                body = "hello",
+                contentType = "text/plain",
+            )
+            assertEquals(404, wrongTokenCode)
+            assertEquals(payload, received.get())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun pageIncludesAllRemoteKeysKeyboardAndCollapsedSettings() {
+        val server = PhoneRemoteServer(
+            bindAddress = InetAddress.getByName("127.0.0.1"),
+            fixedToken = "page-token",
+            onAction = { },
+        )
+        val session = server.start()
+        try {
+            assertNotNull(session)
+            val resolved = session!!
+            val (code, page) = request("GET", resolved.url)
+            assertEquals(200, code)
+            listOf(
+                "home", "guide", "menu", "info", "bookmark",
+                "up", "down", "left", "right", "ok", "back",
+                "rewind", "previous", "play_pause", "next", "forward",
+                "channel_up", "channel_down", "volume_up", "volume_down", "mute",
+                "red", "green", "yellow", "blue", "backspace",
+            ).forEach { action ->
+                assertTrue("missing action $action", page.contains("data-action=\"$action\""))
+            }
+            assertTrue(page.contains("id=\"remote-text\""))
+            assertTrue(page.contains("id=\"remote-send\""))
+            assertTrue(page.contains("id=\"remote-backspace\""))
+            assertTrue(page.contains("autocapitalize=\"none\""))
+            assertTrue(page.contains("<details"))
+            assertTrue(page.contains("settings/export"))
+            assertTrue(page.contains("settings/import"))
+            assertTrue(!page.contains("<details open"))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun parsesKnownWireActionsOnly() {
         assertEquals(PhoneRemoteAction.CHANNEL_UP, PhoneRemoteAction.fromWire("channel_up"))
         assertEquals(PhoneRemoteAction.PLAY_PAUSE, PhoneRemoteAction.fromWire(" play_pause "))
+        assertEquals(PhoneRemoteAction.GUIDE, PhoneRemoteAction.fromWire("guide"))
+        assertEquals(PhoneRemoteAction.PREVIOUS, PhoneRemoteAction.fromWire("previous"))
+        assertEquals(PhoneRemoteAction.NEXT, PhoneRemoteAction.fromWire("next"))
+        assertEquals(PhoneRemoteAction.RED, PhoneRemoteAction.fromWire("red"))
+        assertEquals(PhoneRemoteAction.GREEN, PhoneRemoteAction.fromWire("green"))
+        assertEquals(PhoneRemoteAction.YELLOW, PhoneRemoteAction.fromWire("yellow"))
+        assertEquals(PhoneRemoteAction.BLUE, PhoneRemoteAction.fromWire("blue"))
+        assertEquals(PhoneRemoteAction.BOOKMARK, PhoneRemoteAction.fromWire("bookmark"))
+        assertEquals(PhoneRemoteAction.BACKSPACE, PhoneRemoteAction.fromWire("backspace"))
         assertNull(PhoneRemoteAction.fromWire("power"))
     }
 }
