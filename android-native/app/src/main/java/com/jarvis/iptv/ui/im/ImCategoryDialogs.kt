@@ -394,7 +394,7 @@ internal fun ImCategoryNameDialog(
                     value = name,
                     onValueChange = { if (it.length <= 60) name = it },
                     placeholder = stringResource(R.string.im_category_name_label),
-                    modifier = Modifier.focusRequester(fieldFocus),
+                    focusRequester = fieldFocus,
                 )
                 Text(
                     text = stringResource(R.string.im_category_name_hint),

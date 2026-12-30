@@ -22,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -94,7 +93,7 @@ internal fun ImProfileLockScreen(
                     if (error != null) error = null
                 },
                 placeholder = stringResource(R.string.im_profiles_pin_placeholder),
-                modifier = Modifier.focusRequester(fieldFocus),
+                focusRequester = fieldFocus,
                 isError = error != null,
                 keyboardType = KeyboardType.Number,
                 visualTransformation = PasswordVisualTransformation(),

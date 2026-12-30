@@ -65,6 +65,7 @@ import com.jarvis.iptv.ui.DraftState
 import com.jarvis.iptv.ui.JarvisUiState
 import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.UpdateState
+import com.jarvis.iptv.ui.components.TvTextFieldGate
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
 import com.jarvis.iptv.util.AppLocale
@@ -1211,53 +1212,57 @@ private fun HudTextField(
     isError: Boolean = false,
     onFocusChanged: (Boolean) -> Unit = {},
 ) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier
-            .fillMaxWidth()
-            .onFocusChanged { onFocusChanged(it.isFocused) },
-        singleLine = true,
-        placeholder = {
-            Text(
-                text = placeholder,
-                color = JarvisColors.textMuted,
+    TvTextFieldGate(
+        modifier = modifier,
+        onFocusChanged = onFocusChanged,
+    ) { gate ->
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = gate.fieldModifier,
+            readOnly = gate.gated && !gate.editing,
+            singleLine = true,
+            placeholder = {
+                Text(
+                    text = placeholder,
+                    color = JarvisColors.textMuted,
+                    fontFamily = JarvisFontFamily,
+                    fontSize = 13.sp,
+                )
+            },
+            textStyle = TextStyle(
+                color = JarvisColors.text,
                 fontFamily = JarvisFontFamily,
                 fontSize = 13.sp,
-            )
-        },
-        textStyle = TextStyle(
-            color = JarvisColors.text,
-            fontFamily = JarvisFontFamily,
-            fontSize = 13.sp,
-            letterSpacing = 0.5.sp,
-        ),
-        visualTransformation = visualTransformation,
-        keyboardOptions = KeyboardOptions(
-            capitalization = capitalization,
-            keyboardType = keyboardType,
-        ),
-        isError = isError,
-        shape = FieldShape,
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = JarvisColors.text,
-            unfocusedTextColor = JarvisColors.text,
-            disabledTextColor = JarvisColors.textMuted,
-            focusedContainerColor = JarvisColors.bg,
-            unfocusedContainerColor = JarvisColors.bg,
-            disabledContainerColor = JarvisColors.bg,
-            errorContainerColor = JarvisColors.bg,
-            cursorColor = JarvisColors.accent,
-            errorCursorColor = JarvisColors.red,
-            focusedBorderColor = JarvisColors.accent,
-            unfocusedBorderColor = JarvisColors.border,
-            disabledBorderColor = JarvisColors.border,
-            errorBorderColor = JarvisColors.red,
-            focusedPlaceholderColor = JarvisColors.textMuted,
-            unfocusedPlaceholderColor = JarvisColors.textMuted,
-            errorPlaceholderColor = JarvisColors.textMuted,
-        ),
-    )
+                letterSpacing = 0.5.sp,
+            ),
+            visualTransformation = visualTransformation,
+            keyboardOptions = KeyboardOptions(
+                capitalization = capitalization,
+                keyboardType = keyboardType,
+            ),
+            isError = isError,
+            shape = FieldShape,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = JarvisColors.text,
+                unfocusedTextColor = JarvisColors.text,
+                disabledTextColor = JarvisColors.textMuted,
+                focusedContainerColor = JarvisColors.bg,
+                unfocusedContainerColor = JarvisColors.bg,
+                disabledContainerColor = JarvisColors.bg,
+                errorContainerColor = JarvisColors.bg,
+                cursorColor = JarvisColors.accent,
+                errorCursorColor = JarvisColors.red,
+                focusedBorderColor = JarvisColors.accent,
+                unfocusedBorderColor = if (gate.active) JarvisColors.accent else JarvisColors.border,
+                disabledBorderColor = JarvisColors.border,
+                errorBorderColor = JarvisColors.red,
+                focusedPlaceholderColor = JarvisColors.textMuted,
+                unfocusedPlaceholderColor = JarvisColors.textMuted,
+                errorPlaceholderColor = JarvisColors.textMuted,
+            ),
+        )
+    }
 }
 
 @Composable
