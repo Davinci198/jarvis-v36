@@ -1312,6 +1312,30 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun loadM3uUrlRecognizesBarePortalHostWithMacField() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u()
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.test:8080",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = listOf(channel("stalker-live-1", "One", kind = ChannelKind.LIVE, stalker = true)),
+                warnings = emptyList(),
+            )
+        }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), stalker, scope = this)
+
+        val result = repo.loadM3uUrl("http://portal.test:8080/", "00-1a-79-aa-bb-cc")
+
+        assertTrue(result.isSuccess)
+        val source = repo.state.value.source as SourceConfig.Stalker
+        assertEquals("http://portal.test:8080", source.portal)
+        assertEquals("00:1A:79:AA:BB:CC", source.mac)
+        assertEquals(listOf("http://portal.test:8080" to "00:1A:79:AA:BB:CC"), stalker.loadCalls)
+        assertTrue(m3u.calls.isEmpty())
+    }
+
+    @Test
     fun loadM3uUrlMacPlayLinkReusesCurrentStalkerChannels() = runTest {
         val portal = SourceConfig.Stalker(
             portal = "http://portal.test:8080/",

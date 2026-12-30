@@ -2,7 +2,9 @@ package com.jarvis.iptv.data.remote
 
 import com.jarvis.iptv.data.model.ChannelKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class M3uParserTest {
@@ -150,6 +152,17 @@ class M3uParserTest {
                 "http://portal.test/get.php?mac=00:1A:79:8E:D8:A8&stream=1",
             ),
         )
+    }
+
+    @Test
+    fun macPortalUrlRecognizesRootAndPortalPathsButNotPlaylistPaths() {
+        assertTrue(M3uParser.isMacPortalUrl("http://portal.test:8080"))
+        assertTrue(M3uParser.isMacPortalUrl("http://portal.test:8080/"))
+        assertTrue(M3uParser.isMacPortalUrl("http://portal.test:8080/c/"))
+        assertTrue(M3uParser.isMacPortalUrl("http://portal.test:8080/portal.php"))
+        assertTrue(M3uParser.isMacPortalUrl("http://portal.test:8080/server/load.php"))
+        assertFalse(M3uParser.isMacPortalUrl("http://portal.test:8080/playlist.m3u"))
+        assertFalse(M3uParser.isMacPortalUrl("http://portal.test:8080/get.php?type=m3u"))
     }
 
     @Test fun bomAndCrlfAreNormalized() {
