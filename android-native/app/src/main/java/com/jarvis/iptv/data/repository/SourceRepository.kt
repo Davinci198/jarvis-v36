@@ -139,6 +139,7 @@ class SourceRepository(
     private var customCategoriesState: List<CustomCategory> = emptyList()
     private val listStoredCache = ConcurrentHashMap<String, StoredChannels>()
     private val liveCategoryCache = ConcurrentHashMap<String, StalkerCategoryLookup>()
+    private val resolvedSeriesYears = ConcurrentHashMap<String, Int>()
     private var historyAllState: List<WatchHistoryEntry> = emptyList()
     private var playbackAllState: List<PlaybackPositionEntry> = emptyList()
     private var legacyFavoritesState: Set<String> = emptySet()
@@ -859,6 +860,44 @@ class SourceRepository(
         throw IllegalStateException(AppMessages.t("The channel does not have a valid stream.", "Canalul nu are un stream valid."))
     }
 
+    /**
+     * Legacy channels saved before the release year was mapped have no year.
+     * Resolve it from the portal search once so metadata and subtitle lookups
+     * pick the right remake instead of an older namesake.
+     */
+    suspend fun resolveChannelYear(channel: Channel): Channel {
+        if (channel.kind != ChannelKind.SERIES || channel.year != null) return channel
+        val source = _state.value.source as? SourceConfig.Stalker ?: return channel
+        val seriesId = seriesIdOf(channel).ifEmpty { channel.seriesId?.trim().orEmpty() }
+        if (seriesId.isEmpty()) return channel
+        val cacheKey = "${source.portal.trimEnd('/')}|$seriesId"
+        resolvedSeriesYears[cacheKey]?.let { year -> return channel.copy(year = year) }
+        val title = channel.name.substringBefore(" · ").trim().ifEmpty { channel.name.trim() }
+        if (title.isEmpty()) return channel
+        val year = try {
+            val results = stalker.search(source.portal, source.mac, ChannelKind.SERIES, title)
+            val match = results.firstOrNull { candidate ->
+                candidate.year != null && (
+                    candidate.seriesId == seriesId ||
+                        candidate.id == channel.id ||
+                        candidate.id == "$STALKER_SERIES_PREFIX$seriesId"
+                    )
+            } ?: results.firstOrNull { candidate ->
+                candidate.year != null && candidate.name.trim().equals(title, ignoreCase = true)
+            }
+            match?.year
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            JarvisLog.w("REPO resolveChannelYear failed series=$seriesId error=${error.javaClass.simpleName}")
+            null
+        }
+        if (year == null) return channel
+        resolvedSeriesYears[cacheKey] = year
+        JarvisLog.i("REPO resolveChannelYear series=$seriesId year=$year")
+        return channel.copy(year = year)
+    }
+
     suspend fun loadEpisodes(series: Channel): List<SeriesEpisode> {
         val seriesId = seriesIdOf(series)
         if (seriesId.isEmpty()) {
@@ -870,6 +909,7 @@ class SourceRepository(
             "REPO loadEpisodes start series=${series.id} " +
                 "source=${source?.javaClass?.simpleName ?: "none"}"
         )
+        val seriesYear = resolveChannelYear(series).year
         val episodes = when (source) {
             is SourceConfig.Stalker -> {
                 if (!series.stalker) {
@@ -888,7 +928,7 @@ class SourceRepository(
                                 logo = series.logo,
                                 group = series.group,
                                 kind = ChannelKind.SERIES,
-                                year = series.year,
+                                year = seriesYear,
                                 seriesId = seriesId,
                                 seasonNumber = season.number,
                                 episodeNumber = number,
@@ -924,7 +964,7 @@ class SourceRepository(
                             logo = series.logo,
                             group = series.group,
                             kind = ChannelKind.SERIES,
-                            year = series.year,
+                            year = seriesYear,
                             seriesId = seriesId,
                             seasonNumber = episode.seasonNumber,
                             episodeNumber = episode.episodeNumber,

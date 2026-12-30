@@ -1978,7 +1978,10 @@ class JarvisViewModel(
         _ui.update { it.copy(omdb = OmdbUiState(connected = false)) }
     }
 
-    suspend fun loadOmdbMetadata(channel: Channel): OmdbMetadata? = omdb?.metadataFor(channel)
+    suspend fun loadOmdbMetadata(channel: Channel): OmdbMetadata? {
+        val repository = omdb ?: return null
+        return repository.metadataFor(repo.resolveChannelYear(channel))
+    }
 
     suspend fun resolveHistoryEpisode(entry: WatchHistoryEntry): Channel? {
         JarvisLog.i("UI resolveHistoryEpisode id=${entry.channelId}")
