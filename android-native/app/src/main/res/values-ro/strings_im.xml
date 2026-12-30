@@ -588,4 +588,11 @@
     <string name="im_phone_remote_close">Închide</string>
     <string name="im_phone_remote_retry">Reîncearcă</string>
     <string name="im_phone_remote_start_failed">Telecomanda nu a putut porni. Conectează TV-ul la Wi-Fi/LAN și încearcă din nou.</string>
+    <string name="im_modify_field_server">Server</string>
+    <string name="im_expiry_label">Expirare</string>
+    <string name="im_expiry_unknown">Nedisponibilă</string>
+    <string name="im_expiry_expired">Expirată la %1$s</string>
+    <string name="im_expiry_date">Expiră: %1$s (în %2$d zile)</string>
+    <string name="im_playlist_expires_short">Expiră %1$s</string>
+    <string name="im_playlist_expired_short">Expirată</string>
 </resources>
