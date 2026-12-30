@@ -40,6 +40,7 @@ object SubtitleTitle {
         "mkv", "mp4", "avi", "ts",
     )
     private val COMBINING_MARKS = Regex("""\p{Mn}+""")
+    private val IMDB_TT_ID = Regex("""tt(\d{5,12})""", RegexOption.IGNORE_CASE)
 
     fun parseYear(raw: String?): Int? {
         val value = raw?.trim().orEmpty()
@@ -83,11 +84,19 @@ object SubtitleTitle {
         return SubtitleTitleInfo(title = title, year = year)
     }
 
+    fun normalizeImdbId(raw: String?): String? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        IMDB_TT_ID.find(text)?.let { match -> return match.groupValues[1] }
+        return text.filter { it.isDigit() }.takeIf { it.length in 5..12 }
+    }
+
     fun fromChannel(
         channel: Channel,
         parentName: String? = null,
         language: String = "ro",
         listId: String? = null,
+        imdbId: String? = null,
     ): SubtitleQuery {
         val isSeries = channel.kind == ChannelKind.SERIES && channel.episodeNumber != null
         val rawTitle = if (isSeries) {
@@ -99,12 +108,13 @@ object SubtitleTitle {
         val cleaned = clean(rawTitle)
         return SubtitleQuery(
             title = cleaned.title,
-            year = cleaned.year,
+            year = cleaned.year ?: channel.year,
             season = if (isSeries) channel.seasonNumber else null,
             episode = if (isSeries) channel.episodeNumber else null,
             language = normalizeLanguage(language),
             listId = listId,
             originalName = channel.name,
+            imdbId = normalizeImdbId(imdbId),
         )
     }
 

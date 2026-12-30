@@ -160,14 +160,14 @@ class StalkerClientTest {
                     stype == "vod" && action == "get_ordered_list" -> json(
                         """{"js":{"total_items":1,"max_page_items":10,"data":[""" +
                             """{"id":"201","name":"A Movie","cmd":"/media/201","category_id":"5",""" +
-                            """"screenshot_uri":"http://img.test/201.jpg"}]}}"""
+                            """"year":"2019","screenshot_uri":"http://img.test/201.jpg"}]}}"""
                     )
                     stype == "series" && action == "get_categories" ->
                         json("""{"js":[{"id":"6","title":"Shows"}]}""")
                     stype == "series" && action == "get_ordered_list" -> json(
                         """{"js":{"total_items":1,"max_page_items":10,"data":[""" +
                             """{"id":"301","name":"A Show","series_id":"301","category_id":"6",""" +
-                            """"cover":"covers/301.jpg"}]}}"""
+                            """"year":"2018","cover":"covers/301.jpg"}]}}"""
                     )
                     else -> MockResponse().setResponseCode(404).setBody("unexpected $stype/$action")
                 }
@@ -211,6 +211,7 @@ class StalkerClientTest {
         assertEquals("http://img.test/201.jpg", vod.logo)
         assertEquals("/media/201", vod.cmd)
         assertEquals("", vod.url)
+        assertEquals(2019, vod.year)
 
         val series = result.channels[3]
         assertEquals("stalker-series-301", series.id)
@@ -219,6 +220,7 @@ class StalkerClientTest {
         assertEquals("Shows", series.group)
         assertEquals("$base/covers/301.jpg", series.logo)
         assertEquals("301", series.seriesId)
+        assertEquals(2018, series.year)
         assertNull(series.cmd)
         assertEquals("", series.url)
 
@@ -265,11 +267,12 @@ class StalkerClientTest {
                         json("""{"js":[{"id":"6","title":"Shows"}]}""")
                     stype == "vod" && action == "get_ordered_list" -> json(
                         """{"js":{"total_items":1,"max_page_items":10,"data":[""" +
-                            """{"id":"201","name":"The Matrix","cmd":"/media/201","category_id":"5"}]}}""",
+                            """{"id":"201","name":"The Matrix","cmd":"/media/201","category_id":"5","year":"1999"}]}}""",
                     )
                     stype == "series" && action == "get_ordered_list" -> json(
                         """{"js":{"total_items":1,"max_page_items":10,"data":[""" +
-                            """{"id":"301:301","name":"Matrix Show","series_id":"301","category_id":"6"}]}}""",
+                            """{"id":"301:301","name":"Matrix Show","series_id":"301","category_id":"6",""" +
+                            """"year":"2018"}]}}""",
                     )
                     else -> MockResponse().setResponseCode(404).setBody("unexpected $stype/$action")
                 }
@@ -288,11 +291,13 @@ class StalkerClientTest {
         assertEquals(ChannelKind.VOD, movie.kind)
         assertEquals("Films", movie.group)
         assertEquals("/media/201", movie.cmd)
+        assertEquals(1999, movie.year)
         assertTrue(movie.stalker)
         val series = results[1]
         assertEquals(ChannelKind.SERIES, series.kind)
         assertEquals("Shows", series.group)
         assertEquals("301", series.seriesId)
+        assertEquals(2018, series.year)
         assertNull(series.cmd)
 
         val requests = mutableListOf<RecordedRequest>()

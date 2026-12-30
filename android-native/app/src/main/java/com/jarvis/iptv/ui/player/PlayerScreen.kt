@@ -121,6 +121,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.jarvis.iptv.data.epg.EpgProgram
 import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.omdb.OmdbMetadata
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelVisibility
 import com.jarvis.iptv.data.model.PlaybackTarget
@@ -507,7 +508,43 @@ private fun PlayerContent(
     val hiddenChannelIds = uiState.source.hiddenChannelIds
     val activeProviderListId = uiState.activeListId
     val currentTarget = PlaybackTarget(activeProviderListId, channel)
-    val isFavorite = channel.id in uiState.source.favorites
+    val seriesParent = remember(channel.id, channel.kind, channel.seriesId, channel.stalker) {
+        if (channel.kind == ChannelKind.SERIES) {
+            val parentId = if (channel.episodeNumber != null) {
+                channel.seriesId?.takeIf { it.isNotBlank() }?.let { id ->
+                    if (channel.stalker) "stalker-series-$id" else "series-$id"
+                } ?: channel.id
+            } else {
+                channel.id
+            }
+            channel.copy(
+                id = parentId,
+                name = channel.name.substringBefore(" · ").trim().ifEmpty { channel.name },
+                kind = ChannelKind.SERIES,
+                seasonNumber = null,
+                episodeNumber = null,
+            )
+        } else {
+            null
+        }
+    }
+    val favoriteChannel = seriesParent ?: channel
+    val isFavorite = favoriteChannel.id in uiState.source.favorites
+    var subtitleMetadata by remember(channel.id, seriesParent?.id) { mutableStateOf<OmdbMetadata?>(null) }
+    LaunchedEffect(channel.id, seriesParent?.id) {
+        val metadataTarget = seriesParent ?: channel
+        subtitleMetadata = if (metadataTarget.kind == ChannelKind.LIVE) {
+            null
+        } else {
+            try {
+                viewModel.loadOmdbMetadata(metadataTarget)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
     val uncategorizedLabel = stringResource(R.string.player_uncategorized)
     val appContext = context.applicationContext
     val subtitleRepository = remember(appContext) {
@@ -577,18 +614,6 @@ private fun PlayerContent(
     var seriesPanelZoneEpisodes by remember { mutableStateOf(false) }
     var seriesPanelSeasonIndex by remember { mutableIntStateOf(0) }
     var seriesPanelEpisodeIndex by remember { mutableIntStateOf(0) }
-    val seriesParent = remember(channel.id, channel.kind) {
-        if (channel.kind == ChannelKind.SERIES) {
-            channel.copy(
-                name = channel.name.substringBefore(" · ").trim().ifEmpty { channel.name },
-                kind = ChannelKind.SERIES,
-                seasonNumber = null,
-                episodeNumber = null,
-            )
-        } else {
-            null
-        }
-    }
     val seriesParentId = seriesParent?.seriesId
     val visibleSeriesEpisodes = remember(uiState.activeSeriesEpisodes, hiddenChannelIds, seriesParentId) {
         uiState.activeSeriesEpisodes.filter { episode ->
@@ -1898,11 +1923,25 @@ private fun PlayerContent(
 
     LaunchedEffect(autoSubtitleSearchTrigger) {
         if (autoSubtitleSearchTrigger <= 0) return@LaunchedEffect
+        val metadataTarget = seriesParent ?: channel
+        val metadata = subtitleMetadata ?: if (metadataTarget.kind == ChannelKind.LIVE) {
+            null
+        } else {
+            try {
+                viewModel.loadOmdbMetadata(metadataTarget)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (metadata != null) subtitleMetadata = metadata
         val query = SubtitleTitle.fromChannel(
             channel = channel,
             parentName = seriesParent?.name,
             language = settings.subtitleLanguage,
             listId = activeProviderListId,
+            imdbId = metadata?.imdbId,
         )
         val result = withContext(Dispatchers.IO) { subtitleRepository.autoPick(query) }
         result.fold(
@@ -2173,7 +2212,7 @@ private fun PlayerContent(
             RemoteAction.CHANNEL_LIST -> openChannelList()
             RemoteAction.CHANNEL_MENU -> openPlayerChannelMenu(currentTarget)
             RemoteAction.RECENT_OR_EPISODES -> if (isSeriesEpisode) openSeriesPanel() else openHistoryList()
-            RemoteAction.FAVORITE -> viewModel.toggleFavorite(channel.id)
+            RemoteAction.FAVORITE -> viewModel.toggleFavoriteChannel(favoriteChannel)
             RemoteAction.SEEK_BACK -> seekBy(-seekBackStepMs)
             RemoteAction.SEEK_FORWARD -> seekBy(seekForwardStepMs)
             RemoteAction.PLAY_PAUSE -> when (triggeredKeyCode) {
@@ -2916,6 +2955,7 @@ private fun PlayerContent(
                     epgNext = epgNext,
                     isFavorite = isFavorite,
                     isWidePlayer = isWidePlayer,
+                    onToggleFavorite = { viewModel.toggleFavoriteChannel(favoriteChannel) },
                     isSeriesEpisode = isSeriesEpisode,
                     isResumable = isResumable,
                     isPlayWhenReady = isPlayWhenReady,
@@ -3044,6 +3084,7 @@ private fun PlayerContent(
                 uncategorizedLabel = uncategorizedLabel,
                 settings = settings,
                 isFavorite = isFavorite,
+                onToggleFavorite = { viewModel.toggleFavoriteChannel(favoriteChannel) },
                 viewModel = viewModel,
                 sleepTimerEndAtMs = sleepTimerEndAtMs,
                 exoPlayer = exoPlayer,
@@ -3207,6 +3248,7 @@ private fun PlayerContent(
             seriesParent = seriesParent,
             listId = activeProviderListId,
             subtitleLanguage = settings.subtitleLanguage,
+            imdbId = subtitleMetadata?.imdbId,
             subtitleRepository = subtitleRepository,
             onApplied = { file ->
                 if (attachExternalSubtitle(file, auto = false)) {
@@ -3274,6 +3316,7 @@ private fun BoxScope.PlayerControlsOverlay(
     epgNext: EpgProgram?,
     isFavorite: Boolean,
     isWidePlayer: Boolean,
+    onToggleFavorite: () -> Unit,
     isSeriesEpisode: Boolean,
     isResumable: Boolean,
     isPlayWhenReady: Boolean,
@@ -3374,7 +3417,7 @@ private fun BoxScope.PlayerControlsOverlay(
         Spacer(Modifier.width(8.dp))
         HudButton(
             label = if (isFavorite) "★" else "☆",
-            onClick = { viewModel.toggleFavorite(channel.id) },
+            onClick = onToggleFavorite,
             accentColor = if (isFavorite) ImColors.Amber else ImColors.Accent,
             compact = true,
         )
@@ -3472,7 +3515,7 @@ private fun BoxScope.PlayerControlsOverlay(
                     onChannels = onOpenChannels,
                     onHistory = onOpenHistory,
                     onGroups = onOpenGroups,
-                    onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
+                    onToggleFavorite = onToggleFavorite,
                     showChannels = settings.osdShowChannels,
                     showHistory = settings.osdShowRecent,
                     showGroups = settings.osdShowGroups,
@@ -3499,7 +3542,7 @@ private fun BoxScope.PlayerControlsOverlay(
                 onChannels = onOpenChannels,
                 onHistory = onOpenHistory,
                 onGroups = onOpenGroups,
-                onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
+                onToggleFavorite = onToggleFavorite,
                 showChannels = settings.osdShowChannels,
                 showHistory = settings.osdShowRecent,
                 showGroups = settings.osdShowGroups,
@@ -3716,6 +3759,7 @@ private fun PlayerEmbeddedLayout(
     uncategorizedLabel: String,
     settings: AppSettings,
     isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     viewModel: JarvisViewModel,
     sleepTimerEndAtMs: Long,
     exoPlayer: ExoPlayer,
@@ -3812,7 +3856,7 @@ private fun PlayerEmbeddedLayout(
             Spacer(modifier = Modifier.width(8.dp))
             HudButton(
                 label = if (isFavorite) "★ FAV" else "☆ FAV",
-                onClick = { viewModel.toggleFavorite(channel.id) },
+                onClick = onToggleFavorite,
                 accentColor = if (isFavorite) ImColors.Amber else ImColors.Accent,
                 compact = true,
             )
@@ -5089,23 +5133,26 @@ private fun PlayerSubtitleSearchHost(
     seriesParent: Channel?,
     listId: String?,
     subtitleLanguage: String,
+    imdbId: String?,
     subtitleRepository: SubtitleRepository,
     onApplied: (File) -> Unit,
     onDismiss: () -> Unit,
 ) {
     if (!open) return
-    val searchQuery = remember(channel.id, listId, seriesParent?.name) {
+    val searchQuery = remember(channel.id, listId, seriesParent?.name, imdbId, subtitleLanguage) {
         SubtitleTitle.fromChannel(
             channel = channel,
             parentName = seriesParent?.name,
             language = subtitleLanguage,
             listId = listId,
+            imdbId = imdbId,
         )
     }
     PlayerSubtitleSearchDialog(
         listId = listId,
         initialTitle = searchQuery.title,
         initialYear = searchQuery.year?.toString().orEmpty(),
+        initialImdbId = imdbId?.trim().orEmpty(),
         showSeriesFields = channel.kind == ChannelKind.SERIES && channel.episodeNumber != null,
         initialSeason = (channel.seasonNumber ?: searchQuery.season)?.toString().orEmpty(),
         initialEpisode = (channel.episodeNumber ?: searchQuery.episode)?.toString().orEmpty(),

@@ -173,6 +173,34 @@ class OmdbRepositoryTest {
     }
 
     @Test
+    fun metadataForChannelWithoutNameYearUsesChannelYear() = runBlocking {
+        val remote = FakeRemote()
+        remote.lookupHandler = { title, year, type ->
+            if (title == "Charmed" && year == 2018 && type == OmdbMediaType.SERIES) {
+                metadata(title = "Charmed").copy(imdbId = "tt6394324")
+            } else {
+                null
+            }
+        }
+        val repo = OmdbRepository(remote, FakeKeyStore(key))
+        val series = Channel(
+            id = "stalker-series-3673:3673",
+            name = "Charmed",
+            url = "",
+            kind = ChannelKind.SERIES,
+            year = 2018,
+        )
+
+        val result = repo.metadataFor(series)
+        assertEquals("tt6394324", result?.imdbId)
+        assertEquals(
+            listOf(LookupCall(key, "Charmed", 2018, OmdbMediaType.SERIES)),
+            remote.lookupCalls,
+        )
+        assertTrue(remote.searchCalls.isEmpty())
+    }
+
+    @Test
     fun metadataRetriesWithoutYearWhenYearFails() = runBlocking {
         val remote = FakeRemote()
         remote.lookupHandler = { title, year, _ ->

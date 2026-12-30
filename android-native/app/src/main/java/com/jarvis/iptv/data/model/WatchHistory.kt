@@ -20,6 +20,7 @@ object WatchHistory {
             seasonNumber = channel.seasonNumber,
             episodeNumber = channel.episodeNumber,
             listId = listId,
+            year = channel.year,
         )
         return (listOf(entry) + existing.filterNot { it.channelId == channel.id && it.listId == listId })
             .take(MAX_ENTRIES)

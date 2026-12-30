@@ -62,6 +62,7 @@ import kotlinx.coroutines.sync.withLock
 
 private const val STALKER_SERIES_PREFIX = "stalker-series-"
 private const val XTREAM_SERIES_PREFIX = "series-"
+private const val LEGACY_FAVORITE_CHANNELS_KEY = "legacy"
 const val MAX_SECONDARY_PROVIDER_CACHES = 2
 
 data class HistoryEpisodeResolution(
@@ -78,6 +79,7 @@ data class SourceState(
     val source: SourceConfig? = null,
     val channels: List<Channel> = emptyList(),
     val favorites: Set<String> = emptySet(),
+    val favoriteChannels: List<Channel> = emptyList(),
     val providerGroups: ProviderGroups = ProviderGroups(),
     val savedLists: List<SavedList> = emptyList(),
     val activeListIds: Set<String> = emptySet(),
@@ -131,6 +133,7 @@ class SourceRepository(
     private var activeListIdsState: Set<String> = emptySet()
     private var currentListIdState: String? = null
     private var favoritesByListState: Map<String, Set<String>> = emptyMap()
+    private var favoriteChannelsByListState: Map<String, List<Channel>> = emptyMap()
     private var hiddenGroupsByListState: Map<String, ProviderGroups> = emptyMap()
     private var hiddenChannelsByListState: Map<String, Set<String>> = emptyMap()
     private var customCategoriesState: List<CustomCategory> = emptyList()
@@ -159,6 +162,7 @@ class SourceRepository(
             }
 
             val favoritesByList = data.favoritesByList.toMutableMap()
+            val favoriteChannelsByList = data.favoriteChannelsByList.toMutableMap()
             val hiddenGroupsByList = data.hiddenGroupsByList.toMutableMap()
             val hiddenChannelsByList = data.hiddenChannelsByList.toMutableMap()
             val historyAll = data.history.toMutableList()
@@ -215,6 +219,10 @@ class SourceRepository(
                     favoritesByList[currentListId] = legacyFavorites
                     assignedLegacy = true
                 }
+                val legacySnapshots = favoriteChannelsByList.remove(LEGACY_FAVORITE_CHANNELS_KEY)
+                if (legacySnapshots != null && !favoriteChannelsByList.containsKey(currentListId)) {
+                    favoriteChannelsByList[currentListId] = legacySnapshots
+                }
                 if (!hiddenGroupsByList.containsKey(currentListId)) {
                     hiddenGroupsByList[currentListId] = legacyHiddenGroups
                     assignedLegacy = true
@@ -245,9 +253,24 @@ class SourceRepository(
             if (activeChanged) {
                 storage.saveActiveState(activeListIds, currentListId)
             }
+            val favoriteChannelsChangedRaw = favoriteChannelsByList != data.favoriteChannelsByList
+            val sanitizedFavoriteChannels = favoriteChannelsByList.mapValues { (listKey, snapshots) ->
+                val favoriteIds = if (listKey == LEGACY_FAVORITE_CHANNELS_KEY) {
+                    legacyFavorites
+                } else {
+                    favoritesByList[listKey].orEmpty()
+                }
+                snapshots.filter { it.id in favoriteIds }.distinctBy { it.id }
+            }.filterValues { it.isNotEmpty() }
+            val favoriteChannelsByListChanged = favoriteChannelsChangedRaw || sanitizedFavoriteChannels != data.favoriteChannelsByList
+            favoriteChannelsByList.clear()
+            favoriteChannelsByList.putAll(sanitizedFavoriteChannels)
             val favoritesByListChanged = favoritesByList != data.favoritesByList
             if (favoritesByListChanged && currentListId != null) {
                 storage.saveFavoritesByList(favoritesByList)
+            }
+            if (favoriteChannelsByListChanged && currentListId != null) {
+                storage.saveFavoriteChannelsByList(favoriteChannelsByList)
             }
             val hiddenGroupsByListChanged = hiddenGroupsByList != data.hiddenGroupsByList
             if (hiddenGroupsByListChanged && currentListId != null) {
@@ -299,6 +322,7 @@ class SourceRepository(
             activeListIdsState = activeListIds
             currentListIdState = currentListId
             favoritesByListState = favoritesByList
+            favoriteChannelsByListState = favoriteChannelsByList
             hiddenGroupsByListState = hiddenGroupsByList
             hiddenChannelsByListState = hiddenChannelsByList
             customCategoriesState = customCategories
@@ -317,6 +341,9 @@ class SourceRepository(
             } else {
                 legacyFavorites
             }
+            val visibleFavoriteChannels = favoriteChannelsByList[
+                if (currentListId != null) currentListId else LEGACY_FAVORITE_CHANNELS_KEY
+            ].orEmpty().filter { it.id in visibleFavorites }
             val visibleHiddenGroups = if (currentListId != null) {
                 hiddenGroupsByList.getOrElse(currentListId) { ProviderGroups() }
             } else {
@@ -343,6 +370,7 @@ class SourceRepository(
                     source = activeSource,
                     channels = activeChannels,
                     favorites = visibleFavorites,
+                    favoriteChannels = visibleFavoriteChannels,
                     providerGroups = activeProviderGroups,
                     savedLists = savedLists,
                     activeListIds = activeListIds,
@@ -860,6 +888,7 @@ class SourceRepository(
                                 logo = series.logo,
                                 group = series.group,
                                 kind = ChannelKind.SERIES,
+                                year = series.year,
                                 seriesId = seriesId,
                                 seasonNumber = season.number,
                                 episodeNumber = number,
@@ -895,6 +924,7 @@ class SourceRepository(
                             logo = series.logo,
                             group = series.group,
                             kind = ChannelKind.SERIES,
+                            year = series.year,
                             seriesId = seriesId,
                             seasonNumber = episode.seasonNumber,
                             episodeNumber = episode.episodeNumber,
@@ -930,25 +960,25 @@ class SourceRepository(
         if (seriesId.isEmpty() || season == null || number == null) {
             return cached?.let { HistoryEpisodeResolution(it, emptyList()) }
         }
-        val parent = channels.firstOrNull { channel ->
+        val parent = (channels.firstOrNull { channel ->
             channel.kind == ChannelKind.SERIES &&
                 channel.episodeNumber == null &&
                 seriesIdOf(channel) == seriesId
-        } ?: run {
-            val isStalker = _state.value.source is SourceConfig.Stalker
-            Channel(
-                id = if (isStalker) {
-                    "$STALKER_SERIES_PREFIX$seriesId"
-                } else {
-                    "$XTREAM_SERIES_PREFIX$seriesId"
-                },
-                name = entry.name.substringBefore(" · S").ifBlank { entry.name },
-                logo = entry.logo,
-                group = entry.group,
-                kind = ChannelKind.SERIES,
-                seriesId = seriesId,
-                stalker = isStalker,
-            )
+        } ?: Channel(
+            id = if (_state.value.source is SourceConfig.Stalker) {
+                "$STALKER_SERIES_PREFIX$seriesId"
+            } else {
+                "$XTREAM_SERIES_PREFIX$seriesId"
+            },
+            name = entry.name.substringBefore(" · S").ifBlank { entry.name },
+            logo = entry.logo,
+            group = entry.group,
+            kind = ChannelKind.SERIES,
+            year = entry.year,
+            seriesId = seriesId,
+            stalker = _state.value.source is SourceConfig.Stalker,
+        )).let { candidate ->
+            if (candidate.year == null && entry.year != null) candidate.copy(year = entry.year) else candidate
         }
         val episodes = try {
             loadEpisodes(parent)
@@ -1396,6 +1426,7 @@ class SourceRepository(
             storage.saveSavedLists(lists)
             storage.saveActiveState(activeListIds, currentListId)
             storage.saveFavoritesByList(favoritesByList)
+            storage.saveFavoriteChannelsByList(emptyMap())
             storage.saveHiddenGroupsByList(hiddenGroupsByList)
             storage.saveHiddenChannelsByList(hiddenChannelsByList)
             storage.saveCustomCategories(customCategories)
@@ -1410,6 +1441,7 @@ class SourceRepository(
             activeListIdsState = activeListIds
             currentListIdState = currentListId
             favoritesByListState = favoritesByList
+            favoriteChannelsByListState = emptyMap()
             hiddenGroupsByListState = hiddenGroupsByList
             hiddenChannelsByListState = hiddenChannelsByList
             customCategoriesState = customCategories
@@ -1452,6 +1484,7 @@ class SourceRepository(
                     channels = payload.channels,
                     providerGroups = payload.providerGroups,
                     favorites = visibleFavorites,
+                    favoriteChannels = emptyList(),
                     savedLists = lists,
                     activeListIds = activeListIds,
                     currentListId = currentListId,
@@ -1490,6 +1523,7 @@ class SourceRepository(
                     activeListIds = emptySet(),
                     currentListId = null,
                     favorites = emptySet(),
+                    favoriteChannels = emptyList(),
                     hiddenGroups = ProviderGroups(),
                     hiddenChannelIds = emptySet(),
                     history = emptyList(),
@@ -1534,6 +1568,7 @@ class SourceRepository(
             currentListIdState = saved.id
             storage.saveActiveState(activeListIdsState, currentListIdState)
             val fav = favoritesByListState.getOrElse(saved.id) { emptySet() }
+            val favChannels = favoriteSnapshotsFor(saved.id)
             val hg = hiddenGroupsByListState.getOrElse(saved.id) { ProviderGroups() }
             val hc = hiddenChannelsByListState.getOrElse(saved.id) { emptySet() }
             val hist = historyAllState.filter { it.listId == saved.id }
@@ -1545,6 +1580,7 @@ class SourceRepository(
                     activeListIds = activeListIdsState,
                     currentListId = currentListIdState,
                     favorites = fav,
+                    favoriteChannels = favChannels,
                     hiddenGroups = hg,
                     hiddenChannelIds = hc,
                     history = hist,
@@ -1684,6 +1720,7 @@ class SourceRepository(
             currentListIdState = id
             storage.saveActiveState(activeListIdsState, currentListIdState)
             val fav = favoritesByListState.getOrElse(id) { emptySet() }
+            val favChannels = favoriteSnapshotsFor(id)
             val hg = hiddenGroupsByListState.getOrElse(id) { ProviderGroups() }
             val hc = hiddenChannelsByListState.getOrElse(id) { emptySet() }
             val hist = historyAllState.filter { it.listId == id }
@@ -1696,6 +1733,7 @@ class SourceRepository(
                     activeListIds = activeListIdsState,
                     currentListId = currentListIdState,
                     favorites = fav,
+                    favoriteChannels = favChannels,
                     hiddenGroups = hg,
                     hiddenChannelIds = hc,
                     history = hist,
@@ -1752,6 +1790,7 @@ class SourceRepository(
                     activeListIds = activeListIdsState,
                     currentListId = null,
                     favorites = emptySet(),
+                    favoriteChannels = emptyList(),
                     hiddenGroups = ProviderGroups(),
                     hiddenChannelIds = emptySet(),
                     history = emptyList(),
@@ -1795,6 +1834,7 @@ class SourceRepository(
         storage.saveSource(next.source)
         storage.saveActiveState(activeListIdsState, currentListIdState)
         val fav = favoritesByListState.getOrElse(next.id) { emptySet() }
+        val favChannels = favoriteSnapshotsFor(next.id)
         val hg = hiddenGroupsByListState.getOrElse(next.id) { ProviderGroups() }
         val hc = hiddenChannelsByListState.getOrElse(next.id) { emptySet() }
         val hist = historyAllState.filter { it.listId == next.id }
@@ -1807,6 +1847,7 @@ class SourceRepository(
                 activeListIds = activeListIdsState,
                 currentListId = currentListIdState,
                 favorites = fav,
+                favoriteChannels = favChannels,
                 hiddenGroups = hg,
                 hiddenChannelIds = hc,
                 history = hist,
@@ -1868,6 +1909,7 @@ class SourceRepository(
             currentListIdState = id
             storage.saveActiveState(activeListIdsState, currentListIdState)
             val fav = favoritesByListState.getOrElse(id) { emptySet() }
+            val favChannels = favoriteSnapshotsFor(id)
             val hg = hiddenGroupsByListState.getOrElse(id) { ProviderGroups() }
             val hc = hiddenChannelsByListState.getOrElse(id) { emptySet() }
             val hist = historyAllState.filter { it.listId == id }
@@ -1879,6 +1921,7 @@ class SourceRepository(
                     providerGroups = stored.groups,
                     currentListId = currentListIdState,
                     favorites = fav,
+                    favoriteChannels = favChannels,
                     hiddenGroups = hg,
                     hiddenChannelIds = hc,
                     history = hist,
@@ -1939,6 +1982,7 @@ class SourceRepository(
             listStoredCache.remove(id)
             // Clean per-provider state.
             favoritesByListState = favoritesByListState - id
+            favoriteChannelsByListState = favoriteChannelsByListState - id
             hiddenGroupsByListState = hiddenGroupsByListState - id
             hiddenChannelsByListState = hiddenChannelsByListState - id
             val updatedCategories = pruneCategoriesForList(customCategoriesState, id)
@@ -1950,6 +1994,7 @@ class SourceRepository(
             historyAllState = historyAllState.filterNot { it.listId == id }
             playbackAllState = playbackAllState.filterNot { it.listId == id }
             storage.saveFavoritesByList(favoritesByListState)
+            storage.saveFavoriteChannelsByList(favoriteChannelsByListState)
             storage.saveHiddenGroupsByList(hiddenGroupsByListState)
             storage.saveHiddenChannelsByList(hiddenChannelsByListState)
             storage.saveHistory(historyAllState)
@@ -1966,6 +2011,7 @@ class SourceRepository(
                         storage.saveSource(next.source)
                         currentListIdState = next.id
                         val fav = favoritesByListState.getOrElse(next.id) { emptySet() }
+                        val favChannels = favoriteSnapshotsFor(next.id)
                         val hg = hiddenGroupsByListState.getOrElse(next.id) { ProviderGroups() }
                         val hc = hiddenChannelsByListState.getOrElse(next.id) { emptySet() }
                         val hist = historyAllState.filter { it.listId == next.id }
@@ -1979,6 +2025,7 @@ class SourceRepository(
                                 activeListIds = activeListIdsState,
                                 currentListId = currentListIdState,
                                 favorites = fav,
+                                favoriteChannels = favChannels,
                                 hiddenGroups = hg,
                                 hiddenChannelIds = hc,
                                 history = hist,
@@ -2000,6 +2047,7 @@ class SourceRepository(
                                 activeListIds = activeListIdsState,
                                 currentListId = null,
                                 favorites = emptySet(),
+                                favoriteChannels = emptyList(),
                                 hiddenGroups = ProviderGroups(),
                                 hiddenChannelIds = emptySet(),
                                 history = emptyList(),
@@ -2021,6 +2069,7 @@ class SourceRepository(
                             activeListIds = activeListIdsState,
                             currentListId = null,
                             favorites = emptySet(),
+                            favoriteChannels = emptyList(),
                             hiddenGroups = ProviderGroups(),
                             hiddenChannelIds = emptySet(),
                             history = emptyList(),
@@ -2436,21 +2485,41 @@ class SourceRepository(
     }
 
     fun toggleFavorite(id: String) {
+        toggleFavoriteInternal(id, null)
+    }
+
+    fun toggleFavoriteChannel(channel: Channel) {
+        toggleFavoriteInternal(channel.id, channel)
+    }
+
+    private fun toggleFavoriteInternal(id: String, channel: Channel?) {
         val current = currentListIdState
         if (current == null) {
-            var added = false
-            _state.update { state ->
-                added = id !in state.favorites
-                val favorites = if (added) state.favorites + id else state.favorites - id
-                state.copy(favorites = favorites)
+            val state = _state.value
+            val added = id !in state.favorites
+            val favorites = if (added) state.favorites + id else state.favorites - id
+            val snapshot = channel ?: state.channels.firstOrNull { it.id == id }
+            val snapshots = if (added) {
+                val base = state.favoriteChannels.filterNot { it.id == id }
+                if (snapshot != null) base + snapshot else base
+            } else {
+                state.favoriteChannels.filterNot { it.id == id }
             }
-            legacyFavoritesState = _state.value.favorites
+            _state.update { it.copy(favorites = favorites, favoriteChannels = snapshots) }
+            legacyFavoritesState = favorites
+            favoriteChannelsByListState = if (snapshots.isEmpty()) {
+                favoriteChannelsByListState - LEGACY_FAVORITE_CHANNELS_KEY
+            } else {
+                favoriteChannelsByListState + (LEGACY_FAVORITE_CHANNELS_KEY to snapshots)
+            }
             JarvisLog.i("REPO favorite id=$id added=$added")
             scope.launch {
                 favoritesMutex.withLock {
                     val latest = _state.value.favorites
-                    runCatching { storage.saveFavorites(latest) }
-                        .onFailure { JarvisLog.e("REPO saveFavorites failed", it) }
+                    runCatching {
+                        storage.saveFavorites(latest)
+                        storage.saveFavoriteChannelsByList(favoriteChannelsByListState)
+                    }.onFailure { JarvisLog.e("REPO saveFavorites failed", it) }
                 }
             }
             return
@@ -2461,14 +2530,39 @@ class SourceRepository(
         if (added) set.add(id) else set.remove(id)
         map[current] = set
         favoritesByListState = map
-        _state.update { it.copy(favorites = set) }
+        val existingSnapshots = favoriteChannelsByListState[current].orEmpty()
+        val snapshot = channel
+            ?: _state.value.channels.firstOrNull { it.id == id }
+            ?: existingSnapshots.firstOrNull { it.id == id }
+        val updatedSnapshots = if (added) {
+            val base = existingSnapshots.filterNot { it.id == id }
+            if (snapshot != null) base + snapshot else base
+        } else {
+            existingSnapshots.filterNot { it.id == id }
+        }
+        val snapshotMap = favoriteChannelsByListState.toMutableMap()
+        if (updatedSnapshots.isEmpty()) snapshotMap.remove(current) else snapshotMap[current] = updatedSnapshots
+        favoriteChannelsByListState = snapshotMap
+        _state.update { it.copy(favorites = set, favoriteChannels = updatedSnapshots) }
         JarvisLog.i("REPO favorite id=$id added=$added")
         scope.launch {
             favoritesMutex.withLock {
-                runCatching { storage.saveFavoritesByList(favoritesByListState) }
-                    .onFailure { JarvisLog.e("REPO saveFavoritesByList failed", it) }
+                runCatching {
+                    storage.saveFavoritesByList(favoritesByListState)
+                    storage.saveFavoriteChannelsByList(favoriteChannelsByListState)
+                }.onFailure { JarvisLog.e("REPO saveFavoritesByList failed", it) }
             }
         }
+    }
+
+    private fun favoriteSnapshotsFor(listId: String?): List<Channel> {
+        val key = listId ?: LEGACY_FAVORITE_CHANNELS_KEY
+        val ids = if (listId != null) {
+            favoritesByListState[listId].orEmpty()
+        } else {
+            legacyFavoritesState
+        }
+        return favoriteChannelsByListState[key].orEmpty().filter { it.id in ids }
     }
 
     fun isFavorite(id: String): Boolean = id in _state.value.favorites
@@ -3133,6 +3227,7 @@ class SourceRepository(
                 currentListIdState = saved.id
                 storage.saveActiveState(activeListIdsState, currentListIdState)
                 val fav = favoritesByListState.getOrElse(saved.id) { emptySet() }
+                val favChannels = favoriteSnapshotsFor(saved.id)
                 val hg = hiddenGroupsByListState.getOrElse(saved.id) { ProviderGroups() }
                 val hc = hiddenChannelsByListState.getOrElse(saved.id) { emptySet() }
                 val hist = historyAllState.filter { it.listId == saved.id }
@@ -3146,6 +3241,7 @@ class SourceRepository(
                         activeListIds = activeListIdsState,
                         currentListId = currentListIdState,
                         favorites = fav,
+                        favoriteChannels = favChannels,
                         hiddenGroups = hg,
                         hiddenChannelIds = hc,
                         history = hist,

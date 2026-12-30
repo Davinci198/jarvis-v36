@@ -444,7 +444,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                             series = series,
                             favorite = series.id in ui.source.favorites,
                             loadEpisodes = viewModel::loadEpisodes,
-                            onToggleFavorite = { viewModel.toggleFavorite(series.id) },
+                            onToggleFavorite = { viewModel.toggleFavoriteChannel(series) },
                             onPlay = { channel -> play(channel) },
                             onBack = { seriesDetail = null },
                             onOpenMenu = { openMenu() },
@@ -462,7 +462,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                         ImChannelDetailScreen(
                             channel = channel,
                             favorite = channel.id in ui.source.favorites,
-                            onToggleFavorite = { viewModel.toggleFavorite(channel.id) },
+                            onToggleFavorite = { viewModel.toggleFavoriteChannel(channel) },
                             onPlay = { play(channel) },
                             onBack = { detailChannel = null },
                             onOpenMenu = { openMenu() },
@@ -801,7 +801,7 @@ fun ImApp(viewModel: JarvisViewModel) {
                 onStageChange = { channelMenuStage = it },
                 onToggleFavorite = {
                     if (menuTarget.listId == ui.source.currentListId) {
-                        viewModel.toggleFavorite(menuTarget.channel.id)
+                        viewModel.toggleFavoriteChannel(menuTarget.channel)
                     }
                     channelMenuTarget = null
                 },

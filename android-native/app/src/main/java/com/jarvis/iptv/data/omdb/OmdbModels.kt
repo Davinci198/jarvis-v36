@@ -63,9 +63,9 @@ object OmdbModels {
      * Extracts a searchable title and optional year from a playlist channel name,
      * e.g. "Avatar (2009) FHD RO" -> OmdbQuery("Avatar", 2009).
      */
-    fun parseQuery(rawName: String): OmdbQuery {
+    fun parseQuery(rawName: String, fallbackYear: Int? = null): OmdbQuery {
         val original = rawName.trim()
-        if (original.isEmpty()) return OmdbQuery("", null)
+        if (original.isEmpty()) return OmdbQuery("", fallbackYear)
         var text = stripBrackets(original).trim()
         var year: Int? = null
         YEAR_PAREN.find(text)?.let { match ->
@@ -98,7 +98,7 @@ object OmdbModels {
             }
         }
         val title = text.replace(WHITESPACE, " ").trim()
-        return OmdbQuery(title.ifEmpty { original }, year)
+        return OmdbQuery(title.ifEmpty { original }, year ?: fallbackYear)
     }
 
     /**

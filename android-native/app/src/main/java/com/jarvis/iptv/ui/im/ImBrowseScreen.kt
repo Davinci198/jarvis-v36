@@ -100,12 +100,19 @@ internal fun ImBrowseScreen(
     overlayOpen: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val base = remember(ui.source.channels, kind, ui.source.favorites, ui.source.hiddenChannelIds) {
+    val base = remember(
+        ui.source.channels,
+        kind,
+        ui.source.favorites,
+        ui.source.favoriteChannels,
+        ui.source.hiddenChannelIds,
+    ) {
         ChannelFilters.forTab(
             ui.source.channels,
             kind,
             ui.source.favorites,
             hidden = ui.source.hiddenChannelIds,
+            favoriteChannels = ui.source.favoriteChannels,
         )
     }
     val hiddenSet = remember(ui.source.hiddenGroups, kind) {
@@ -123,8 +130,19 @@ internal fun ImBrowseScreen(
     val filtered = remember(base, selectedGroup, kind, ui.source.hiddenChannelIds) {
         if (kind == null) base else ChannelFilters.filter(base, "", selectedGroup, hidden = ui.source.hiddenChannelIds)
     }
-    val allHidden = remember(base, ui.source.channels, kind, ui.source.favorites) {
-        base.isEmpty() && ChannelFilters.forTab(ui.source.channels, kind, ui.source.favorites).isNotEmpty()
+    val allHidden = remember(
+        base,
+        ui.source.channels,
+        kind,
+        ui.source.favorites,
+        ui.source.favoriteChannels,
+    ) {
+        base.isEmpty() && ChannelFilters.forTab(
+            ui.source.channels,
+            kind,
+            ui.source.favorites,
+            favoriteChannels = ui.source.favoriteChannels,
+        ).isNotEmpty()
     }
 
     val providers = ui.source.activeProviders

@@ -9,6 +9,7 @@ data class SubtitleQuery(
     val language: String = "ro",
     val listId: String? = null,
     val originalName: String = "",
+    val imdbId: String? = null,
 ) {
     val isSeries: Boolean get() = season != null || episode != null
 }

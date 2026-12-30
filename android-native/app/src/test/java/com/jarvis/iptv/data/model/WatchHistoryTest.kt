@@ -62,6 +62,7 @@ class WatchHistoryTest {
             seriesId = "6461:6461",
             seasonNumber = 1,
             episodeNumber = 2,
+            year = 2018,
             cmd = "c2Vhc29uMQ==",
             stalker = true,
         )
@@ -76,6 +77,7 @@ class WatchHistoryTest {
         assertEquals("6461:6461", entry.seriesId)
         assertEquals(1, entry.seasonNumber)
         assertEquals(2, entry.episodeNumber)
+        assertEquals(2018, entry.year)
     }
 
     @Test

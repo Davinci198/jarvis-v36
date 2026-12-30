@@ -53,7 +53,7 @@ class OmdbRepository(
             ChannelKind.LIVE -> return null
         }
         val key = keyStore.load()?.let { OmdbModels.apiKeyFor(it) } ?: return null
-        val query = OmdbModels.parseQuery(channel.name)
+        val query = OmdbModels.parseQuery(channel.name, channel.year)
         if (query.title.isBlank()) return null
         val cacheKey = "${mediaType.name}|${query.title.lowercase(Locale.ROOT)}|${query.year ?: ""}"
         val cached = synchronized(cache) {

@@ -19,10 +19,15 @@ object ChannelFilters {
         kind: ChannelKind?,
         favorites: Set<String>,
         hidden: Set<String> = emptySet(),
+        favoriteChannels: List<Channel> = emptyList(),
     ): List<Channel> {
         val visible = ChannelVisibility.filterVisible(channels, hidden)
         return if (kind == null) {
-            visible.filter { it.id in favorites }
+            val fromChannels = visible.filter { it.id in favorites }
+            val seen = fromChannels.mapTo(HashSet()) { it.id }
+            val extras = ChannelVisibility.filterVisible(favoriteChannels, hidden)
+                .filter { it.id in favorites && it.id !in seen }
+            fromChannels + extras
         } else {
             visible.filter { it.kind == kind }
         }

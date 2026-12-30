@@ -51,6 +51,32 @@ class SubtitleScorerTest {
     }
 
     @Test
+    fun seriesYearMismatchDoesNotPenalizeEpisodeResult() {
+        val query = SubtitleQuery(title = "Charmed", year = 2018, season = 4, episode = 1)
+        val episodeYear = result(
+            "reboot",
+            "Charmed",
+            year = 2022,
+            season = 4,
+            episode = 1,
+            downloads = 212,
+        )
+        val premiereYear = result(
+            "premiere",
+            "Charmed",
+            year = 2018,
+            season = 4,
+            episode = 1,
+            downloads = 212,
+        )
+        assertEquals(
+            SubtitleScorer.score(premiereYear, query),
+            SubtitleScorer.score(episodeYear, query),
+            0.001,
+        )
+    }
+
+    @Test
     fun wrongTitleIsRejectedEvenWithSeasonMatch() {
         val query = SubtitleQuery(title = "Breaking Bad", season = 2, episode = 5)
         val unrelated = result("other", "Completely Different Show", season = 2, episode = 5, downloads = 100)

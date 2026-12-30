@@ -21,6 +21,13 @@ class OmdbModelsTest {
     }
 
     @Test
+    fun parseQueryFallsBackToChannelYearOnlyWhenNameHasNoYear() {
+        assertEquals(OmdbQuery("Charmed", 2018), OmdbModels.parseQuery("Charmed", fallbackYear = 2018))
+        assertEquals(OmdbQuery("Charmed", 1998), OmdbModels.parseQuery("Charmed (1998)", fallbackYear = 2018))
+        assertEquals(OmdbQuery("", 2018), OmdbModels.parseQuery("  ", fallbackYear = 2018))
+    }
+
+    @Test
     fun parseQueryStripsSquareAndCurlyBracketsWithoutRegex() {
         assertEquals(OmdbQuery("Avatar", 2009), OmdbModels.parseQuery("Avatar [4K] (2009)"))
         assertEquals(OmdbQuery("The Godfather", 1972), OmdbModels.parseQuery("{RO} The Godfather [BluRay] - 1972"))

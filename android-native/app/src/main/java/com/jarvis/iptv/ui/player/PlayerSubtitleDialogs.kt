@@ -53,6 +53,7 @@ import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.subtitles.SubtitleDelay
 import com.jarvis.iptv.data.subtitles.SubtitleQuery
 import com.jarvis.iptv.data.subtitles.SubtitleSearchResult
+import com.jarvis.iptv.data.subtitles.SubtitleTitle
 import com.jarvis.iptv.ui.im.ImColors
 import com.jarvis.iptv.ui.im.ImDimens
 import com.jarvis.iptv.ui.im.ImNativeButton
@@ -325,6 +326,7 @@ internal fun PlayerSubtitleSearchDialog(
     listId: String?,
     initialTitle: String,
     initialYear: String,
+    initialImdbId: String = "",
     showSeriesFields: Boolean,
     initialSeason: String,
     initialEpisode: String,
@@ -335,6 +337,7 @@ internal fun PlayerSubtitleSearchDialog(
 ) {
     var title by remember { mutableStateOf(initialTitle) }
     var year by remember { mutableStateOf(initialYear) }
+    var imdbId by remember { mutableStateOf(initialImdbId) }
     var season by remember { mutableStateOf(initialSeason) }
     var episode by remember { mutableStateOf(initialEpisode) }
     var loading by remember { mutableStateOf(false) }
@@ -359,12 +362,13 @@ internal fun PlayerSubtitleSearchDialog(
         episode = if (showSeriesFields) episode.trim().toIntOrNull() else null,
         language = "ro",
         listId = listId,
+        imdbId = SubtitleTitle.normalizeImdbId(imdbId),
     )
 
     fun runSearch() {
         if (loading || downloading) return
         val query = buildQuery()
-        if (query.title.isBlank()) {
+        if (query.title.isBlank() && query.imdbId == null) {
             searched = true
             results = emptyList()
             errorMessage = searchFailedLabel
@@ -455,6 +459,13 @@ internal fun PlayerSubtitleSearchDialog(
                             onValueChange = { title = it },
                             placeholder = stringResource(R.string.im_subtitle_field_title),
                             modifier = Modifier.focusRequester(titleFocus),
+                        )
+                    }
+                    item(key = "subtitle_search_imdb_field") {
+                        ImTextField(
+                            value = imdbId,
+                            onValueChange = { imdbId = it.trim().take(24) },
+                            placeholder = stringResource(R.string.im_subtitle_field_imdb),
                         )
                     }
                     item(key = "subtitle_search_year_field") {

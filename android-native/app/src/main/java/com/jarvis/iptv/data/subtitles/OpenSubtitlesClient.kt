@@ -36,9 +36,14 @@ class OpenSubtitlesClient(
     fun searchUrl(query: SubtitleQuery): String {
         val builder = StringBuilder(baseUrl.trim().trimEnd('/'))
         builder.append("/search/sublanguageid-").append(legacyLanguageId(query.language))
-        val queryText = SubtitleTitle.normalizeForSearch(query.title)
-        if (queryText.isNotEmpty()) {
-            builder.append("/query-").append(encodePathSegment(queryText))
+        val imdbId = SubtitleTitle.normalizeImdbId(query.imdbId)
+        if (imdbId != null) {
+            builder.append("/imdbid-").append(imdbId)
+        } else {
+            val queryText = SubtitleTitle.normalizeForSearch(query.title)
+            if (queryText.isNotEmpty()) {
+                builder.append("/query-").append(encodePathSegment(queryText))
+            }
         }
         val season = query.season
         val episode = query.episode

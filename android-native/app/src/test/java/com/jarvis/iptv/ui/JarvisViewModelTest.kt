@@ -135,6 +135,10 @@ class JarvisViewModelTest {
             data = data.copy(favoritesByList = favorites)
         }
 
+        override suspend fun saveFavoriteChannelsByList(channels: Map<String, List<Channel>>) {
+            data = data.copy(favoriteChannelsByList = channels)
+        }
+
         override suspend fun saveHiddenGroupsByList(groups: Map<String, ProviderGroups>) {
             savedHiddenGroupsByList += groups
             data = data.copy(hiddenGroupsByList = groups)

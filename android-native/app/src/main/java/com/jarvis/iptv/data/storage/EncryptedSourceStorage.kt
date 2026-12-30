@@ -68,6 +68,7 @@ class EncryptedSourceStorage(
         val playbackPositions = readPlaybackPositions()
         val activeState = readActiveState()
         val favoritesByList = readFavoritesByList()
+        val favoriteChannelsByList = readFavoriteChannelsByList()
         val hiddenGroupsByList = readHiddenGroupsByList()
         val hiddenChannelsByList = readHiddenChannelsByList()
         val customCategories = readCustomCategories()
@@ -100,6 +101,7 @@ class EncryptedSourceStorage(
             hiddenGroupsByList = hiddenGroupsByList,
             hiddenChannelsByList = hiddenChannelsByList,
             customCategories = customCategories,
+            favoriteChannelsByList = favoriteChannelsByList,
         )
     }
 
@@ -184,6 +186,24 @@ class EncryptedSourceStorage(
                 ),
             )
         }
+    }
+
+    override suspend fun saveFavoriteChannelsByList(channels: Map<String, List<Channel>>) = withContext(io) {
+        val cleaned = channels.filterValues { it.isNotEmpty() }
+        if (cleaned.isEmpty()) {
+            prefs.remove(keyFor(KEY_FAVORITE_CHANNELS_BY_LIST))
+        } else {
+            prefs.put(
+                keyFor(KEY_FAVORITE_CHANNELS_BY_LIST),
+                encryptToBase64(
+                    json.encodeToString(
+                        MapSerializer(String.serializer(), ListSerializer(Channel.serializer())),
+                        cleaned,
+                    ),
+                ),
+            )
+        }
+        JarvisLog.i("STORAGE saveFavoriteChannelsByList lists=${cleaned.size} count=${cleaned.values.sumOf { it.size }}")
     }
 
     override suspend fun saveHiddenGroupsByList(groups: Map<String, ProviderGroups>) = withContext(io) {
@@ -382,6 +402,14 @@ class EncryptedSourceStorage(
             )
         } ?: emptyMap()
 
+    private fun readFavoriteChannelsByList(): Map<String, List<Channel>> =
+        readPref(keyFor(KEY_FAVORITE_CHANNELS_BY_LIST)) {
+            json.decodeFromString(
+                MapSerializer(String.serializer(), ListSerializer(Channel.serializer())),
+                it,
+            )
+        } ?: emptyMap()
+
     private fun readHiddenGroupsByList(): Map<String, ProviderGroups> =
         readPref(keyFor(KEY_HIDDEN_GROUPS_BY_LIST)) {
             json.decodeFromString(
@@ -481,6 +509,7 @@ class EncryptedSourceStorage(
         const val KEY_PLAYBACK_POSITIONS = "jarvis.playback.v1"
         const val KEY_ACTIVE_STATE = "jarvis.active.state.v1"
         const val KEY_FAVORITES_BY_LIST = "jarvis.favorites.byList.v1"
+        const val KEY_FAVORITE_CHANNELS_BY_LIST = "jarvis.favorites.channels.byList.v1"
         const val KEY_HIDDEN_GROUPS_BY_LIST = "jarvis.hiddenGroups.byList.v1"
         const val KEY_HIDDEN_CHANNELS_BY_LIST = "jarvis.hiddenChannels.byList.v1"
         const val KEY_CUSTOM_CATEGORIES = "jarvis.customCategories.v1"
