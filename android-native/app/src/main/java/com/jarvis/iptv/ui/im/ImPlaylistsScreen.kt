@@ -219,7 +219,10 @@ internal fun ImPlaylistsScreen(
                 onPickPrimaryCache = { primaryCachePickerOpen = true },
                 onPickSecondaryCache = { slot -> secondaryCacheSlotPicker = slot },
                 onResetSecondaryCache = viewModel::resetSecondaryCacheSelection,
-                onAdd = { view = VIEW_ADD },
+                onAdd = {
+                    viewModel.startNewList()
+                    view = VIEW_ADD
+                },
             )
         }
         fileToast?.let { message ->
@@ -247,11 +250,11 @@ internal fun ImPlaylistsScreen(
             list = modifying,
             busy = ui.source.loading || submitting || readingFile,
             onDismiss = { modifyListId = null },
-            onSaveName = { name ->
+            onSave = { name, mac ->
                 scope.launch {
                     submitting = true
                     error = null
-                    val result = viewModel.renameSavedList(modifying.id, name)
+                    val result = viewModel.updateSavedList(modifying.id, name, mac)
                     submitting = false
                     if (result.isSuccess) {
                         modifyListId = null
@@ -957,11 +960,14 @@ private fun ImModifyListDialog(
     list: SavedList,
     busy: Boolean,
     onDismiss: () -> Unit,
-    onSaveName: (String) -> Unit,
+    onSave: (String, String?) -> Unit,
     onRefresh: () -> Unit,
     error: String? = null,
 ) {
+    val stalkerSource = list.source as? SourceConfig.Stalker
     var name by remember(list.id) { mutableStateOf(list.name) }
+    var mac by remember(list.id) { mutableStateOf(stalkerSource?.mac.orEmpty()) }
+    val macInvalid = stalkerSource != null && !IM_MAC_REGEX.matches(mac.trim())
     ImTheme {
         PhoneRemoteDialog(
             onDismissRequest = { if (!busy) onDismiss() },
@@ -1001,6 +1007,29 @@ private fun ImModifyListDialog(
                             keyboardType = KeyboardType.Text,
                         ),
                     )
+                    if (stalkerSource != null) {
+                        OutlinedTextField(
+                            value = mac,
+                            onValueChange = { if (it.length <= 17) mac = it },
+                            label = { Text(stringResource(R.string.im_playlist_field_mac)) },
+                            singleLine = true,
+                            enabled = !busy,
+                            isError = macInvalid,
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Characters,
+                                keyboardType = KeyboardType.Text,
+                            ),
+                        )
+                        if (macInvalid) {
+                            Text(
+                                text = stringResource(R.string.settings_mac_invalid),
+                                color = Color(0xFFFF6B6B),
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
                     if (busy) {
                         CircularProgressIndicator(
                             color = PlaylistCyan,
@@ -1022,9 +1051,14 @@ private fun ImModifyListDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         PlaylistPillButton(
-                            label = stringResource(R.string.im_save_name),
-                            onClick = { onSaveName(name.trim()) },
-                            enabled = !busy && name.isNotBlank(),
+                            label = stringResource(R.string.im_save_changes),
+                            onClick = {
+                                onSave(
+                                    name.trim(),
+                                    if (stalkerSource != null) mac.trim() else null,
+                                )
+                            },
+                            enabled = !busy && name.isNotBlank() && !macInvalid,
                             height = 40.dp,
                             modifier = Modifier.weight(1f),
                         )

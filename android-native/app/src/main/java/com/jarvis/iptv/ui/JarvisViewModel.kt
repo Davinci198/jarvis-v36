@@ -264,20 +264,6 @@ class JarvisViewModel(
         updateSettings { it.migrateForProvider(listId, sourceId) }
     }
 
-    private fun syncDraftFromCurrent() {
-        val state = repo.state.value
-        val list = if (state.currentListId != null) {
-            state.savedLists.firstOrNull { it.id == state.currentListId }
-        } else {
-            state.savedLists.firstOrNull { it.source.sourceId == state.source?.sourceId }
-        }
-        val prefilled = prefillFromSource(state.source).copy(
-            listName = list?.name ?: _ui.value.draft.listName,
-            formReady = _ui.value.draft.formReady,
-        )
-        updateDraft { prefilled }
-    }
-
     private fun maybeAutoRefresh() {
         val settings = _ui.value.settings
         val hours = settings.autoRefreshHours
@@ -348,6 +334,17 @@ class JarvisViewModel(
     fun onListNameChange(v: String) {
         markTouched(DraftField.LIST_NAME)
         updateDraft { it.copy(listName = v.take(60)) }
+    }
+
+    fun startNewList() {
+        draftSaveJob?.cancel()
+        val ready = _ui.value.draft.formReady
+        val blank = DraftState(formReady = ready)
+        _ui.update { it.copy(draft = blank) }
+        if (!ready) return
+        draftSaveJob = viewModelScope.launch {
+            persistDraft(blank.toFormDraft())
+        }
     }
 
     private fun markTouched(field: DraftField) {
@@ -527,7 +524,6 @@ class JarvisViewModel(
         viewModelScope.launch {
             repo.activateSavedList(id).onSuccess {
                 val list = repo.state.value.savedLists.firstOrNull { it.id == id }
-                syncDraftFromCurrent()
                 showToast(if (list != null) {
                     AppMessages.t("List activated: ${list.name}", "Listă activată: ${list.name}")
                 } else {
@@ -546,7 +542,6 @@ class JarvisViewModel(
         JarvisLog.i("UI selectProvider id=$id")
         viewModelScope.launch {
             repo.selectProvider(id).onSuccess {
-                syncDraftFromCurrent()
                 maybeAutoRefresh()
             }.onFailure { error ->
                 JarvisLog.e("UI selectProvider failed", error)
@@ -559,7 +554,6 @@ class JarvisViewModel(
         JarvisLog.i("UI deactivateSavedList id=$id")
         viewModelScope.launch {
             repo.deactivateSavedList(id).onSuccess {
-                syncDraftFromCurrent()
                 maybeAutoRefresh()
                 showToast(AppMessages.t("Provider deactivated", "Provider dezactivat"))
             }.onFailure { error ->
@@ -573,10 +567,8 @@ class JarvisViewModel(
         JarvisLog.i("UI deleteSavedList id=$id")
         viewModelScope.launch {
             val list = repo.state.value.savedLists.firstOrNull { it.id == id }
-            val wasCurrent = repo.state.value.currentListId == id
             repo.deleteSavedList(id).onSuccess {
                 updateSettings { it.withoutProvider(id, list?.source?.sourceId) }
-                if (wasCurrent) syncDraftFromCurrent()
                 if (repo.state.value.currentListId != null) maybeAutoRefresh()
                 showToast(AppMessages.t("List deleted", "Listă ștearsă"))
             }.onFailure { error ->
@@ -613,14 +605,36 @@ class JarvisViewModel(
         }
     }
 
-    suspend fun renameSavedList(id: String, newName: String): Result<Unit> {
-        JarvisLog.i("UI renameSavedList id=$id")
-        val result = repo.renameSavedList(id, newName)
+    suspend fun renameSavedList(id: String, newName: String): Result<Unit> =
+        applySavedListUpdate(id, newName, null, AppMessages.t("Name updated", "Nume actualizat"))
+
+    suspend fun updateSavedList(id: String, newName: String, newMac: String?): Result<Unit> =
+        applySavedListUpdate(
+            id,
+            newName,
+            newMac,
+            AppMessages.t("List updated", "Listă actualizată"),
+        )
+
+    private suspend fun applySavedListUpdate(
+        id: String,
+        newName: String,
+        newMac: String?,
+        successToast: String,
+    ): Result<Unit> {
+        JarvisLog.i("UI updateSavedList id=$id macProvided=${newMac != null}")
+        val result = repo.updateSavedList(id, newName, newMac)
         result.onSuccess {
             if (repo.state.value.currentListId == id) {
-                updateDraft { it.copy(listName = newName.trim()) }
+                val saved = repo.state.value.savedLists.firstOrNull { it.id == id }
+                updateDraft { draft ->
+                    when (val source = saved?.source) {
+                        is SourceConfig.Stalker -> draft.copy(listName = newName.trim(), mac = source.mac)
+                        else -> draft.copy(listName = newName.trim())
+                    }
+                }
             }
-            showToast(AppMessages.t("Name updated", "Nume actualizat"))
+            showToast(successToast)
         }
         return result
     }
@@ -1131,7 +1145,6 @@ class JarvisViewModel(
                 }
                 repo.hydrate()
                 migrateSettingsForCurrentProvider()
-                syncDraftFromCurrent()
                 scheduleCategoriesRefresh()
                 scheduleProviderChannelsRefresh()
                 JarvisLog.i("UI profile switched id=${manager.activeProfileId()}")
@@ -1566,7 +1579,6 @@ class JarvisViewModel(
             return false
         }
         _ui.update { it.copy(activeListId = listId) }
-        syncDraftFromCurrent()
         maybeAutoRefresh()
         return true
     }
@@ -1782,7 +1794,6 @@ class JarvisViewModel(
                 } else {
                     migrateSettingsForCurrentProvider()
                 }
-                syncDraftFromCurrent()
                 JarvisLog.i("UI backup restored")
             }
             result
@@ -1910,11 +1921,11 @@ class JarvisViewModel(
                 listName = stored.listName,
             )
         } else {
-            prefillFromSource(repo.state.value.source)
+            DraftState()
         }
         val hadPreHydrationEdits = touchedBeforeHydration.isNotEmpty()
         JarvisLog.i(
-            "UI draft restore source=${if (stored != null) "stored" else "prefill"} " +
+            "UI draft restore source=${if (stored != null) "stored" else "blank"} " +
                 "preHydrationEdits=$hadPreHydrationEdits"
         )
         _ui.update { state ->
@@ -1943,30 +1954,6 @@ class JarvisViewModel(
         if (DraftField.MAC in touchedBeforeHydration) merged = merged.copy(mac = edited.mac)
         if (DraftField.LIST_NAME in touchedBeforeHydration) merged = merged.copy(listName = edited.listName)
         return merged
-    }
-
-    private fun prefillFromSource(source: SourceConfig?): DraftState = when (source) {
-        is SourceConfig.M3uUrl -> DraftState(
-            mode = SourceMode.M3U_URL,
-            m3uUrl = source.url,
-            m3uMac = source.mac.orEmpty(),
-            epgUrl = source.epgUrl.orEmpty(),
-        )
-
-        is SourceConfig.Xtream -> DraftState(
-            mode = SourceMode.XTREAM,
-            host = source.host,
-            username = source.username,
-            password = source.password,
-        )
-
-        is SourceConfig.Stalker -> DraftState(
-            mode = SourceMode.STALKER,
-            portal = source.portal,
-            mac = source.mac,
-        )
-
-        is SourceConfig.M3uFile, null -> DraftState(mode = SourceMode.M3U_URL)
     }
 
     private fun updateDraft(transform: (DraftState) -> DraftState) {

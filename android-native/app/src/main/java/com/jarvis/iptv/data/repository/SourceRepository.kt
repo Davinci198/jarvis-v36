@@ -2037,7 +2037,14 @@ class SourceRepository(
         }
     }
 
-    suspend fun renameSavedList(id: String, newName: String): Result<Unit> = sourceMutex.withLock {
+    suspend fun renameSavedList(id: String, newName: String): Result<Unit> =
+        updateSavedList(id, newName, newMac = null)
+
+    suspend fun updateSavedList(
+        id: String,
+        newName: String,
+        newMac: String? = null,
+    ): Result<Unit> = sourceMutex.withLock {
         val state = _state.value
         val list = state.savedLists.firstOrNull { it.id == id }
             ?: return@withLock Result.failure(
@@ -2073,20 +2080,48 @@ class SourceRepository(
                 ),
             )
         }
-        if (list.name.trim() == trimmed) {
+        val updatedSource = when (val source = list.source) {
+            is SourceConfig.Stalker -> {
+                if (newMac == null) {
+                    source
+                } else {
+                    val normalizedMac = try {
+                        StalkerUtils.normalizeMac(newMac)
+                    } catch (error: Exception) {
+                        return@withLock Result.failure(error)
+                    }
+                    source.copy(mac = normalizedMac)
+                }
+            }
+            else -> source
+        }
+        if (list.name.trim() == trimmed && updatedSource == list.source) {
             return@withLock Result.success(Unit)
         }
-        val updatedList = list.copy(name = trimmed)
+        val updatedList = list.copy(name = trimmed, source = updatedSource)
         val updatedLists = state.savedLists.map { if (it.id == id) updatedList else it }
+        val sourceChanged = updatedSource != list.source
+        val isCurrent = state.currentListId == id
         try {
             storage.saveSavedLists(updatedLists)
-            _state.update { it.copy(savedLists = updatedLists) }
-            JarvisLog.i("REPO renameSavedList id=$id name=${JarvisLog.scrub(trimmed)}")
+            if (isCurrent && sourceChanged) {
+                storage.saveSource(updatedSource)
+            }
+            _state.update { current ->
+                if (isCurrent && sourceChanged) {
+                    current.copy(savedLists = updatedLists, source = updatedSource)
+                } else {
+                    current.copy(savedLists = updatedLists)
+                }
+            }
+            JarvisLog.i(
+                "REPO updateSavedList id=$id name=${JarvisLog.scrub(trimmed)} sourceChanged=$sourceChanged",
+            )
             Result.success(Unit)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            JarvisLog.e("REPO renameSavedList failed", error)
+            JarvisLog.e("REPO updateSavedList failed", error)
             Result.failure(error)
         }
     }

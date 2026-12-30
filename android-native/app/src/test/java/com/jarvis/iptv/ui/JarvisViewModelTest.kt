@@ -286,7 +286,7 @@ class JarvisViewModelTest {
     }
 
     @Test
-    fun prefillsFormFromActiveSourceWhenNoDraft() = runTest {
+    fun startsBlankDraftWhenNoStoredDraft() = runTest {
         val activeSource = SourceConfig.M3uUrl(
             url = "http://active.example/list.m3u",
             mac = "00:1A:79:11:22:33",
@@ -308,9 +308,79 @@ class JarvisViewModelTest {
         val draft = vm.ui.value.draft
         assertTrue(draft.formReady)
         assertEquals(SourceMode.M3U_URL, draft.mode)
-        assertEquals("http://active.example/list.m3u", draft.m3uUrl)
-        assertEquals("00:1A:79:11:22:33", draft.m3uMac)
+        assertEquals("", draft.m3uUrl)
+        assertEquals("", draft.m3uMac)
+        assertEquals("", draft.listName)
         assertTrue(storage.savedDrafts.isEmpty())
+    }
+
+    @Test
+    fun startNewListClearsPreviousDraft() = runTest {
+        val storedDraft = FormDraft(
+            mode = SourceMode.STALKER,
+            portal = "http://portal.example/c/",
+            mac = "00:1A:79:AA:BB:CC",
+            listName = "My provider",
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = null,
+                channels = emptyList(),
+                favorites = emptySet(),
+                draft = storedDraft,
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+        assertEquals(SourceMode.STALKER, vm.ui.value.draft.mode)
+        assertEquals("00:1A:79:AA:BB:CC", vm.ui.value.draft.mac)
+
+        vm.startNewList()
+        advanceUntilIdle()
+
+        val draft = vm.ui.value.draft
+        assertTrue(draft.formReady)
+        assertEquals(SourceMode.M3U_URL, draft.mode)
+        assertEquals("", draft.m3uUrl)
+        assertEquals("", draft.m3uMac)
+        assertEquals("", draft.epgUrl)
+        assertEquals("", draft.host)
+        assertEquals("", draft.username)
+        assertEquals("", draft.password)
+        assertEquals("", draft.portal)
+        assertEquals("", draft.mac)
+        assertEquals("", draft.listName)
+        val saved = storage.savedDrafts.last()
+        assertEquals(FormDraft(), saved)
+    }
+
+    @Test
+    fun activatingProviderDoesNotPrefillAddForm() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one" }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.onM3uUrlChange("http://example.com/a.m3u")
+        vm.onListNameChange("A")
+        vm.submit()
+        advanceUntilIdle()
+        val idA = vm.ui.value.source.savedLists.single().id
+        vm.onM3uUrlChange("http://example.com/b.m3u")
+        vm.onListNameChange("B")
+        vm.submit()
+        advanceUntilIdle()
+
+        vm.startNewList()
+        advanceUntilIdle()
+        vm.activateSavedList(idA)
+        advanceUntilIdle()
+
+        val draft = vm.ui.value.draft
+        assertEquals("", draft.m3uUrl)
+        assertEquals("", draft.listName)
     }
 
     @Test
@@ -685,7 +755,7 @@ class JarvisViewModelTest {
 
         vm.activateSavedList(listA.id)
         advanceUntilIdle()
-        assertEquals("A", vm.ui.value.draft.listName)
+        assertEquals("B", vm.ui.value.draft.listName)
         assertEquals(listA.source, vm.ui.value.source.source)
         assertEquals("Listă activată: A", vm.ui.value.draft.toast)
 
@@ -992,7 +1062,7 @@ class JarvisViewModelTest {
         vm.deactivateSavedList(listB.id)
         advanceUntilIdle()
         assertEquals("A", vm.ui.value.source.savedLists.first { it.id == vm.ui.value.source.currentListId }.name)
-        assertEquals("A", vm.ui.value.draft.listName)
+        assertEquals("B", vm.ui.value.draft.listName)
         assertEquals("Provider dezactivat", vm.ui.value.draft.toast)
 
         val currentA = vm.ui.value.source.currentListId!!
@@ -1056,7 +1126,7 @@ class JarvisViewModelTest {
     }
 
     @Test
-    fun selectProviderSwitchesDraftAndAutoRefreshesStaleProvider() = runTest {
+    fun selectProviderAutoRefreshesStaleProviderWithoutRefillingDraft() = runTest {
         val storage = FakeStorage()
         val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one\n#EXTINF:-1,Two\nhttp://example.com/two" }
         val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
@@ -1091,7 +1161,7 @@ class JarvisViewModelTest {
 
         vm.selectProvider(listA.id)
         advanceUntilIdle()
-        assertEquals("A", vm.ui.value.draft.listName)
+        assertEquals("B", vm.ui.value.draft.listName)
         assertEquals(listA.id, vm.ui.value.source.currentListId)
         assertTrue(vm.ui.value.settings.lastPlaylistRefreshByList[listA.id]!! > 0L)
         assertTrue(m3u.calls.size > callsBefore)

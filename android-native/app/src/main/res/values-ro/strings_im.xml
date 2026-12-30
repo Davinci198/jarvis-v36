@@ -114,6 +114,7 @@
     <string name="im_modify_list_title">Modifică lista</string>
     <string name="im_provider_name_label">Nume provider</string>
     <string name="im_save_name">Salvează numele</string>
+    <string name="im_save_changes">Salvează modificările</string>
     <string name="im_refresh_list">Actualizează lista</string>
     <string name="im_cache_empty">Nicio sursă activă.</string>
     <string name="im_cache_total">Total</string>
