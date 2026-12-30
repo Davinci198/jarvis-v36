@@ -15,6 +15,7 @@ import com.jarvis.iptv.data.model.ChannelRef
 import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.PlaybackTarget
 import com.jarvis.iptv.data.model.ResolvedCategoryEntry
+import com.jarvis.iptv.data.model.SavedListEdit
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
@@ -668,31 +669,60 @@ class JarvisViewModel(
     }
 
     suspend fun renameSavedList(id: String, newName: String): Result<Unit> =
-        applySavedListUpdate(id, newName, null, AppMessages.t("Name updated", "Nume actualizat"))
-
-    suspend fun updateSavedList(id: String, newName: String, newMac: String?): Result<Unit> =
         applySavedListUpdate(
             id,
-            newName,
-            newMac,
+            SavedListEdit(name = newName),
+            AppMessages.t("Name updated", "Nume actualizat"),
+        )
+
+    suspend fun updateSavedList(
+        id: String,
+        edit: SavedListEdit,
+    ): Result<Unit> = applySavedListUpdate(
+        id,
+        edit,
+        AppMessages.t("List updated", "Listă actualizată"),
+    )
+
+    suspend fun updateSavedList(id: String, newName: String, newMac: String? = null): Result<Unit> =
+        applySavedListUpdate(
+            id,
+            SavedListEdit(name = newName, mac = newMac),
             AppMessages.t("List updated", "Listă actualizată"),
         )
 
     private suspend fun applySavedListUpdate(
         id: String,
-        newName: String,
-        newMac: String?,
+        edit: SavedListEdit,
         successToast: String,
     ): Result<Unit> {
-        JarvisLog.i("UI updateSavedList id=$id macProvided=${newMac != null}")
-        val result = repo.updateSavedList(id, newName, newMac)
+        JarvisLog.i("UI updateSavedList id=$id macProvided=${edit.mac != null}")
+        val result = repo.updateSavedList(id, edit)
         result.onSuccess {
             if (repo.state.value.currentListId == id) {
                 val saved = repo.state.value.savedLists.firstOrNull { it.id == id }
+                val resolvedName = saved?.name ?: edit.name.trim()
                 updateDraft { draft ->
                     when (val source = saved?.source) {
-                        is SourceConfig.Stalker -> draft.copy(listName = newName.trim(), mac = source.mac)
-                        else -> draft.copy(listName = newName.trim())
+                        is SourceConfig.Stalker -> draft.copy(
+                            listName = resolvedName,
+                            portal = source.portal,
+                            mac = source.mac,
+                        )
+                        is SourceConfig.M3uUrl -> draft.copy(
+                            listName = resolvedName,
+                            m3uUrl = source.url,
+                            m3uMac = source.mac.orEmpty(),
+                            epgUrl = source.epgUrl.orEmpty(),
+                        )
+                        is SourceConfig.Xtream -> draft.copy(
+                            listName = resolvedName,
+                            host = source.host,
+                            username = source.username,
+                            password = source.password,
+                        )
+                        is SourceConfig.M3uFile -> draft.copy(listName = resolvedName)
+                        null -> draft.copy(listName = resolvedName)
                     }
                 }
             }

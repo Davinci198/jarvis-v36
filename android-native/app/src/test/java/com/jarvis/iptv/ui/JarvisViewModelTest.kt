@@ -20,6 +20,7 @@ import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
+import com.jarvis.iptv.data.model.SavedListEdit
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.model.WatchHistoryEntry
@@ -1052,6 +1053,122 @@ class JarvisViewModelTest {
         advanceUntilIdle()
         assertTrue(invalid.isFailure)
     }
+    @Test
+    fun updateSavedListEditSyncsStalkerPortalMacAndDraft() = runTest {
+        val storage = FakeStorage()
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.example/c/",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = listOf(
+                    Channel(
+                        id = "stalker-live-1",
+                        name = "One",
+                        kind = ChannelKind.LIVE,
+                        cmd = "create_link x",
+                        stalker = true,
+                    ),
+                ),
+                warnings = emptyList(),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+        vm.onModeChange(SourceMode.STALKER)
+        vm.onPortalChange("http://portal.example/c/")
+        vm.onMacChange("00:1A:79:AA:BB:CC")
+        vm.onListNameChange("A")
+        vm.submit()
+        advanceUntilIdle()
+        val id = vm.ui.value.source.savedLists.single().id
+        val updated = vm.updateSavedList(
+            id,
+            SavedListEdit(
+                name = "Renamed",
+                portal = "http://new.example:8080/c/",
+                mac = "11-22-33-44-55-66",
+            ),
+        )
+        advanceUntilIdle()
+        assertTrue(updated.isSuccess)
+        val savedSource = vm.ui.value.source.savedLists.single().source as SourceConfig.Stalker
+        assertEquals("http://new.example:8080", savedSource.portal)
+        assertEquals("11:22:33:44:55:66", savedSource.mac)
+        val draft = vm.ui.value.draft
+        assertEquals("Renamed", draft.listName)
+        assertEquals("http://new.example:8080", draft.portal)
+        assertEquals("11:22:33:44:55:66", draft.mac)
+    }
+
+    @Test
+    fun updateSavedListEditSyncsM3uFieldsToDraft() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one" }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+        vm.onM3uUrlChange("http://old.example/a.m3u")
+        vm.onListNameChange("A")
+        vm.submit()
+        advanceUntilIdle()
+        val id = vm.ui.value.source.savedLists.single().id
+        val updated = vm.updateSavedList(
+            id,
+            SavedListEdit(
+                name = "B",
+                url = "http://new.example/b.m3u",
+                mac = "11-22-33-44-55-66",
+                epgUrl = "http://epg.example/e.xml",
+            ),
+        )
+        advanceUntilIdle()
+        assertTrue(updated.isSuccess)
+        val draft = vm.ui.value.draft
+        assertEquals("B", draft.listName)
+        assertEquals("http://new.example/b.m3u", draft.m3uUrl)
+        assertEquals("11:22:33:44:55:66", draft.m3uMac)
+        assertEquals("http://epg.example/e.xml", draft.epgUrl)
+    }
+
+    @Test
+    fun updateSavedListEditSyncsXtreamFieldsToDraft() = runTest {
+        val storage = FakeStorage()
+        val xtream = FakeXtream().apply {
+            result = XtreamLoadResult(
+                channels = listOf(Channel(id = "x1", name = "One", kind = ChannelKind.LIVE, url = "http://x/1")),
+                warnings = emptyList(),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), xtream, FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+        vm.onModeChange(SourceMode.XTREAM)
+        vm.onHostChange("http://old.example:8080")
+        vm.onUsernameChange("u1")
+        vm.onPasswordChange("p1")
+        vm.onListNameChange("XT A")
+        vm.submit()
+        advanceUntilIdle()
+        val id = vm.ui.value.source.savedLists.single().id
+        val updated = vm.updateSavedList(
+            id,
+            SavedListEdit(
+                name = "XT B",
+                host = "http://new.example:9090",
+                username = "u2",
+                password = "p2",
+            ),
+        )
+        advanceUntilIdle()
+        assertTrue(updated.isSuccess)
+        val draft = vm.ui.value.draft
+        assertEquals("XT B", draft.listName)
+        assertEquals("http://new.example:9090", draft.host)
+        assertEquals("u2", draft.username)
+        assertEquals("p2", draft.password)
+    }
+
     @Test
     fun remoteSearchUpdatesStateAndHandlesErrorsAndLiveSkip() = runTest {
         val storage = FakeStorage()
