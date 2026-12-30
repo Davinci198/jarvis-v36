@@ -224,6 +224,9 @@ class JarvisViewModelTest {
         var error: Throwable? = null
         val loadCalls = mutableListOf<Pair<String, String>>()
         var seasons: List<StalkerSeason> = emptyList()
+        var searchResults: List<Channel> = emptyList()
+        var searchError: Throwable? = null
+        val searchCalls = mutableListOf<Triple<String, ChannelKind?, String>>()
 
         override suspend fun load(
             portalRaw: String,
@@ -249,6 +252,17 @@ class JarvisViewModelTest {
             macRaw: String,
             seriesId: String,
         ): List<StalkerSeason> = seasons
+
+        override suspend fun search(
+            portalRaw: String,
+            macRaw: String,
+            kind: ChannelKind?,
+            query: String,
+        ): List<Channel> {
+            searchCalls += Triple(portalRaw, kind, query)
+            searchError?.let { throw it }
+            return searchResults
+        }
     }
 
     @Test
@@ -1038,6 +1052,79 @@ class JarvisViewModelTest {
         advanceUntilIdle()
         assertTrue(invalid.isFailure)
     }
+    @Test
+    fun remoteSearchUpdatesStateAndHandlesErrorsAndLiveSkip() = runTest {
+        val storage = FakeStorage()
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.example/c/",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = listOf(
+                    Channel(
+                        id = "stalker-live-1",
+                        name = "One",
+                        kind = ChannelKind.LIVE,
+                        cmd = "create_link x",
+                        stalker = true,
+                    ),
+                ),
+                warnings = emptyList(),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+        vm.onModeChange(SourceMode.STALKER)
+        vm.onPortalChange("http://portal.example/c/")
+        vm.onMacChange("00:1A:79:AA:BB:CC")
+        vm.onListNameChange("Portal")
+        vm.submit()
+        advanceUntilIdle()
+
+        val hit = Channel(
+            id = "stalker-series-4836:4836",
+            name = "Krapopolis",
+            group = "Shows",
+            kind = ChannelKind.SERIES,
+            seriesId = "4836:4836",
+            stalker = true,
+        )
+        stalker.searchResults = listOf(hit)
+        vm.searchRemote("  Krapopolis  ", ChannelKind.SERIES)
+        advanceUntilIdle()
+
+        val state = vm.ui.value.remoteSearch
+        assertEquals("Krapopolis", state.query)
+        assertEquals(ChannelKind.SERIES, state.kind)
+        assertFalse(state.loading)
+        assertNull(state.error)
+        assertEquals(1, state.results.size)
+        assertEquals("Portal", state.results.single().providerName)
+        assertEquals(hit, state.results.single().channel)
+        assertEquals(ChannelKind.SERIES, stalker.searchCalls.last().second)
+        assertEquals("Krapopolis", stalker.searchCalls.last().third)
+
+        val callsBeforeLive = stalker.searchCalls.size
+        vm.searchRemote("One", ChannelKind.LIVE)
+        advanceUntilIdle()
+        assertEquals(callsBeforeLive, stalker.searchCalls.size)
+
+        vm.clearRemoteSearch()
+        advanceUntilIdle()
+        assertTrue(vm.ui.value.remoteSearch.results.isEmpty())
+        assertEquals("", vm.ui.value.remoteSearch.query)
+        assertFalse(vm.ui.value.remoteSearch.loading)
+
+        stalker.searchError = IllegalStateException("boom")
+        vm.searchRemote("Matrix", ChannelKind.VOD)
+        advanceUntilIdle()
+        val failed = vm.ui.value.remoteSearch
+        assertEquals("Matrix", failed.query)
+        assertFalse(failed.loading)
+        assertEquals("boom", failed.error)
+        assertTrue(failed.results.isEmpty())
+    }
+
     @Test
     fun deactivateSwitchesOrShowsLastActiveError() = runTest {
         val storage = FakeStorage()

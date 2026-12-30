@@ -12,6 +12,7 @@ import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.PlaybackPositions
 import com.jarvis.iptv.data.model.ProviderGroups
+import com.jarvis.iptv.data.model.RemoteSearchResult
 import com.jarvis.iptv.data.model.ResolvedCategoryEntry
 import com.jarvis.iptv.data.model.ResolvedCustomCategory
 import com.jarvis.iptv.data.model.SavedList
@@ -2823,6 +2824,44 @@ class SourceRepository(
                     hiddenChannelIds = hiddenByList[list.id].orEmpty(),
                 )
             }
+    }
+
+    /**
+     * Queries portal-side search for active Stalker providers. Live channels are
+     * already loaded completely, so live searches are local-only.
+     */
+    suspend fun searchStalkerProviders(
+        query: String,
+        kind: ChannelKind?,
+    ): Result<List<RemoteSearchResult>> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || kind == ChannelKind.LIVE) {
+            return Result.success(emptyList())
+        }
+        val state = _state.value
+        val lists = state.savedLists.filter {
+            it.id in state.activeListIds && it.source is SourceConfig.Stalker
+        }
+        if (lists.isEmpty()) return Result.success(emptyList())
+        val results = mutableListOf<RemoteSearchResult>()
+        var firstError: Exception? = null
+        for (list in lists) {
+            val source = list.source as SourceConfig.Stalker
+            try {
+                val channels = stalker.search(source.portal, source.mac, kind, trimmed)
+                results += channels.map { RemoteSearchResult(list.id, list.name, it) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (firstError == null) firstError = error
+                JarvisLog.w("REPO searchStalker list=${list.id} failed: ${error.message}")
+            }
+        }
+        return if (results.isEmpty() && firstError != null) {
+            Result.failure(firstError)
+        } else {
+            Result.success(results)
+        }
     }
 
     /**

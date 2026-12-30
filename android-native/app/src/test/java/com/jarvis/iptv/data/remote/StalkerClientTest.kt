@@ -238,6 +238,72 @@ class StalkerClientTest {
     }
 
     @Test
+    fun searchQueriesPortalForMoviesAndSeries() = runBlocking {
+        val base = server.url("/").toString().trimEnd('/')
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl ?: return MockResponse().setResponseCode(400)
+                if (url.encodedPath != "/server/load.php") return MockResponse().setResponseCode(404)
+                val stype = url.queryParameter("type")
+                val action = url.queryParameter("action")
+                return when {
+                    stype == "stb" && action == "handshake" ->
+                        json("""{"js":{"token":"TOKEN123"}}""")
+                    stype == "vod" && action == "get_categories" ->
+                        json("""{"js":[{"id":"5","title":"Films"}]}""")
+                    stype == "series" && action == "get_categories" ->
+                        json("""{"js":[{"id":"6","title":"Shows"}]}""")
+                    stype == "vod" && action == "get_ordered_list" -> json(
+                        """{"js":{"total_items":1,"max_page_items":10,"data":[""" +
+                            """{"id":"201","name":"The Matrix","cmd":"/media/201","category_id":"5"}]}}""",
+                    )
+                    stype == "series" && action == "get_ordered_list" -> json(
+                        """{"js":{"total_items":1,"max_page_items":10,"data":[""" +
+                            """{"id":"301:301","name":"Matrix Show","series_id":"301","category_id":"6"}]}}""",
+                    )
+                    else -> MockResponse().setResponseCode(404).setBody("unexpected $stype/$action")
+                }
+            }
+        }
+        val client = StalkerClient(HttpFetcher())
+        val results = client.search(
+            "$base/c/",
+            "00-1a-79-aa-bb-cc",
+            kind = null,
+            query = "Matrix",
+        )
+
+        assertEquals(listOf("The Matrix", "Matrix Show"), results.map { it.name })
+        val movie = results[0]
+        assertEquals(ChannelKind.VOD, movie.kind)
+        assertEquals("Films", movie.group)
+        assertEquals("/media/201", movie.cmd)
+        assertTrue(movie.stalker)
+        val series = results[1]
+        assertEquals(ChannelKind.SERIES, series.kind)
+        assertEquals("Shows", series.group)
+        assertEquals("301", series.seriesId)
+        assertNull(series.cmd)
+
+        val requests = mutableListOf<RecordedRequest>()
+        repeat(server.requestCount) { requests += server.takeRequest() }
+        val lists = requests.filter { it.requestUrl?.queryParameter("action") == "get_ordered_list" }
+        assertEquals(2, lists.size)
+        assertTrue(lists.all { it.requestUrl?.queryParameter("search") == "Matrix" })
+        assertEquals(setOf("vod", "series"), lists.map { it.requestUrl?.queryParameter("type") }.toSet())
+
+        val requestsBeforeLive = server.requestCount
+        assertTrue(
+            client.search("$base/c/", "00:1A:79:AA:BB:CC", ChannelKind.LIVE, "Matrix").isEmpty(),
+        )
+        assertTrue(client.search("$base/c/", "00:1A:79:AA:BB:CC", null, "   ").isEmpty())
+        assertEquals(requestsBeforeLive, server.requestCount)
+
+        val moviesOnly = client.search("$base/c/", "00:1A:79:AA:BB:CC", ChannelKind.VOD, "Matrix")
+        assertEquals(listOf("The Matrix"), moviesOnly.map { it.name })
+    }
+
+    @Test
     fun loadLiveOnlyFetchesLiveEndpoints() = runBlocking {
         val base = server.url("/").toString().trimEnd('/')
         server.dispatcher = object : Dispatcher() {

@@ -74,6 +74,19 @@ internal object ImSearchModel {
         }
     }
 
+    fun merge(
+        local: List<ImSearchResult>,
+        remote: List<ImSearchResult>,
+        kind: ChannelKind?,
+    ): List<ImSearchResult> {
+        if (remote.isEmpty()) return local
+        val seen = local.mapTo(HashSet()) { it.key }
+        val extra = remote.filter { result ->
+            (kind == null || result.channel.kind == kind) && seen.add(result.key)
+        }
+        return if (extra.isEmpty()) local else local + extra
+    }
+
     fun searchPrograms(
         candidates: List<ImSearchResult>,
         epg: EpgState,

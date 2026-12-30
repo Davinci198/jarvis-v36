@@ -84,6 +84,7 @@ class JarvisViewModel(
     val ui: StateFlow<JarvisUiState> = _ui.asStateFlow()
 
     private var draftSaveJob: Job? = null
+    private var remoteSearchJob: Job? = null
     private var categoriesJob: Job? = null
     private var providerChannelsJob: Job? = null
     private var providerChannelsRefreshPending = false
@@ -344,6 +345,67 @@ class JarvisViewModel(
         if (!ready) return
         draftSaveJob = viewModelScope.launch {
             persistDraft(blank.toFormDraft())
+        }
+    }
+
+    fun searchRemote(query: String, kind: ChannelKind?) {
+        val trimmed = query.trim()
+        remoteSearchJob?.cancel()
+        remoteSearchJob = null
+        if (trimmed.isEmpty() || kind == ChannelKind.LIVE) {
+            _ui.update { state ->
+                if (state.remoteSearch == RemoteSearchState()) state
+                else state.copy(remoteSearch = RemoteSearchState())
+            }
+            return
+        }
+        _ui.update { state ->
+            state.copy(
+                remoteSearch = RemoteSearchState(
+                    query = trimmed,
+                    kind = kind,
+                    loading = true,
+                ),
+            )
+        }
+        remoteSearchJob = viewModelScope.launch {
+            val result = repo.searchStalkerProviders(trimmed, kind)
+            if (_ui.value.remoteSearch.query != trimmed || _ui.value.remoteSearch.kind != kind) {
+                return@launch
+            }
+            val next = result.fold(
+                onSuccess = { hits ->
+                    val settings = _ui.value.settings
+                    val visible = if (!settings.parentalLockEnabled) {
+                        hits
+                    } else {
+                        hits.filterNot { ParentalControl.isAdultChannel(it.channel) }
+                    }
+                    RemoteSearchState(
+                        query = trimmed,
+                        kind = kind,
+                        results = visible,
+                    )
+                },
+                onFailure = { error ->
+                    RemoteSearchState(
+                        query = trimmed,
+                        kind = kind,
+                        error = error.message
+                            ?: AppMessages.t("Search failed.", "Căutarea a eșuat."),
+                    )
+                },
+            )
+            _ui.update { it.copy(remoteSearch = next) }
+        }
+    }
+
+    fun clearRemoteSearch() {
+        remoteSearchJob?.cancel()
+        remoteSearchJob = null
+        _ui.update { state ->
+            if (state.remoteSearch == RemoteSearchState()) state
+            else state.copy(remoteSearch = RemoteSearchState())
         }
     }
 

@@ -92,6 +92,17 @@ interface StalkerRemote {
         portalRaw: String,
         macRaw: String,
     ): StalkerCategoryLookup? = null
+
+    /**
+     * Portal-side search for VOD/series items not present in the capped local cache.
+     * Returns an empty list when the remote does not support search.
+     */
+    suspend fun search(
+        portalRaw: String,
+        macRaw: String,
+        kind: ChannelKind?,
+        query: String,
+    ): List<Channel> = emptyList()
 }
 
 object StalkerUtils {
@@ -332,6 +343,54 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         if (groups.isEmpty()) return null
         JarvisLog.i("STALKER liveCategories mapped=${groups.size} order=${order.size}")
         return StalkerCategoryLookup(groups, order.toList())
+    }
+
+    override suspend fun search(
+        portalRaw: String,
+        macRaw: String,
+        kind: ChannelKind?,
+        query: String,
+    ): List<Channel> {
+        val cleanedQuery = query.trim()
+        if (cleanedQuery.isEmpty() || cleanedQuery.length > 100 || kind == ChannelKind.LIVE) {
+            return emptyList()
+        }
+        val mac = StalkerUtils.normalizeMac(macRaw)
+        val portal = StalkerUtils.normalizePortal(portalRaw)
+        val sections = when (kind) {
+            ChannelKind.VOD -> listOf("vod")
+            ChannelKind.SERIES -> listOf("series")
+            null -> listOf("vod", "series")
+            ChannelKind.LIVE -> return emptyList()
+        }
+        val token = getToken(portal, mac)
+        val seen = mutableMapOf<String, Int>()
+        val results = mutableListOf<Channel>()
+        for (stype in sections) {
+            val channelKind = if (stype == "vod") ChannelKind.VOD else ChannelKind.SERIES
+            val genres = try {
+                categories(portal, mac, token, stype, "get_categories")
+            } catch (_: StalkerException) {
+                emptyMap()
+            }
+            val items = pagedList(
+                portal = portal,
+                mac = mac,
+                token = token,
+                stype = stype,
+                action = "get_ordered_list",
+                extra = mapOf("search" to cleanedQuery),
+                maxPages = MAX_SEARCH_PAGES,
+            )
+            for (item in items) {
+                mapItem(portal, item, channelKind, genres, seen)?.let { results += it }
+            }
+        }
+        JarvisLog.i(
+            "STALKER search done kind=${kind?.name ?: "all"} results=${results.size} " +
+                "portal=${UrlSafety.maskUrl(portal.root)}",
+        )
+        return results
     }
 
     override suspend fun resolveLink(
@@ -782,10 +841,11 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         stype: String,
         action: String,
         extra: Map<String, String> = emptyMap(),
+        maxPages: Int = MAX_PAGES,
     ): List<JsonObject> {
         val collected = mutableListOf<JsonObject>()
         var page = 1
-        while (page <= MAX_PAGES) {
+        while (page <= maxPages) {
             val params = linkedMapOf(
                 "type" to stype,
                 "action" to action,
@@ -917,6 +977,7 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
     companion object {
         private const val TOKEN_TTL_MS = 10 * 60 * 1000L
         private const val MAX_PAGES = 50
+        private const val MAX_SEARCH_PAGES = 3
         private const val STALKER_MAX_BYTES = 32 * 1024 * 1024
         private val ITEM_KEYS = listOf("data", "results", "channels", "items")
         private val WHITESPACE_RE = Regex("\\s+")

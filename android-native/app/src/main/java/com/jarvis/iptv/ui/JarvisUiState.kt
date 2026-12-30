@@ -3,7 +3,9 @@ package com.jarvis.iptv.ui
 import com.jarvis.iptv.data.epg.EpgState
 import com.jarvis.iptv.data.model.ActiveProviderChannels
 import com.jarvis.iptv.data.model.Channel
+import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.PlaybackTarget
+import com.jarvis.iptv.data.model.RemoteSearchResult
 import com.jarvis.iptv.data.model.ResolvedCustomCategory
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceMode
@@ -54,6 +56,14 @@ data class PlaybackFailure(
     val timestampMs: Long,
 )
 
+data class RemoteSearchState(
+    val query: String = "",
+    val kind: ChannelKind? = null,
+    val results: List<RemoteSearchResult> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
 data class JarvisUiState(
     val source: SourceState = SourceState(),
     val draft: DraftState = DraftState(),
@@ -65,6 +75,7 @@ data class JarvisUiState(
     val resolvedCategories: List<ResolvedCustomCategory> = emptyList(),
     val activeProviderChannels: List<ActiveProviderChannels> = emptyList(),
     val secondaryProviderChannels: List<ActiveProviderChannels> = emptyList(),
+    val remoteSearch: RemoteSearchState = RemoteSearchState(),
     val activeSeries: Channel? = null,
     val activeSeriesEpisodes: List<SeriesEpisode> = emptyList(),
     val update: UpdateState = UpdateState(),

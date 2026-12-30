@@ -65,3 +65,10 @@ data class ActiveProviderChannels(
     val hiddenLiveGroups: Set<String> = emptySet(),
     val favorites: Set<String> = emptySet(),
 )
+
+/** A channel returned by a live portal-side search, tied to its owning provider list. */
+data class RemoteSearchResult(
+    val listId: String,
+    val providerName: String,
+    val channel: Channel,
+)

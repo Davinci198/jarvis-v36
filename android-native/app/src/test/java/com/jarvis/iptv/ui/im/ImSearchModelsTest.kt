@@ -98,6 +98,23 @@ class ImSearchModelsTest {
     }
 
     @Test
+    fun mergeAddsRemoteResultsWithoutDuplicatesOrWrongKinds() {
+        val local = listOf(
+            ImSearchResult("list-a", "Alpha", channel("series-1", "Matrix Show", "Shows", ChannelKind.SERIES)),
+        )
+        val remote = listOf(
+            ImSearchResult("list-a", "Alpha", channel("series-1", "Matrix Show", "Shows", ChannelKind.SERIES)),
+            ImSearchResult("list-a", "Alpha", channel("series-2", "Matrix Reloaded", "Shows", ChannelKind.SERIES)),
+            ImSearchResult("list-a", "Alpha", channel("movie-1", "Matrix Movie", "Films", ChannelKind.VOD)),
+        )
+
+        val merged = ImSearchModel.merge(local, remote, ChannelKind.SERIES)
+
+        assertEquals(listOf("series-1", "series-2"), merged.map { it.channel.id })
+        assertEquals(listOf("series-1", "series-2", "movie-1"), ImSearchModel.merge(local, remote, null).map { it.channel.id })
+    }
+
+    @Test
     fun searchProgramsMatchesTitleAndDescriptionForUpcomingPrograms() {
         val live = channel("live-1", "Pro TV", "News", ChannelKind.LIVE)
         val vod = channel("vod-1", "Movie", "News", ChannelKind.VOD)

@@ -71,6 +71,8 @@
     <string name="im_search_programs_section">Emisiuni</string>
     <string name="im_search_empty_title">Niciun rezultat</string>
     <string name="im_search_empty_hint">Încearcă alt nume sau schimbă filtrul de tip.</string>
+    <string name="im_search_loading">Se caută în portal...</string>
+    <string name="im_search_loading_hint">Se interoghează filmele și serialele din provider.</string>
     <string name="im_search_kind_all">Toate</string>
     <string name="im_search_kind_live">Live</string>
     <string name="im_search_kind_vod">Filme</string>
