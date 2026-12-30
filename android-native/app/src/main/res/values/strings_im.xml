@@ -588,4 +588,11 @@
     <string name="im_phone_remote_close">Close</string>
     <string name="im_phone_remote_retry">Try again</string>
     <string name="im_phone_remote_start_failed">Could not start the remote. Connect the TV to Wi-Fi/LAN and try again.</string>
+    <string name="im_modify_field_server">Server</string>
+    <string name="im_expiry_label">Expiry</string>
+    <string name="im_expiry_unknown">Not available</string>
+    <string name="im_expiry_expired">Expired on %1$s</string>
+    <string name="im_expiry_date">Expires: %1$s (in %2$d days)</string>
+    <string name="im_playlist_expires_short">Expires %1$s</string>
+    <string name="im_playlist_expired_short">Expired</string>
 </resources>

@@ -78,6 +78,7 @@ data class SavedList(
     val channelCount: Int = 0,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
+    val expiresAt: Long? = null,
 )
 
 @Serializable
@@ -92,6 +93,17 @@ data class FormDraft(
     val portal: String = "",
     val mac: String = "",
     val listName: String = "",
+)
+
+data class SavedListEdit(
+    val name: String,
+    val portal: String? = null,
+    val mac: String? = null,
+    val url: String? = null,
+    val epgUrl: String? = null,
+    val host: String? = null,
+    val username: String? = null,
+    val password: String? = null,
 )
 
 @Serializable

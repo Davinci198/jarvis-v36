@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.SavedList
+import com.jarvis.iptv.data.model.SavedListEdit
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.remote.UrlSafety
@@ -250,11 +251,11 @@ internal fun ImPlaylistsScreen(
             list = modifying,
             busy = ui.source.loading || submitting || readingFile,
             onDismiss = { modifyListId = null },
-            onSave = { name, mac ->
+            onSave = { edit ->
                 scope.launch {
                     submitting = true
                     error = null
-                    val result = viewModel.updateSavedList(modifying.id, name, mac)
+                    val result = viewModel.updateSavedList(modifying.id, edit)
                     submitting = false
                     if (result.isSuccess) {
                         modifyListId = null
@@ -960,14 +961,36 @@ private fun ImModifyListDialog(
     list: SavedList,
     busy: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, String?) -> Unit,
+    onSave: (SavedListEdit) -> Unit,
     onRefresh: () -> Unit,
     error: String? = null,
 ) {
     val stalkerSource = list.source as? SourceConfig.Stalker
+    val m3uSource = list.source as? SourceConfig.M3uUrl
+    val xtreamSource = list.source as? SourceConfig.Xtream
     var name by remember(list.id) { mutableStateOf(list.name) }
+    var portal by remember(list.id) { mutableStateOf(stalkerSource?.portal.orEmpty()) }
     var mac by remember(list.id) { mutableStateOf(stalkerSource?.mac.orEmpty()) }
+    var url by remember(list.id) { mutableStateOf(m3uSource?.url.orEmpty()) }
+    var m3uMac by remember(list.id) { mutableStateOf(m3uSource?.mac.orEmpty()) }
+    var epgUrl by remember(list.id) { mutableStateOf(m3uSource?.epgUrl.orEmpty()) }
+    var host by remember(list.id) { mutableStateOf(xtreamSource?.host.orEmpty()) }
+    var username by remember(list.id) { mutableStateOf(xtreamSource?.username.orEmpty()) }
+    var password by remember(list.id) { mutableStateOf(xtreamSource?.password.orEmpty()) }
+
+    val nameInvalid = name.isBlank()
+    val portalInvalid = stalkerSource != null && portal.isBlank()
     val macInvalid = stalkerSource != null && !IM_MAC_REGEX.matches(mac.trim())
+    val m3uUrlInvalid = m3uSource != null && !UrlSafety.isHttpUrl(url.trim())
+    val m3uMacInvalid = m3uSource != null && m3uMac.isNotBlank() && !IM_MAC_REGEX.matches(m3uMac.trim())
+    val epgInvalid = m3uSource != null && epgUrl.isNotBlank() && !UrlSafety.isHttpUrl(epgUrl.trim())
+    val hostInvalid = xtreamSource != null && !UrlSafety.isHttpUrl(host.trim())
+    val usernameInvalid = xtreamSource != null && username.isBlank()
+    val passwordInvalid = xtreamSource != null && password.isBlank()
+    val canSave = !busy && !nameInvalid && !portalInvalid && !macInvalid && !m3uUrlInvalid &&
+        !m3uMacInvalid && !epgInvalid && !hostInvalid && !usernameInvalid && !passwordInvalid
+    val macInvalidText = stringResource(R.string.settings_mac_invalid)
+
     ImTheme {
         PhoneRemoteDialog(
             onDismissRequest = { if (!busy) onDismiss() },
@@ -985,7 +1008,8 @@ private fun ImModifyListDialog(
                         .clip(RoundedCornerShape(20.dp))
                         .background(ImColors.Card)
                         .border(1.dp, ImColors.Outline, RoundedCornerShape(20.dp))
-                        .padding(20.dp),
+                        .padding(20.dp)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
@@ -995,40 +1019,128 @@ private fun ImModifyListDialog(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                     )
-                    OutlinedTextField(
+                    PlaylistField(
+                        label = stringResource(R.string.im_provider_name_label),
                         value = name,
                         onValueChange = { if (it.length <= 60) name = it },
-                        label = { Text(stringResource(R.string.im_provider_name_label)) },
-                        singleLine = true,
                         enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Words,
-                            keyboardType = KeyboardType.Text,
-                        ),
+                        isError = nameInvalid,
+                        capitalization = KeyboardCapitalization.Words,
                     )
-                    if (stalkerSource != null) {
-                        OutlinedTextField(
-                            value = mac,
-                            onValueChange = { if (it.length <= 17) mac = it },
-                            label = { Text(stringResource(R.string.im_playlist_field_mac)) },
-                            singleLine = true,
-                            enabled = !busy,
-                            isError = macInvalid,
-                            modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(
+                    when (list.source) {
+                        is SourceConfig.Stalker -> {
+                            PlaylistField(
+                                label = stringResource(R.string.im_modify_field_server),
+                                value = portal,
+                                onValueChange = { portal = it },
+                                enabled = !busy,
+                                placeholder = "http://portal.example:8080/c/",
+                                isError = portalInvalid,
+                                keyboardType = KeyboardType.Uri,
+                            )
+                            PlaylistField(
+                                label = stringResource(R.string.im_playlist_field_mac),
+                                value = mac,
+                                onValueChange = { if (it.length <= 17) mac = it },
+                                enabled = !busy,
+                                placeholder = "00:1A:79:12:34:56",
+                                isError = macInvalid,
                                 capitalization = KeyboardCapitalization.Characters,
-                                keyboardType = KeyboardType.Text,
-                            ),
-                        )
-                        if (macInvalid) {
-                            Text(
-                                text = stringResource(R.string.settings_mac_invalid),
-                                color = Color(0xFFFF6B6B),
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 13.sp,
+                            )
+                            if (macInvalid) {
+                                PlaylistHint(macInvalidText, error = true)
+                            }
+                            val expiresAt = list.expiresAt
+                            val expiryText = when (expiresAt) {
+                                null -> stringResource(R.string.im_expiry_unknown)
+                                else -> {
+                                    val state = playlistExpiryState(expiresAt, System.currentTimeMillis())
+                                    if (state.expired) {
+                                        stringResource(
+                                            R.string.im_expiry_expired,
+                                            ImFormat.shortDate(expiresAt),
+                                        )
+                                    } else {
+                                        stringResource(
+                                            R.string.im_expiry_date,
+                                            ImFormat.shortDate(expiresAt),
+                                            state.daysLeft,
+                                        )
+                                    }
+                                }
+                            }
+                            PlaylistField(
+                                label = stringResource(R.string.im_expiry_label),
+                                value = expiryText,
+                                onValueChange = {},
+                                enabled = false,
                             )
                         }
+                        is SourceConfig.M3uUrl -> {
+                            PlaylistField(
+                                label = stringResource(R.string.im_playlist_field_url),
+                                value = url,
+                                onValueChange = { url = it },
+                                enabled = !busy,
+                                placeholder = "https://example.com/playlist.m3u",
+                                isError = m3uUrlInvalid,
+                                keyboardType = KeyboardType.Uri,
+                            )
+                            PlaylistField(
+                                label = stringResource(R.string.im_playlist_field_mac_optional),
+                                value = m3uMac,
+                                onValueChange = { if (it.length <= 17) m3uMac = it },
+                                enabled = !busy,
+                                placeholder = "00:1A:79:12:34:56",
+                                isError = m3uMacInvalid,
+                                capitalization = KeyboardCapitalization.Characters,
+                            )
+                            if (m3uMacInvalid) {
+                                PlaylistHint(macInvalidText, error = true)
+                            }
+                            PlaylistField(
+                                label = stringResource(R.string.im_playlist_field_epg_optional),
+                                value = epgUrl,
+                                onValueChange = { epgUrl = it },
+                                enabled = !busy,
+                                placeholder = "https://example.com/epg.xml",
+                                isError = epgInvalid,
+                                keyboardType = KeyboardType.Uri,
+                            )
+                            if (epgInvalid) {
+                                PlaylistHint(stringResource(R.string.settings_epg_url_invalid), error = true)
+                            }
+                        }
+                        is SourceConfig.Xtream -> {
+                            PlaylistField(
+                                label = stringResource(R.string.im_modify_field_server),
+                                value = host,
+                                onValueChange = { host = it },
+                                enabled = !busy,
+                                placeholder = "http://server.tld:8080",
+                                isError = hostInvalid,
+                                keyboardType = KeyboardType.Uri,
+                            )
+                            PlaylistField(
+                                label = stringResource(R.string.im_playlist_field_user),
+                                value = username,
+                                onValueChange = { username = it },
+                                enabled = !busy,
+                                placeholder = stringResource(R.string.settings_username_placeholder),
+                                isError = usernameInvalid,
+                            )
+                            PlaylistField(
+                                label = stringResource(R.string.im_playlist_field_pass),
+                                value = password,
+                                onValueChange = { password = it },
+                                enabled = !busy,
+                                placeholder = "••••••••",
+                                isError = passwordInvalid,
+                                keyboardType = KeyboardType.Password,
+                                visualTransformation = PasswordVisualTransformation(),
+                            )
+                        }
+                        is SourceConfig.M3uFile -> Unit
                     }
                     if (busy) {
                         CircularProgressIndicator(
@@ -1053,12 +1165,29 @@ private fun ImModifyListDialog(
                         PlaylistPillButton(
                             label = stringResource(R.string.im_save_changes),
                             onClick = {
-                                onSave(
-                                    name.trim(),
-                                    if (stalkerSource != null) mac.trim() else null,
-                                )
+                                val edit = when (list.source) {
+                                    is SourceConfig.Stalker -> SavedListEdit(
+                                        name = name.trim(),
+                                        portal = portal.trim(),
+                                        mac = mac.trim(),
+                                    )
+                                    is SourceConfig.M3uUrl -> SavedListEdit(
+                                        name = name.trim(),
+                                        url = url.trim(),
+                                        mac = m3uMac.trim(),
+                                        epgUrl = epgUrl.trim(),
+                                    )
+                                    is SourceConfig.Xtream -> SavedListEdit(
+                                        name = name.trim(),
+                                        host = host.trim(),
+                                        username = username.trim(),
+                                        password = password,
+                                    )
+                                    is SourceConfig.M3uFile -> SavedListEdit(name = name.trim())
+                                }
+                                onSave(edit)
                             },
-                            enabled = !busy && name.isNotBlank() && !macInvalid,
+                            enabled = canSave,
                             height = 40.dp,
                             modifier = Modifier.weight(1f),
                         )
@@ -2136,6 +2265,7 @@ private fun PlaylistField(
     modifier: Modifier = Modifier,
     placeholder: String? = null,
     isError: Boolean = false,
+    enabled: Boolean = true,
     keyboardType: KeyboardType = KeyboardType.Text,
     capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
     visualTransformation: VisualTransformation = VisualTransformation.None,
@@ -2144,6 +2274,7 @@ private fun PlaylistField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier.fillMaxWidth(),
+        enabled = enabled,
         singleLine = true,
         label = {
             Text(
@@ -2395,7 +2526,18 @@ private fun savedSubtitle(list: SavedList): String {
     } else {
         null
     }
-    return listOfNotNull(kind, updated).joinToString(" · ")
+    val expiresAt = list.expiresAt
+    val expiry = if (list.source is SourceConfig.Stalker && expiresAt != null) {
+        val state = playlistExpiryState(expiresAt, System.currentTimeMillis())
+        if (state.expired) {
+            stringResource(R.string.im_playlist_expired_short)
+        } else {
+            stringResource(R.string.im_playlist_expires_short, ImFormat.shortDate(expiresAt))
+        }
+    } else {
+        null
+    }
+    return listOfNotNull(kind, updated, expiry).joinToString(" · ")
 }
 
 @Composable

@@ -34,7 +34,16 @@ data class StalkerLoadResult(
     val channels: List<Channel>,
     val warnings: List<String>,
     val groups: ProviderGroups = ProviderGroups(),
+    val expiresAt: Long? = null,
 )
+
+internal fun parseStalkerExpireMs(raw: String?): Long? {
+    val text = raw?.trim().orEmpty()
+    if (text.isEmpty()) return null
+    val number = text.toLongOrNull() ?: return null
+    if (number <= 0L) return null
+    return if (number < 10_000_000_000L) number * 1000L else number
+}
 
 data class StalkerCategoryLookup(
     val groupByStreamId: Map<String, String>,
@@ -187,7 +196,8 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         onProgress("STALKER_STEP", "handshake")
         val token = getToken(portal, mac, force = true)
         onProgress("STALKER_STEP", "profile")
-        getProfile(portal, mac, token)
+        val profile = getProfile(portal, mac, token)
+        val expiresAt = parseStalkerExpireMs(profile["expire"].text())
         JarvisLog.i("STALKER handshake+profile ok")
 
         val warnings = mutableListOf<String>()
@@ -260,6 +270,7 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
             channels = channels,
             warnings = warnings,
             groups = groups,
+            expiresAt = expiresAt,
         )
     }
 
@@ -276,7 +287,8 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         onProgress("STALKER_STEP", "handshake")
         val token = getToken(portal, mac, force = true)
         onProgress("STALKER_STEP", "profile")
-        getProfile(portal, mac, token)
+        val profile = getProfile(portal, mac, token)
+        val expiresAt = parseStalkerExpireMs(profile["expire"].text())
         val warnings = mutableListOf<String>()
         val channels = mutableListOf<Channel>()
         var genreOrder: List<String> = emptyList()
@@ -301,6 +313,7 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
             channels = channels,
             warnings = warnings,
             groups = groups,
+            expiresAt = expiresAt,
         )
     }
 

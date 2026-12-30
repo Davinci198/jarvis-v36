@@ -162,7 +162,7 @@ object M3uParser {
         val parsed = trimmed.toHttpUrlOrNull() ?: return false
         if (parseMacPlayLink(trimmed) != null) return true
         val segments = parsed.pathSegments.filter { it.isNotEmpty() }
-        if (segments.isEmpty()) return false
+        if (segments.isEmpty()) return true
         val last = segments.last().lowercase()
         if (last == "c" || last == "portal.php") return true
         return segments.size >= 2 && last == "load.php" &&
