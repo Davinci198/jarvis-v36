@@ -55,9 +55,16 @@ internal object HomeFeed {
         favorites: Set<String>,
         hiddenChannelIds: Set<String> = emptySet(),
         limit: Int = DEFAULT_LIMIT,
+        favoriteChannels: List<Channel> = emptyList(),
     ): List<Channel> {
         if (limit <= 0) return emptyList()
-        return ChannelFilters.forTab(channels, null, favorites, hidden = hiddenChannelIds).take(limit)
+        return ChannelFilters.forTab(
+            channels,
+            null,
+            favorites,
+            hidden = hiddenChannelIds,
+            favoriteChannels = favoriteChannels,
+        ).take(limit)
     }
 
     fun liveChannels(

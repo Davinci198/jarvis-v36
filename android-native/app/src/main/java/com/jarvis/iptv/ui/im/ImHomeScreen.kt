@@ -98,11 +98,17 @@ internal fun ImHomeScreen(
     val recentItems = remember(ui.source.history, ui.source.hiddenChannelIds) {
         HomeFeed.recent(ui.source.history, ui.source.hiddenChannelIds)
     }
-    val favoriteItems = remember(ui.source.channels, ui.source.favorites, ui.source.hiddenChannelIds) {
+    val favoriteItems = remember(
+        ui.source.channels,
+        ui.source.favorites,
+        ui.source.favoriteChannels,
+        ui.source.hiddenChannelIds,
+    ) {
         HomeFeed.favoriteChannels(
             channels = ui.source.channels,
             favorites = ui.source.favorites,
             hiddenChannelIds = ui.source.hiddenChannelIds,
+            favoriteChannels = ui.source.favoriteChannels,
         )
     }
     val liveItems = remember(ui.source.channels, ui.source.hiddenChannelIds) {

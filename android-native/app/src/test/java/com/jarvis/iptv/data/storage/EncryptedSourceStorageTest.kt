@@ -459,12 +459,25 @@ class EncryptedSourceStorageTest {
         val storage = newStorage(prefs = prefs)
         val activeListIds = setOf("list-a", "list-b")
         val currentListId = "list-b"
-        val favorites = mapOf("list-a" to setOf("fav-a"))
+        val favoriteChannel = Channel(
+            id = "stalker-series-3673:3673",
+            name = "Charmed",
+            kind = ChannelKind.SERIES,
+            year = 2018,
+            seriesId = "3673:3673",
+            stalker = true,
+        )
+        val favorites = mapOf(
+            "list-a" to setOf("fav-a"),
+            "list-b" to setOf(favoriteChannel.id),
+        )
+        val favoriteChannels = mapOf("list-b" to listOf(favoriteChannel))
         val hiddenGroups = mapOf("list-a" to ProviderGroups(live = listOf("News")))
         val hiddenChannels = mapOf("list-b" to setOf("chan-1"))
 
         storage.saveActiveState(activeListIds, currentListId)
         storage.saveFavoritesByList(favorites)
+        storage.saveFavoriteChannelsByList(favoriteChannels)
         storage.saveHiddenGroupsByList(hiddenGroups)
         storage.saveHiddenChannelsByList(hiddenChannels)
 
@@ -473,11 +486,13 @@ class EncryptedSourceStorageTest {
         assertEquals(activeListIds, loaded.activeListIds)
         assertEquals(currentListId, loaded.currentListId)
         assertEquals(favorites, loaded.favoritesByList)
+        assertEquals(favoriteChannels, loaded.favoriteChannelsByList)
         assertEquals(hiddenGroups, loaded.hiddenGroupsByList)
         assertEquals(hiddenChannels, loaded.hiddenChannelsByList)
 
         val rawPrefs = prefs.values.values.joinToString("\n")
         assertFalse(rawPrefs.contains("fav-a"))
+        assertFalse(rawPrefs.contains("Charmed"))
         assertFalse(rawPrefs.contains("chan-1"))
     }
 

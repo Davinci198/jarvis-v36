@@ -56,6 +56,7 @@ object SubtitleScorer {
     }
 
     private fun yearScore(result: SubtitleSearchResult, query: SubtitleQuery): Double {
+        if (query.isSeries) return 0.0
         val queryYear = query.year ?: return 0.0
         val resultYear = result.year ?: return 0.0
         return if (resultYear == queryYear) 20.0 else -25.0

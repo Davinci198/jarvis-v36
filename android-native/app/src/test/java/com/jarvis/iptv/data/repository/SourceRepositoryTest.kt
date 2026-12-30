@@ -54,6 +54,7 @@ class SourceRepositoryTest {
         val savedHiddenGroups = mutableListOf<ProviderGroups>()
         val savedActiveStates = mutableListOf<Pair<Set<String>, String?>>()
         val savedFavoritesByList = mutableListOf<Map<String, Set<String>>>()
+        val savedFavoriteChannelsByList = mutableListOf<Map<String, List<Channel>>>()
         val savedHiddenGroupsByList = mutableListOf<Map<String, ProviderGroups>>()
         val savedHiddenChannelsByList = mutableListOf<Map<String, Set<String>>>()
         val savedCategories = mutableListOf<List<CustomCategory>>()
@@ -114,6 +115,11 @@ class SourceRepositoryTest {
         override suspend fun saveFavoritesByList(favorites: Map<String, Set<String>>) {
             savedFavoritesByList += favorites
             data = data.copy(favoritesByList = favorites)
+        }
+
+        override suspend fun saveFavoriteChannelsByList(channels: Map<String, List<Channel>>) {
+            savedFavoriteChannelsByList += channels
+            data = data.copy(favoriteChannelsByList = channels)
         }
 
         override suspend fun saveHiddenGroupsByList(groups: Map<String, ProviderGroups>) {
@@ -612,6 +618,7 @@ class SourceRepositoryTest {
             logo = "http://img/show.jpg",
             group = "Shows",
             kind = ChannelKind.SERIES,
+            year = 2018,
             seriesId = "6461:6461",
             stalker = true,
         )
@@ -622,6 +629,7 @@ class SourceRepositoryTest {
             listOf(1 to 1, 1 to 2, 2 to 1),
             episodes.map { it.seasonNumber to it.episodeNumber },
         )
+        assertTrue(episodes.all { it.channel.year == 2018 })
         assertEquals(
             listOf("A Show · S01E01", "A Show · S01E02", "A Show · S02E01"),
             episodes.map { it.channel.name },
@@ -658,12 +666,14 @@ class SourceRepositoryTest {
             logo = "http://i/3.jpg",
             group = "Shows",
             kind = ChannelKind.SERIES,
+            year = 2020,
             seriesId = "301",
         )
 
         val episodes = repo.loadEpisodes(series)
 
         assertEquals(2, episodes.size)
+        assertTrue(episodes.all { it.channel.year == 2020 })
         val first = episodes.first()
         assertEquals("series-301-s1-e1", first.channel.id)
         assertEquals("Show One · S01E01 · Pilot", first.channel.name)
@@ -735,6 +745,7 @@ class SourceRepositoryTest {
             seriesId = "6461:6461",
             seasonNumber = 1,
             episodeNumber = 2,
+            year = 2018,
         )
 
         val resolved = repo.resolveHistoryEpisode(entry)
@@ -742,6 +753,7 @@ class SourceRepositoryTest {
         assertEquals("stalker-series-6461:6461-s1-e2", resolved?.id)
         assertEquals("cmd-season-1", resolved?.cmd)
         assertEquals(2, resolved?.episodeNumber)
+        assertEquals(2018, resolved?.year)
         assertEquals(listOf(Triple(portal, mac, "6461:6461")), stalker.seasonCalls)
     }
 
@@ -945,6 +957,109 @@ class SourceRepositoryTest {
         assertEquals(setOf("b"), repo.state.value.favorites)
         assertEquals(setOf("b"), storage.savedFavorites.last())
         assertEquals(setOf("b"), storage.data.favorites)
+    }
+
+    @Test
+    fun toggleFavoriteChannelPersistsSnapshotForOffListChannel() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+        val series = Channel(
+            id = "stalker-series-3673:3673",
+            name = "Charmed",
+            kind = ChannelKind.SERIES,
+            year = 2018,
+            seriesId = "3673:3673",
+            stalker = true,
+        )
+
+        repo.toggleFavoriteChannel(series)
+        advanceUntilIdle()
+
+        assertEquals(setOf(series.id), repo.state.value.favorites)
+        assertEquals(listOf(series), repo.state.value.favoriteChannels)
+        assertEquals(mapOf("legacy" to listOf(series)), storage.data.favoriteChannelsByList)
+        assertEquals(storage.data.favoriteChannelsByList, storage.savedFavoriteChannelsByList.last())
+
+        val restored = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        restored.hydrate()
+        assertEquals(setOf(series.id), restored.state.value.favorites)
+        assertEquals(listOf(series), restored.state.value.favoriteChannels)
+
+        restored.toggleFavoriteChannel(series)
+        advanceUntilIdle()
+        assertTrue(restored.state.value.favorites.isEmpty())
+        assertTrue(restored.state.value.favoriteChannels.isEmpty())
+        assertTrue(storage.data.favoriteChannelsByList.isEmpty())
+    }
+
+    @Test
+    fun favoriteSnapshotsAreScopedPerProviderAndRestoredOnSwitch() = runTest {
+        val sourceA = xtreamSource.copy(sourceId = "xtream-a")
+        val sourceB = xtreamSource.copy(sourceId = "xtream-b")
+        val listA = SavedList(id = "list-a", name = "A", source = sourceA, channelCount = 1)
+        val listB = SavedList(id = "list-b", name = "B", source = sourceB, channelCount = 1)
+        val snapA = Channel(
+            id = "stalker-series-111",
+            name = "A Show",
+            kind = ChannelKind.SERIES,
+            year = 2010,
+            seriesId = "111",
+            stalker = true,
+        )
+        val snapB = Channel(
+            id = "stalker-series-3673:3673",
+            name = "Charmed",
+            kind = ChannelKind.SERIES,
+            year = 2018,
+            seriesId = "3673:3673",
+            stalker = true,
+        )
+        val newSeries = Channel(
+            id = "stalker-series-999",
+            name = "New Show",
+            kind = ChannelKind.SERIES,
+            year = 2021,
+            seriesId = "999",
+            stalker = true,
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = sourceB,
+                channels = listOf(channel("b-ch", "B")),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(listA, listB),
+                activeListIds = setOf("list-a", "list-b"),
+                currentListId = "list-b",
+                favoritesByList = mapOf(
+                    "list-a" to setOf(snapA.id),
+                    "list-b" to setOf(snapB.id),
+                ),
+                favoriteChannelsByList = mapOf(
+                    "list-a" to listOf(snapA),
+                    "list-b" to listOf(snapB),
+                ),
+            ),
+        )
+        storage.listFiles["list-a"] = StoredChannels(listOf(channel("a-ch", "A")), ProviderGroups())
+        storage.listFiles["list-b"] = StoredChannels(listOf(channel("b-ch", "B")), ProviderGroups())
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        repo.hydrate()
+
+        assertEquals(listOf(snapB), repo.state.value.favoriteChannels)
+
+        repo.toggleFavoriteChannel(newSeries)
+        advanceUntilIdle()
+        assertEquals(listOf(snapB, newSeries), repo.state.value.favoriteChannels)
+        assertEquals(setOf(snapB.id, newSeries.id), storage.data.favoritesByList["list-b"])
+        assertEquals(listOf(snapB, newSeries), storage.data.favoriteChannelsByList["list-b"])
+        assertEquals(listOf(snapA), storage.data.favoriteChannelsByList["list-a"])
+
+        assertTrue(repo.activateSavedList("list-a").isSuccess)
+        assertEquals(setOf(snapA.id), repo.state.value.favorites)
+        assertEquals(listOf(snapA), repo.state.value.favoriteChannels)
+        assertTrue(repo.state.value.favoriteChannels.none { it.id == newSeries.id })
     }
 
     @Test
@@ -1836,15 +1951,24 @@ class SourceRepositoryTest {
 
     @Test
     fun hydrateMigratesLegacySourceStateOnceAndIsIdempotent() = runTest {
+        val legacySeries = Channel(
+            id = "stalker-series-3673:3673",
+            name = "Charmed",
+            kind = ChannelKind.SERIES,
+            year = 2018,
+            seriesId = "3673:3673",
+            stalker = true,
+        )
         val storage = FakeStorage(
             PersistedData(
                 source = xtreamSource,
                 channels = listOf(channel("same", "One", kind = ChannelKind.LIVE)),
-                favorites = setOf("same"),
+                favorites = setOf("same", legacySeries.id),
                 draft = FormDraft(listName = "Legacy"),
                 hiddenGroups = ProviderGroups(live = listOf("News")),
                 history = listOf(WatchHistoryEntry("same", 1000L, "One", ChannelKind.LIVE)),
                 playbackPositions = listOf(PlaybackPositionEntry("same", 5000L, 2000L)),
+                favoriteChannelsByList = mapOf("legacy" to listOf(legacySeries)),
             ),
         )
         val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
@@ -1857,11 +1981,14 @@ class SourceRepositoryTest {
         assertEquals(xtreamSource, list.source)
         assertEquals(setOf(list.id), state.activeListIds)
         assertEquals(list.id, state.currentListId)
-        assertEquals(setOf("same"), state.favorites)
+        assertEquals(setOf("same", "stalker-series-3673:3673"), state.favorites)
+        assertEquals(listOf(legacySeries), state.favoriteChannels)
         assertEquals(listOf("News"), state.hiddenGroups.live)
         assertEquals(listOf(list.id), state.history.map { it.listId })
         assertEquals(listOf(list.id), state.playbackPositions.map { it.listId })
-        assertEquals(setOf("same"), storage.data.favoritesByList[list.id])
+        assertEquals(setOf("same", "stalker-series-3673:3673"), storage.data.favoritesByList[list.id])
+        assertEquals(listOf(legacySeries), storage.data.favoriteChannelsByList[list.id])
+        assertFalse(storage.data.favoriteChannelsByList.containsKey("legacy"))
         assertTrue(storage.data.favorites.isEmpty())
         assertEquals(1, storage.listChannelWrites.size)
 

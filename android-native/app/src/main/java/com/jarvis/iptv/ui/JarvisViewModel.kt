@@ -846,6 +846,11 @@ class JarvisViewModel(
         repo.toggleFavorite(id)
     }
 
+    fun toggleFavoriteChannel(channel: Channel) {
+        JarvisLog.i("UI toggleFavorite id=${channel.id}")
+        repo.toggleFavoriteChannel(channel)
+    }
+
     fun toggleGroupHidden(kind: ChannelKind, group: String) {
         JarvisLog.i("UI toggleGroupHidden kind=${kind.name}")
         repo.toggleGroupHidden(kind, group)

@@ -113,6 +113,33 @@ class HomeFeedTest {
     }
 
     @Test
+    fun favoriteChannelsIncludeOffListSnapshotsAndRespectLimit() {
+        val live = channel("live-fav")
+        val snapshot = Channel(
+            id = "stalker-series-3673:3673",
+            name = "Charmed",
+            kind = ChannelKind.SERIES,
+            year = 2018,
+            seriesId = "3673:3673",
+            stalker = true,
+        )
+        val result = HomeFeed.favoriteChannels(
+            channels = listOf(live),
+            favorites = setOf(live.id, snapshot.id),
+            favoriteChannels = listOf(snapshot),
+        )
+        assertEquals(listOf(live.id, snapshot.id), result.map { it.id })
+
+        val limited = HomeFeed.favoriteChannels(
+            channels = listOf(live),
+            favorites = setOf(live.id, snapshot.id),
+            favoriteChannels = listOf(snapshot),
+            limit = 1,
+        )
+        assertEquals(listOf(live.id), limited.map { it.id })
+    }
+
+    @Test
     fun liveChannelsKeepVisibleLiveOnlyWithLimit() {
         val channels = listOf(
             channel("live1"),

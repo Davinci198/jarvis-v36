@@ -395,6 +395,7 @@
     <string name="im_subtitle_apply_failed">Subtitrarea nu a putut fi aplicată.</string>
     <string name="im_subtitle_search_title">Caută subtitrare</string>
     <string name="im_subtitle_field_title">Titlu</string>
+    <string name="im_subtitle_field_imdb">Cod IMDb (opțional)</string>
     <string name="im_subtitle_field_year">An (opțional)</string>
     <string name="im_subtitle_field_season">Sezon</string>
     <string name="im_subtitle_field_episode">Episod</string>

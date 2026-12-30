@@ -76,6 +76,49 @@ class SubtitleTitleTest {
     }
 
     @Test
+    fun normalizeImdbIdAcceptsCodePrefixAndUrl() {
+        assertEquals("6394324", SubtitleTitle.normalizeImdbId("tt6394324"))
+        assertEquals("6394324", SubtitleTitle.normalizeImdbId(" TT6394324 "))
+        assertEquals("6394324", SubtitleTitle.normalizeImdbId("6394324"))
+        assertEquals("6394324", SubtitleTitle.normalizeImdbId("https://www.imdb.com/title/tt6394324/"))
+        assertNull(SubtitleTitle.normalizeImdbId(""))
+        assertNull(SubtitleTitle.normalizeImdbId("  "))
+        assertNull(SubtitleTitle.normalizeImdbId("tt"))
+        assertNull(SubtitleTitle.normalizeImdbId("123"))
+        assertNull(SubtitleTitle.normalizeImdbId("no code here"))
+    }
+
+    @Test
+    fun fromChannelCarriesChannelYearAndImdbId() {
+        val episode = Channel(
+            id = "stalker-series-3673:3673-s4-e1",
+            name = "Charmed · S04E01",
+            kind = ChannelKind.SERIES,
+            year = 2018,
+            seriesId = "3673:3673",
+            seasonNumber = 4,
+            episodeNumber = 1,
+            stalker = true,
+        )
+        val query = SubtitleTitle.fromChannel(
+            episode,
+            parentName = "Charmed",
+            listId = "list-btc",
+            imdbId = "tt6394324",
+        )
+        assertEquals("Charmed", query.title)
+        assertEquals(2018, query.year)
+        assertEquals(4, query.season)
+        assertEquals(1, query.episode)
+        assertEquals("6394324", query.imdbId)
+        assertEquals("list-btc", query.listId)
+
+        val movie = Channel(id = "vod-1", name = "Film", kind = ChannelKind.VOD, year = 2020)
+        assertEquals(2020, SubtitleTitle.fromChannel(movie).year)
+        assertNull(SubtitleTitle.fromChannel(movie).imdbId)
+    }
+
+    @Test
     fun normalizeForMatchStripsDiacriticsAndPunctuation() {
         assertEquals("stefan cel mare", SubtitleTitle.normalizeForMatch("Ștefan cel Mare!"))
         assertEquals("bucuresti 2020", SubtitleTitle.normalizeForMatch("București_2020"))

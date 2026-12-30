@@ -30,6 +30,7 @@ data class PersistedData(
     val hiddenGroupsByList: Map<String, ProviderGroups> = emptyMap(),
     val hiddenChannelsByList: Map<String, Set<String>> = emptyMap(),
     val customCategories: List<CustomCategory> = emptyList(),
+    val favoriteChannelsByList: Map<String, List<Channel>> = emptyMap(),
 )
 
 interface SourceStorage {
@@ -45,6 +46,7 @@ interface SourceStorage {
     suspend fun saveHiddenGroups(groups: ProviderGroups)
     suspend fun saveActiveState(activeListIds: Set<String>, currentListId: String?)
     suspend fun saveFavoritesByList(favorites: Map<String, Set<String>>)
+    suspend fun saveFavoriteChannelsByList(channels: Map<String, List<Channel>>)
     suspend fun saveHiddenGroupsByList(groups: Map<String, ProviderGroups>)
     suspend fun saveHiddenChannelsByList(hidden: Map<String, Set<String>>)
     suspend fun saveCustomCategories(categories: List<CustomCategory>) {}

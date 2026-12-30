@@ -3,6 +3,7 @@ package com.jarvis.iptv.ui.channels
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChannelFiltersTest {
@@ -50,6 +51,78 @@ class ChannelFiltersTest {
         assertEquals(
             listOf(live, vod),
             ChannelFilters.forTab(listOf(live, vod, series, otherLive), null, favorites),
+        )
+    }
+
+    @Test
+    fun favoritesTabMergesOffListFavoriteSnapshotsOnlyForFavoritesTab() {
+        val live = channel("live-1", "ProTV HD", ChannelKind.LIVE, "News")
+        val offListSeries = Channel(
+            id = "stalker-series-3673:3673",
+            name = "Charmed",
+            kind = ChannelKind.SERIES,
+            group = "Drama",
+            year = 2018,
+            seriesId = "3673:3673",
+            stalker = true,
+        )
+        val favorites = setOf(live.id, offListSeries.id)
+
+        assertEquals(
+            listOf(live, offListSeries),
+            ChannelFilters.forTab(
+                channels = listOf(live),
+                kind = null,
+                favorites = favorites,
+                favoriteChannels = listOf(offListSeries),
+            ),
+        )
+        assertEquals(
+            listOf(offListSeries),
+            ChannelFilters.forTab(
+                channels = listOf(live),
+                kind = null,
+                favorites = favorites,
+                hidden = setOf(live.id),
+                favoriteChannels = listOf(offListSeries),
+            ),
+        )
+        assertEquals(
+            listOf(live),
+            ChannelFilters.forTab(
+                channels = listOf(live),
+                kind = null,
+                favorites = favorites,
+                hidden = setOf(offListSeries.id),
+                favoriteChannels = listOf(offListSeries),
+            ),
+        )
+        assertTrue(
+            ChannelFilters.forTab(
+                channels = listOf(live),
+                kind = ChannelKind.SERIES,
+                favorites = favorites,
+                favoriteChannels = listOf(offListSeries),
+            ).isEmpty(),
+        )
+        // Snapshots whose id is no longer favorited are ignored.
+        assertTrue(
+            ChannelFilters.forTab(
+                channels = emptyList(),
+                kind = null,
+                favorites = emptySet(),
+                favoriteChannels = listOf(offListSeries),
+            ).isEmpty(),
+        )
+        // A channel already present in the list is not duplicated from the snapshot.
+        assertEquals(
+            listOf(offListSeries),
+            ChannelFilters.forTab(
+                channels = listOf(offListSeries),
+                kind = null,
+                favorites = setOf(offListSeries.id),
+                favoriteChannels = listOf(offListSeries),
+            ),
         )
     }
 

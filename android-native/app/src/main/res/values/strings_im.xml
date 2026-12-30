@@ -395,6 +395,7 @@
     <string name="im_subtitle_apply_failed">Subtitle could not be applied.</string>
     <string name="im_subtitle_search_title">Search subtitle</string>
     <string name="im_subtitle_field_title">Title</string>
+    <string name="im_subtitle_field_imdb">IMDb code (optional)</string>
     <string name="im_subtitle_field_year">Year (optional)</string>
     <string name="im_subtitle_field_season">Season</string>
     <string name="im_subtitle_field_episode">Episode</string>

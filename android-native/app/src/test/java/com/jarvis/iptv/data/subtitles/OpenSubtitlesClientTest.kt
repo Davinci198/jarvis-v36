@@ -51,6 +51,32 @@ class OpenSubtitlesClientTest {
     }
 
     @Test
+    fun searchUrlUsesImdbCodeInsteadOfTitleWhenAvailable() {
+        val client = client()
+        val byImdb = SubtitleQuery(
+            title = "Charmed",
+            year = 2018,
+            season = 4,
+            episode = 1,
+            imdbId = "tt6394324",
+        )
+        val url = client.searchUrl(byImdb)
+        assertEquals(
+            "${client.searchUrl(byImdb).substringBefore("/search")}/search/sublanguageid-rum/imdbid-6394324/season-4/episode-1",
+            url,
+        )
+        assertTrue(!url.contains("/query-"))
+
+        val invalidImdb = SubtitleQuery(
+            title = "Charmed",
+            season = 4,
+            episode = 1,
+            imdbId = "not-an-id",
+        )
+        assertTrue(client.searchUrl(invalidImdb).contains("/query-charmed/season-4/episode-1"))
+    }
+
+    @Test
     fun parseSearchResponseFiltersNonRomanianAndMalformedEntries() {
         val body = """
             [
@@ -93,6 +119,30 @@ class OpenSubtitlesClientTest {
         assertNotNull(request.requestUrl)
         assertEquals("/search/sublanguageid-rum/query-film%20test", request.requestUrl!!.encodedPath)
         assertEquals("JarvisIPTV/test", request.getHeader("User-Agent"))
+    }
+
+    @Test
+    fun searchByImdbCodeRequestsImdbEndpoint() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """[{"IDSubtitleFile":"1957771117","MovieName":"Charmed","MovieYear":"2022","SeriesSeason":"4","SeriesEpisode":"1","SubDownloadsCnt":"212","SubDownloadLink":"https://dl.example/1957771117.gz","SubLanguageID":"rum","SubFormat":"srt","SubFileName":"charmed.srt","MovieReleaseName":"Charmed.S04E01.1080p"}]""",
+            ),
+        )
+        val results = client().search(
+            SubtitleQuery(
+                title = "Charmed",
+                year = 2018,
+                season = 4,
+                episode = 1,
+                imdbId = "tt6394324",
+            ),
+        ).getOrThrow()
+        assertEquals(listOf("1957771117"), results.map { it.id })
+        val request = server.takeRequest()
+        assertEquals(
+            "/search/sublanguageid-rum/imdbid-6394324/season-4/episode-1",
+            request.requestUrl!!.encodedPath,
+        )
     }
 
     @Test

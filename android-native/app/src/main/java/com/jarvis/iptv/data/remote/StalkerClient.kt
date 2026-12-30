@@ -964,11 +964,20 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
             group = genres[genreKey]?.takeIf { it.isNotEmpty() },
             tvgId = tvgId,
             kind = kind,
+            year = itemYear(item),
             seriesId = seriesId,
             cmd = cmd,
             stalker = true,
             archiveDays = archiveDays,
         )
+    }
+
+    private fun itemYear(item: JsonObject): Int? {
+        val raw = listOf("year", "release_year", "releaseYear", "year_start")
+            .firstNotNullOfOrNull { key ->
+                item[key].text()?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            } ?: return null
+        return YEAR_IN_TEXT.find(raw)?.value?.toIntOrNull()
     }
 
     private fun kindKey(kind: ChannelKind): String = when (kind) {
@@ -995,6 +1004,7 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         private val ITEM_KEYS = listOf("data", "results", "channels", "items")
         private val WHITESPACE_RE = Regex("\\s+")
         private val SEASON_NUM_RE = Regex("(\\d+)")
+        private val YEAR_IN_TEXT = Regex("""(?<!\d)((?:19|20)\d{2})(?!\d)""")
         private val LINK_PREFIX_RE = Regex("^(?:ffmpeg|ffrt\\d*|ffmpegv\\d*|auto)\\s+", RegexOption.IGNORE_CASE)
         private val HTTP_URL_RE = Regex("^https?://", RegexOption.IGNORE_CASE)
         private const val STB_VER =
