@@ -650,6 +650,91 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun loadEpisodesBackfillsMissingSeriesYearFromPortalSearch() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val source = SourceConfig.Stalker(portal = portal, mac = mac, sourceId = "stalker-1")
+        val storage = FakeStorage(PersistedData(source, emptyList(), emptySet(), null))
+        val stalker = FakeStalker().apply {
+            seasons = listOf(StalkerSeason(4, "cmd-season-4", listOf(1, 2)))
+            searchResult = listOf(
+                Channel(
+                    id = "stalker-series-3673:3673",
+                    name = "Charmed",
+                    kind = ChannelKind.SERIES,
+                    year = 2018,
+                    seriesId = "3673:3673",
+                    stalker = true,
+                ),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+        val legacySeries = Channel(
+            id = "stalker-series-3673:3673",
+            name = "Charmed",
+            kind = ChannelKind.SERIES,
+            seriesId = "3673:3673",
+            stalker = true,
+        )
+
+        val episodes = repo.loadEpisodes(legacySeries)
+
+        assertEquals(listOf(2018, 2018), episodes.map { it.channel.year })
+        assertEquals(
+            listOf(SearchCall(portal, mac, ChannelKind.SERIES, "Charmed")),
+            stalker.searchCalls,
+        )
+
+        val again = repo.loadEpisodes(legacySeries)
+        assertEquals(listOf(2018, 2018), again.map { it.channel.year })
+        assertEquals(1, stalker.searchCalls.size)
+    }
+
+    @Test
+    fun resolveChannelYearBackfillsLegacyChannelOnceAndIgnoresErrors() = runTest {
+        val portal = "http://portal.example/c/"
+        val mac = "00:1A:79:AA:BB:CC"
+        val source = SourceConfig.Stalker(portal = portal, mac = mac, sourceId = "stalker-1")
+        val storage = FakeStorage(PersistedData(source, emptyList(), emptySet(), null))
+        val stalker = FakeStalker().apply {
+            searchResult = listOf(
+                Channel(
+                    id = "stalker-series-3673:3673",
+                    name = "Charmed",
+                    kind = ChannelKind.SERIES,
+                    year = 2018,
+                    seriesId = "3673:3673",
+                    stalker = true,
+                ),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+        val legacy = Channel(
+            id = "stalker-series-3673:3673",
+            name = "Charmed",
+            kind = ChannelKind.SERIES,
+            seriesId = "3673:3673",
+            stalker = true,
+        )
+
+        assertEquals(2018, repo.resolveChannelYear(legacy).year)
+        assertEquals(2018, repo.resolveChannelYear(legacy).year)
+        assertEquals(1, stalker.searchCalls.size)
+        assertEquals(ChannelKind.SERIES, stalker.searchCalls.single().kind)
+        assertEquals("Charmed", stalker.searchCalls.single().query)
+
+        val known = legacy.copy(year = 2018)
+        assertEquals(known, repo.resolveChannelYear(known))
+        assertEquals(1, stalker.searchCalls.size)
+
+        stalker.searchError = IllegalStateException("portal offline")
+        val other = legacy.copy(id = "stalker-series-999", seriesId = "999", name = "Other Show")
+        assertEquals(other, repo.resolveChannelYear(other))
+    }
+
+    @Test
     fun loadEpisodesBuildsXtreamEpisodeChannels() = runTest {
         val storage = FakeStorage(PersistedData(xtreamSource, emptyList(), emptySet(), null))
         val xtream = FakeXtream().apply {
