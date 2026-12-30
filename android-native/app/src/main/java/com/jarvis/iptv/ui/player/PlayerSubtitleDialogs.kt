@@ -458,7 +458,7 @@ internal fun PlayerSubtitleSearchDialog(
                             value = title,
                             onValueChange = { title = it },
                             placeholder = stringResource(R.string.im_subtitle_field_title),
-                            modifier = Modifier.focusRequester(titleFocus),
+                            focusRequester = titleFocus,
                         )
                     }
                     item(key = "subtitle_search_imdb_field") {

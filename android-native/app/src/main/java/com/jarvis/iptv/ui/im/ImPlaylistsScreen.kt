@@ -84,6 +84,7 @@ import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.remote.UrlSafety
 import com.jarvis.iptv.ui.JarvisUiState
 import com.jarvis.iptv.ui.JarvisViewModel
+import com.jarvis.iptv.ui.components.TvTextFieldGate
 import com.jarvis.iptv.ui.sources.readM3uUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -2270,64 +2271,70 @@ private fun PlaylistField(
     capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
     visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth(),
+    TvTextFieldGate(
+        modifier = modifier,
         enabled = enabled,
-        singleLine = true,
-        label = {
-            Text(
-                text = label,
-                fontFamily = FontFamily.SansSerif,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        placeholder = if (placeholder != null) {
-            {
+    ) { gate ->
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = gate.fieldModifier,
+            enabled = enabled,
+            readOnly = gate.gated && !gate.editing,
+            singleLine = true,
+            label = {
                 Text(
-                    text = placeholder,
-                    color = Color(0x73FFFFFF),
+                    text = label,
                     fontFamily = FontFamily.SansSerif,
-                    fontSize = 15.sp,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            }
-        } else {
-            null
-        },
-        textStyle = TextStyle(
-            color = Color.White,
-            fontFamily = FontFamily.SansSerif,
-            fontSize = 16.sp,
-        ),
-        keyboardOptions = KeyboardOptions(
-            capitalization = capitalization,
-            keyboardType = keyboardType,
-        ),
-        visualTransformation = visualTransformation,
-        isError = isError,
-        shape = RoundedCornerShape(26.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = Color.White,
-            unfocusedTextColor = Color.White,
-            disabledTextColor = Color(0x80FFFFFF),
-            focusedContainerColor = Color(0x24FFFFFF),
-            unfocusedContainerColor = Color(0x14FFFFFF),
-            disabledContainerColor = Color(0x0FFFFFFF),
-            errorContainerColor = Color(0x14FFFFFF),
-            cursorColor = PlaylistCyan,
-            errorCursorColor = Color(0xFFFF7A7A),
-            focusedBorderColor = PlaylistCyan,
-            unfocusedBorderColor = Color(0x99FFFFFF),
-            disabledBorderColor = Color(0x4DFFFFFF),
-            errorBorderColor = Color(0xFFFF7A7A),
-            focusedLabelColor = PlaylistCyan,
-            unfocusedLabelColor = Color(0xE6FFFFFF),
-            errorLabelColor = Color(0xFFFF9A9A),
-        ),
-    )
+            },
+            placeholder = if (placeholder != null) {
+                {
+                    Text(
+                        text = placeholder,
+                        color = Color(0x73FFFFFF),
+                        fontFamily = FontFamily.SansSerif,
+                        fontSize = 15.sp,
+                    )
+                }
+            } else {
+                null
+            },
+            textStyle = TextStyle(
+                color = Color.White,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 16.sp,
+            ),
+            keyboardOptions = KeyboardOptions(
+                capitalization = capitalization,
+                keyboardType = keyboardType,
+            ),
+            visualTransformation = visualTransformation,
+            isError = isError,
+            shape = RoundedCornerShape(26.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                disabledTextColor = Color(0x80FFFFFF),
+                focusedContainerColor = Color(0x24FFFFFF),
+                unfocusedContainerColor = if (gate.active) Color(0x24FFFFFF) else Color(0x14FFFFFF),
+                disabledContainerColor = Color(0x0FFFFFFF),
+                errorContainerColor = Color(0x14FFFFFF),
+                cursorColor = PlaylistCyan,
+                errorCursorColor = Color(0xFFFF7A7A),
+                focusedBorderColor = PlaylistCyan,
+                unfocusedBorderColor = if (gate.active) PlaylistCyan else Color(0x99FFFFFF),
+                disabledBorderColor = Color(0x4DFFFFFF),
+                errorBorderColor = Color(0xFFFF7A7A),
+                focusedLabelColor = PlaylistCyan,
+                unfocusedLabelColor = if (gate.active) PlaylistCyan else Color(0xE6FFFFFF),
+                errorLabelColor = Color(0xFFFF9A9A),
+            ),
+        )
+    }
 }
 
 @Composable

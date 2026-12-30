@@ -3,8 +3,6 @@ package com.jarvis.iptv.ui.channels
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -63,6 +60,7 @@ import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.ui.components.FocusableButton
 import com.jarvis.iptv.ui.components.FocusableCard
+import com.jarvis.iptv.ui.components.TvTextFieldGate
 import com.jarvis.iptv.ui.theme.JarvisColors
 import com.jarvis.iptv.ui.theme.JarvisFontFamily
 import com.jarvis.iptv.R
@@ -417,72 +415,74 @@ private fun SearchField(
     onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val focused by interactionSource.collectIsFocusedAsState()
     val shape = RoundedCornerShape(8.dp)
 
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier
-            .onFocusChanged { onFocusChanged(it.isFocused) },
-        singleLine = true,
-        textStyle = TextStyle(
-            color = JarvisColors.text,
-            fontFamily = JarvisFontFamily,
-            fontSize = 14.sp,
-        ),
-        cursorBrush = SolidColor(JarvisColors.accent),
-        interactionSource = interactionSource,
-        decorationBox = { innerTextField ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(shape)
-                    .background(JarvisColors.bgPanel)
-                    .border(
-                        if (focused) 2.dp else 1.dp,
-                        if (focused) JarvisColors.accent else JarvisColors.border,
-                        shape,
+    TvTextFieldGate(
+        modifier = modifier,
+        onFocusChanged = onFocusChanged,
+    ) { gate ->
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = gate.fieldModifier,
+            readOnly = gate.gated && !gate.editing,
+            singleLine = true,
+            textStyle = TextStyle(
+                color = JarvisColors.text,
+                fontFamily = JarvisFontFamily,
+                fontSize = 14.sp,
+            ),
+            cursorBrush = SolidColor(JarvisColors.accent),
+            decorationBox = { innerTextField ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(JarvisColors.bgPanel)
+                        .border(
+                            if (gate.active) 2.dp else 1.dp,
+                            if (gate.active) JarvisColors.accent else JarvisColors.border,
+                            shape,
+                        )
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = JarvisColors.accentDim,
+                        modifier = Modifier.size(18.dp),
                     )
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = null,
-                    tint = JarvisColors.accentDim,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    if (value.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.guide_search_placeholder),
-                            color = JarvisColors.textMuted,
-                            fontFamily = JarvisFontFamily,
-                            fontSize = 13.sp,
-                        )
-                    }
-                    innerTextField()
-                }
-                if (value.isNotEmpty()) {
                     Spacer(Modifier.width(8.dp))
-                    FocusableButton(
-                        onClick = { onValueChange("") },
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.guide_clear_search),
-                            tint = JarvisColors.textDim,
-                            modifier = Modifier.size(16.dp),
-                        )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (value.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.guide_search_placeholder),
+                                color = JarvisColors.textMuted,
+                                fontFamily = JarvisFontFamily,
+                                fontSize = 13.sp,
+                            )
+                        }
+                        innerTextField()
+                    }
+                    if (value.isNotEmpty()) {
+                        Spacer(Modifier.width(8.dp))
+                        FocusableButton(
+                            onClick = { onValueChange("") },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.guide_clear_search),
+                                tint = JarvisColors.textDim,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
-            }
-        },
-    )
+            },
+        )
+    }
 }
 
 @Composable

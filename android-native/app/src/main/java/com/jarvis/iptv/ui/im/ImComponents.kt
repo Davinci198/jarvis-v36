@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -55,6 +56,7 @@ import coil3.compose.SubcomposeAsyncImage
 import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.SourceConfig
+import com.jarvis.iptv.ui.components.TvTextFieldGate
 import com.jarvis.iptv.util.AppLocale
 import com.jarvis.iptv.util.AppMessages
 import kotlinx.coroutines.delay
@@ -409,50 +411,56 @@ fun ImTextField(
     capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     onFocusChanged: (Boolean) -> Unit = {},
+    focusRequester: FocusRequester? = null,
 ) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier
-            .fillMaxWidth()
-            .onFocusChanged { onFocusChanged(it.isFocused) },
-        singleLine = true,
-        placeholder = {
-            Text(
-                text = placeholder,
-                color = ImColors.TextMuted,
+    TvTextFieldGate(
+        modifier = modifier,
+        focusRequester = focusRequester,
+        onFocusChanged = onFocusChanged,
+    ) { gate ->
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = gate.fieldModifier,
+            readOnly = gate.gated && !gate.editing,
+            singleLine = true,
+            placeholder = {
+                Text(
+                    text = placeholder,
+                    color = ImColors.TextMuted,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                    fontSize = 14.sp,
+                )
+            },
+            textStyle = TextStyle(
+                color = ImColors.Text,
                 fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
                 fontSize = 14.sp,
-            )
-        },
-        textStyle = TextStyle(
-            color = ImColors.Text,
-            fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-            fontSize = 14.sp,
-        ),
-        keyboardOptions = KeyboardOptions(
-            capitalization = capitalization,
-            keyboardType = keyboardType,
-        ),
-        visualTransformation = visualTransformation,
-        isError = isError,
-        shape = RoundedCornerShape(10.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = ImColors.Text,
-            unfocusedTextColor = ImColors.Text,
-            disabledTextColor = ImColors.TextMuted,
-            focusedContainerColor = ImColors.Menu,
-            unfocusedContainerColor = ImColors.Menu,
-            disabledContainerColor = ImColors.Menu,
-            errorContainerColor = ImColors.Menu,
-            cursorColor = ImColors.Accent,
-            errorCursorColor = ImColors.Danger,
-            focusedBorderColor = ImColors.Accent,
-            unfocusedBorderColor = ImColors.Outline,
-            disabledBorderColor = ImColors.Outline.copy(alpha = 0.5f),
-            errorBorderColor = ImColors.Danger,
-        ),
-    )
+            ),
+            keyboardOptions = KeyboardOptions(
+                capitalization = capitalization,
+                keyboardType = keyboardType,
+            ),
+            visualTransformation = visualTransformation,
+            isError = isError,
+            shape = RoundedCornerShape(10.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = ImColors.Text,
+                unfocusedTextColor = ImColors.Text,
+                disabledTextColor = ImColors.TextMuted,
+                focusedContainerColor = ImColors.Menu,
+                unfocusedContainerColor = ImColors.Menu,
+                disabledContainerColor = ImColors.Menu,
+                errorContainerColor = ImColors.Menu,
+                cursorColor = ImColors.Accent,
+                errorCursorColor = ImColors.Danger,
+                focusedBorderColor = ImColors.Accent,
+                unfocusedBorderColor = if (gate.active) ImColors.Accent else ImColors.Outline,
+                disabledBorderColor = ImColors.Outline.copy(alpha = 0.5f),
+                errorBorderColor = ImColors.Danger,
+            ),
+        )
+    }
 }
 
 /** Native-focus round icon button (D-pad reachable) used on form/settings screens. */
