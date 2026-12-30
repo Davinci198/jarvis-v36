@@ -608,6 +608,8 @@ fun ImApp(viewModel: JarvisViewModel) {
                     onOpenDetails = { channel, listId -> openDetailsFromProvider(channel, listId) },
                     onPlay = { channel, listId -> playFromProvider(channel, listId) },
                     onRequestEpg = { viewModel.ensureEpg(null) },
+                    onSearchRemote = viewModel::searchRemote,
+                    onClearRemoteSearch = viewModel::clearRemoteSearch,
                     modifier = Modifier.fillMaxSize(),
                 )
 

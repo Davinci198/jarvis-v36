@@ -12,6 +12,7 @@ import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.PlaybackPositions
 import com.jarvis.iptv.data.model.ProviderGroups
+import com.jarvis.iptv.data.model.RemoteSearchResult
 import com.jarvis.iptv.data.model.ResolvedCategoryEntry
 import com.jarvis.iptv.data.model.ResolvedCustomCategory
 import com.jarvis.iptv.data.model.SavedList
@@ -2037,7 +2038,14 @@ class SourceRepository(
         }
     }
 
-    suspend fun renameSavedList(id: String, newName: String): Result<Unit> = sourceMutex.withLock {
+    suspend fun renameSavedList(id: String, newName: String): Result<Unit> =
+        updateSavedList(id, newName, newMac = null)
+
+    suspend fun updateSavedList(
+        id: String,
+        newName: String,
+        newMac: String? = null,
+    ): Result<Unit> = sourceMutex.withLock {
         val state = _state.value
         val list = state.savedLists.firstOrNull { it.id == id }
             ?: return@withLock Result.failure(
@@ -2073,20 +2081,48 @@ class SourceRepository(
                 ),
             )
         }
-        if (list.name.trim() == trimmed) {
+        val updatedSource = when (val source = list.source) {
+            is SourceConfig.Stalker -> {
+                if (newMac == null) {
+                    source
+                } else {
+                    val normalizedMac = try {
+                        StalkerUtils.normalizeMac(newMac)
+                    } catch (error: Exception) {
+                        return@withLock Result.failure(error)
+                    }
+                    source.copy(mac = normalizedMac)
+                }
+            }
+            else -> source
+        }
+        if (list.name.trim() == trimmed && updatedSource == list.source) {
             return@withLock Result.success(Unit)
         }
-        val updatedList = list.copy(name = trimmed)
+        val updatedList = list.copy(name = trimmed, source = updatedSource)
         val updatedLists = state.savedLists.map { if (it.id == id) updatedList else it }
+        val sourceChanged = updatedSource != list.source
+        val isCurrent = state.currentListId == id
         try {
             storage.saveSavedLists(updatedLists)
-            _state.update { it.copy(savedLists = updatedLists) }
-            JarvisLog.i("REPO renameSavedList id=$id name=${JarvisLog.scrub(trimmed)}")
+            if (isCurrent && sourceChanged) {
+                storage.saveSource(updatedSource)
+            }
+            _state.update { current ->
+                if (isCurrent && sourceChanged) {
+                    current.copy(savedLists = updatedLists, source = updatedSource)
+                } else {
+                    current.copy(savedLists = updatedLists)
+                }
+            }
+            JarvisLog.i(
+                "REPO updateSavedList id=$id name=${JarvisLog.scrub(trimmed)} sourceChanged=$sourceChanged",
+            )
             Result.success(Unit)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            JarvisLog.e("REPO renameSavedList failed", error)
+            JarvisLog.e("REPO updateSavedList failed", error)
             Result.failure(error)
         }
     }
@@ -2788,6 +2824,44 @@ class SourceRepository(
                     hiddenChannelIds = hiddenByList[list.id].orEmpty(),
                 )
             }
+    }
+
+    /**
+     * Queries portal-side search for active Stalker providers. Live channels are
+     * already loaded completely, so live searches are local-only.
+     */
+    suspend fun searchStalkerProviders(
+        query: String,
+        kind: ChannelKind?,
+    ): Result<List<RemoteSearchResult>> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || kind == ChannelKind.LIVE) {
+            return Result.success(emptyList())
+        }
+        val state = _state.value
+        val lists = state.savedLists.filter {
+            it.id in state.activeListIds && it.source is SourceConfig.Stalker
+        }
+        if (lists.isEmpty()) return Result.success(emptyList())
+        val results = mutableListOf<RemoteSearchResult>()
+        var firstError: Exception? = null
+        for (list in lists) {
+            val source = list.source as SourceConfig.Stalker
+            try {
+                val channels = stalker.search(source.portal, source.mac, kind, trimmed)
+                results += channels.map { RemoteSearchResult(list.id, list.name, it) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (firstError == null) firstError = error
+                JarvisLog.w("REPO searchStalker list=${list.id} failed: ${error.message}")
+            }
+        }
+        return if (results.isEmpty() && firstError != null) {
+            Result.failure(firstError)
+        } else {
+            Result.success(results)
+        }
     }
 
     /**

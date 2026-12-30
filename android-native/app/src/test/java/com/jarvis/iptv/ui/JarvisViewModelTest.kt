@@ -224,6 +224,9 @@ class JarvisViewModelTest {
         var error: Throwable? = null
         val loadCalls = mutableListOf<Pair<String, String>>()
         var seasons: List<StalkerSeason> = emptyList()
+        var searchResults: List<Channel> = emptyList()
+        var searchError: Throwable? = null
+        val searchCalls = mutableListOf<Triple<String, ChannelKind?, String>>()
 
         override suspend fun load(
             portalRaw: String,
@@ -249,6 +252,17 @@ class JarvisViewModelTest {
             macRaw: String,
             seriesId: String,
         ): List<StalkerSeason> = seasons
+
+        override suspend fun search(
+            portalRaw: String,
+            macRaw: String,
+            kind: ChannelKind?,
+            query: String,
+        ): List<Channel> {
+            searchCalls += Triple(portalRaw, kind, query)
+            searchError?.let { throw it }
+            return searchResults
+        }
     }
 
     @Test
@@ -286,7 +300,7 @@ class JarvisViewModelTest {
     }
 
     @Test
-    fun prefillsFormFromActiveSourceWhenNoDraft() = runTest {
+    fun startsBlankDraftWhenNoStoredDraft() = runTest {
         val activeSource = SourceConfig.M3uUrl(
             url = "http://active.example/list.m3u",
             mac = "00:1A:79:11:22:33",
@@ -308,9 +322,79 @@ class JarvisViewModelTest {
         val draft = vm.ui.value.draft
         assertTrue(draft.formReady)
         assertEquals(SourceMode.M3U_URL, draft.mode)
-        assertEquals("http://active.example/list.m3u", draft.m3uUrl)
-        assertEquals("00:1A:79:11:22:33", draft.m3uMac)
+        assertEquals("", draft.m3uUrl)
+        assertEquals("", draft.m3uMac)
+        assertEquals("", draft.listName)
         assertTrue(storage.savedDrafts.isEmpty())
+    }
+
+    @Test
+    fun startNewListClearsPreviousDraft() = runTest {
+        val storedDraft = FormDraft(
+            mode = SourceMode.STALKER,
+            portal = "http://portal.example/c/",
+            mac = "00:1A:79:AA:BB:CC",
+            listName = "My provider",
+        )
+        val storage = FakeStorage(
+            PersistedData(
+                source = null,
+                channels = emptyList(),
+                favorites = emptySet(),
+                draft = storedDraft,
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+        assertEquals(SourceMode.STALKER, vm.ui.value.draft.mode)
+        assertEquals("00:1A:79:AA:BB:CC", vm.ui.value.draft.mac)
+
+        vm.startNewList()
+        advanceUntilIdle()
+
+        val draft = vm.ui.value.draft
+        assertTrue(draft.formReady)
+        assertEquals(SourceMode.M3U_URL, draft.mode)
+        assertEquals("", draft.m3uUrl)
+        assertEquals("", draft.m3uMac)
+        assertEquals("", draft.epgUrl)
+        assertEquals("", draft.host)
+        assertEquals("", draft.username)
+        assertEquals("", draft.password)
+        assertEquals("", draft.portal)
+        assertEquals("", draft.mac)
+        assertEquals("", draft.listName)
+        val saved = storage.savedDrafts.last()
+        assertEquals(FormDraft(), saved)
+    }
+
+    @Test
+    fun activatingProviderDoesNotPrefillAddForm() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one" }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.onM3uUrlChange("http://example.com/a.m3u")
+        vm.onListNameChange("A")
+        vm.submit()
+        advanceUntilIdle()
+        val idA = vm.ui.value.source.savedLists.single().id
+        vm.onM3uUrlChange("http://example.com/b.m3u")
+        vm.onListNameChange("B")
+        vm.submit()
+        advanceUntilIdle()
+
+        vm.startNewList()
+        advanceUntilIdle()
+        vm.activateSavedList(idA)
+        advanceUntilIdle()
+
+        val draft = vm.ui.value.draft
+        assertEquals("", draft.m3uUrl)
+        assertEquals("", draft.listName)
     }
 
     @Test
@@ -685,7 +769,7 @@ class JarvisViewModelTest {
 
         vm.activateSavedList(listA.id)
         advanceUntilIdle()
-        assertEquals("A", vm.ui.value.draft.listName)
+        assertEquals("B", vm.ui.value.draft.listName)
         assertEquals(listA.source, vm.ui.value.source.source)
         assertEquals("Listă activată: A", vm.ui.value.draft.toast)
 
@@ -927,6 +1011,121 @@ class JarvisViewModelTest {
     }
 
     @Test
+    fun updateSavedListChangesStalkerMacAndDraft() = runTest {
+        val storage = FakeStorage()
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.example/c/",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = listOf(
+                    Channel(
+                        id = "stalker-live-1",
+                        name = "One",
+                        kind = ChannelKind.LIVE,
+                        cmd = "create_link x",
+                        stalker = true,
+                    ),
+                ),
+                warnings = emptyList(),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+        vm.onModeChange(SourceMode.STALKER)
+        vm.onPortalChange("http://portal.example/c/")
+        vm.onMacChange("00:1A:79:AA:BB:CC")
+        vm.onListNameChange("A")
+        vm.submit()
+        advanceUntilIdle()
+        val id = vm.ui.value.source.savedLists.single().id
+        val updated = vm.updateSavedList(id, "Renamed", "11-22-33-44-55-66")
+        advanceUntilIdle()
+        assertTrue(updated.isSuccess)
+        val saved = vm.ui.value.source.savedLists.single()
+        assertEquals("Renamed", saved.name)
+        assertEquals("11:22:33:44:55:66", (saved.source as SourceConfig.Stalker).mac)
+        assertEquals("Renamed", vm.ui.value.draft.listName)
+        assertEquals("11:22:33:44:55:66", vm.ui.value.draft.mac)
+        assertEquals("Listă actualizată", vm.ui.value.draft.toast)
+        val invalid = vm.updateSavedList(id, "Renamed", "bad")
+        advanceUntilIdle()
+        assertTrue(invalid.isFailure)
+    }
+    @Test
+    fun remoteSearchUpdatesStateAndHandlesErrorsAndLiveSkip() = runTest {
+        val storage = FakeStorage()
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.example/c/",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = listOf(
+                    Channel(
+                        id = "stalker-live-1",
+                        name = "One",
+                        kind = ChannelKind.LIVE,
+                        cmd = "create_link x",
+                        stalker = true,
+                    ),
+                ),
+                warnings = emptyList(),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+        vm.onModeChange(SourceMode.STALKER)
+        vm.onPortalChange("http://portal.example/c/")
+        vm.onMacChange("00:1A:79:AA:BB:CC")
+        vm.onListNameChange("Portal")
+        vm.submit()
+        advanceUntilIdle()
+
+        val hit = Channel(
+            id = "stalker-series-4836:4836",
+            name = "Krapopolis",
+            group = "Shows",
+            kind = ChannelKind.SERIES,
+            seriesId = "4836:4836",
+            stalker = true,
+        )
+        stalker.searchResults = listOf(hit)
+        vm.searchRemote("  Krapopolis  ", ChannelKind.SERIES)
+        advanceUntilIdle()
+
+        val state = vm.ui.value.remoteSearch
+        assertEquals("Krapopolis", state.query)
+        assertEquals(ChannelKind.SERIES, state.kind)
+        assertFalse(state.loading)
+        assertNull(state.error)
+        assertEquals(1, state.results.size)
+        assertEquals("Portal", state.results.single().providerName)
+        assertEquals(hit, state.results.single().channel)
+        assertEquals(ChannelKind.SERIES, stalker.searchCalls.last().second)
+        assertEquals("Krapopolis", stalker.searchCalls.last().third)
+
+        val callsBeforeLive = stalker.searchCalls.size
+        vm.searchRemote("One", ChannelKind.LIVE)
+        advanceUntilIdle()
+        assertEquals(callsBeforeLive, stalker.searchCalls.size)
+
+        vm.clearRemoteSearch()
+        advanceUntilIdle()
+        assertTrue(vm.ui.value.remoteSearch.results.isEmpty())
+        assertEquals("", vm.ui.value.remoteSearch.query)
+        assertFalse(vm.ui.value.remoteSearch.loading)
+
+        stalker.searchError = IllegalStateException("boom")
+        vm.searchRemote("Matrix", ChannelKind.VOD)
+        advanceUntilIdle()
+        val failed = vm.ui.value.remoteSearch
+        assertEquals("Matrix", failed.query)
+        assertFalse(failed.loading)
+        assertEquals("boom", failed.error)
+        assertTrue(failed.results.isEmpty())
+    }
+
+    @Test
     fun deactivateSwitchesOrShowsLastActiveError() = runTest {
         val storage = FakeStorage()
         val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one" }
@@ -950,7 +1149,7 @@ class JarvisViewModelTest {
         vm.deactivateSavedList(listB.id)
         advanceUntilIdle()
         assertEquals("A", vm.ui.value.source.savedLists.first { it.id == vm.ui.value.source.currentListId }.name)
-        assertEquals("A", vm.ui.value.draft.listName)
+        assertEquals("B", vm.ui.value.draft.listName)
         assertEquals("Provider dezactivat", vm.ui.value.draft.toast)
 
         val currentA = vm.ui.value.source.currentListId!!
@@ -1014,7 +1213,7 @@ class JarvisViewModelTest {
     }
 
     @Test
-    fun selectProviderSwitchesDraftAndAutoRefreshesStaleProvider() = runTest {
+    fun selectProviderAutoRefreshesStaleProviderWithoutRefillingDraft() = runTest {
         val storage = FakeStorage()
         val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one\n#EXTINF:-1,Two\nhttp://example.com/two" }
         val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
@@ -1049,7 +1248,7 @@ class JarvisViewModelTest {
 
         vm.selectProvider(listA.id)
         advanceUntilIdle()
-        assertEquals("A", vm.ui.value.draft.listName)
+        assertEquals("B", vm.ui.value.draft.listName)
         assertEquals(listA.id, vm.ui.value.source.currentListId)
         assertTrue(vm.ui.value.settings.lastPlaylistRefreshByList[listA.id]!! > 0L)
         assertTrue(m3u.calls.size > callsBefore)

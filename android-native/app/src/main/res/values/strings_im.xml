@@ -71,6 +71,8 @@
     <string name="im_search_programs_section">Programs</string>
     <string name="im_search_empty_title">No results</string>
     <string name="im_search_empty_hint">Try another name or switch the type filter.</string>
+    <string name="im_search_loading">Searching the portal...</string>
+    <string name="im_search_loading_hint">Querying movies and series from the provider.</string>
     <string name="im_search_kind_all">All</string>
     <string name="im_search_kind_live">Live</string>
     <string name="im_search_kind_vod">Movies</string>
@@ -114,6 +116,7 @@
     <string name="im_modify_list_title">Modify list</string>
     <string name="im_provider_name_label">Provider name</string>
     <string name="im_save_name">Save name</string>
+    <string name="im_save_changes">Save changes</string>
     <string name="im_refresh_list">Refresh list</string>
     <string name="im_cache_empty">No active source.</string>
     <string name="im_cache_total">Total</string>

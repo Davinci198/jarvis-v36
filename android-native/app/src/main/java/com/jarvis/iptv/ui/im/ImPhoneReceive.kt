@@ -118,7 +118,7 @@ internal fun ImPhoneReceiveDialog(
         }
     }
 
-    Dialog(
+    PhoneRemoteDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,

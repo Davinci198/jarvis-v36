@@ -270,6 +270,9 @@ class SourceRepositoryTest {
 
         var archiveLink: String = ""
         val archiveCalls = mutableListOf<ArchiveCall>()
+        var searchResult: List<Channel> = emptyList()
+        var searchError: Throwable? = null
+        val searchCalls = mutableListOf<SearchCall>()
         var liveCategoriesResult: StalkerCategoryLookup? = null
         var liveCategoriesError: Throwable? = null
         val categoryCalls = mutableListOf<Pair<String, String>>()
@@ -293,7 +296,25 @@ class SourceRepositoryTest {
             archiveCalls += ArchiveCall(portalRaw, macRaw, cmd, startMs, endMs)
             return archiveLink
         }
+
+        override suspend fun search(
+            portalRaw: String,
+            macRaw: String,
+            kind: ChannelKind?,
+            query: String,
+        ): List<Channel> {
+            searchCalls += SearchCall(portalRaw, macRaw, kind, query)
+            searchError?.let { throw it }
+            return searchResult
+        }
     }
+
+    data class SearchCall(
+        val portal: String,
+        val mac: String,
+        val kind: ChannelKind?,
+        val query: String,
+    )
 
     data class ArchiveCall(
         val portal: String,
@@ -1425,6 +1446,60 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun searchStalkerProvidersQueriesOnlyActiveStalkerLists() = runTest {
+        val activeStalker = SourceConfig.Stalker(
+            portal = "http://portal.example",
+            mac = "00:1A:79:AA:BB:CC",
+            sourceId = "stalker-active",
+        )
+        val inactiveStalker = activeStalker.copy(sourceId = "stalker-inactive")
+        val m3uSource = SourceConfig.M3uUrl(url = "http://example.com/a.m3u", sourceId = "m3u-active")
+        val activeList = SavedList("list-s", "Stalker", activeStalker, channelCount = 1)
+        val m3uList = SavedList("list-m", "M3U", m3uSource, channelCount = 1)
+        val inactiveList = SavedList("list-off", "Off", inactiveStalker, channelCount = 1)
+        val hit = Channel(
+            id = "stalker-series-4836:4836",
+            name = "Krapopolis",
+            group = "Shows",
+            kind = ChannelKind.SERIES,
+            seriesId = "4836:4836",
+            stalker = true,
+        )
+        val stalker = FakeStalker().apply { searchResult = listOf(hit) }
+        val storage = FakeStorage(
+            PersistedData(
+                source = activeStalker,
+                channels = emptyList(),
+                favorites = emptySet(),
+                draft = null,
+                savedLists = listOf(activeList, m3uList, inactiveList),
+                activeListIds = setOf("list-s", "list-m"),
+                currentListId = "list-s",
+            ),
+        )
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        repo.hydrate()
+
+        val result = repo.searchStalkerProviders("  Krapopolis  ", ChannelKind.SERIES)
+
+        assertTrue(result.isSuccess)
+        val hits = result.getOrThrow()
+        assertEquals(1, hits.size)
+        assertEquals("list-s", hits.single().listId)
+        assertEquals("Stalker", hits.single().providerName)
+        assertEquals(hit, hits.single().channel)
+        assertEquals(
+            listOf(SearchCall("http://portal.example", "00:1A:79:AA:BB:CC", ChannelKind.SERIES, "Krapopolis")),
+            stalker.searchCalls,
+        )
+
+        stalker.searchError = IllegalStateException("portal down")
+        val failed = repo.searchStalkerProviders("Krapopolis", ChannelKind.VOD)
+        assertTrue(failed.isFailure)
+        assertEquals("portal down", failed.exceptionOrNull()?.message)
+    }
+
+    @Test
     fun loadXtreamPreservesProviderGroupOrder() = runTest {
         val storage = FakeStorage()
         val channels = listOf(
@@ -2509,6 +2584,38 @@ class SourceRepositoryTest {
         assertEquals(listOf("Renamed", "B"), repo.state.value.savedLists.map { it.name })
     }
 
+    @Test
+    fun updateSavedListChangesStalkerMacAndUpdatesCurrentSource() = runTest {
+        val storage = FakeStorage()
+        val channels = listOf(
+            channel("stalker-live-1", "One", kind = ChannelKind.LIVE, cmd = "create_link x", stalker = true),
+        )
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.example/c/",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = channels,
+                warnings = emptyList(),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        assertTrue(repo.loadStalker("portal.example/c/", "00:1A:79:AA:BB:CC", "Stalker A").isSuccess)
+        val id = repo.state.value.currentListId!!
+        assertTrue(repo.updateSavedList(id, "  Stalker B  ", "11-22-33-44-55-66").isSuccess)
+        val saved = repo.state.value.savedLists.first { it.id == id }
+        assertEquals("Stalker B", saved.name)
+        val savedSource = saved.source as SourceConfig.Stalker
+        assertEquals("11:22:33:44:55:66", savedSource.mac)
+        assertEquals("http://portal.example/c/", savedSource.portal)
+        val currentSource = repo.state.value.source as SourceConfig.Stalker
+        assertEquals("11:22:33:44:55:66", currentSource.mac)
+        assertEquals("11:22:33:44:55:66", (storage.data.source as SourceConfig.Stalker).mac)
+        assertEquals("Stalker B", storage.data.savedLists.first { it.id == id }.name)
+        val invalid = repo.updateSavedList(id, "Stalker C", "not-a-mac")
+        assertTrue(invalid.isFailure)
+        assertEquals("Stalker B", repo.state.value.savedLists.first { it.id == id }.name)
+        assertEquals("11:22:33:44:55:66", (repo.state.value.source as SourceConfig.Stalker).mac)
+    }
     @Test
     fun refreshSavedListUpdatesOnlyTargetAndKeepsOldOnFailure() = runTest {
         val storage = FakeStorage()

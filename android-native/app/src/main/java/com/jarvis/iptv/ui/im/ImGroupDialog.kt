@@ -252,7 +252,7 @@ internal fun ImGroupsDialog(
         }
     }
 
-    Dialog(
+    PhoneRemoteDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,

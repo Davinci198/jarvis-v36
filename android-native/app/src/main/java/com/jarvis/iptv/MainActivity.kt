@@ -7,7 +7,9 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +25,7 @@ import com.jarvis.iptv.ui.JarvisViewModel
 import com.jarvis.iptv.ui.im.ImApp
 import com.jarvis.iptv.ui.im.ImColors
 import com.jarvis.iptv.ui.im.ImTheme
+import com.jarvis.iptv.ui.im.PhoneRemoteWindowRegistry
 import com.jarvis.iptv.util.AppLocale
 import com.jarvis.iptv.util.JarvisLog
 
@@ -68,6 +71,9 @@ class MainActivity : ComponentActivity() {
         val audioManager = getSystemService(AudioManager::class.java)
         viewModel.setPhoneRemoteHandler { action ->
             runOnUiThread { handlePhoneRemoteAction(action, audioManager) }
+        }
+        viewModel.setPhoneRemoteTextHandler { text ->
+            runOnUiThread { handlePhoneRemoteText(text) }
         }
 
         setContent {
@@ -127,6 +133,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         attachedViewModel?.setPhoneRemoteHandler(null)
+        attachedViewModel?.setPhoneRemoteTextHandler(null)
         attachedViewModel = null
         JarvisLog.i("APP MainActivity onDestroy")
         super.onDestroy()
@@ -170,18 +177,57 @@ class MainActivity : ComponentActivity() {
                     PhoneRemoteAction.BACK -> KeyEvent.KEYCODE_BACK
                     PhoneRemoteAction.MENU -> KeyEvent.KEYCODE_MENU
                     PhoneRemoteAction.INFO -> KeyEvent.KEYCODE_INFO
+                    PhoneRemoteAction.GUIDE -> KeyEvent.KEYCODE_GUIDE
                     PhoneRemoteAction.PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                     PhoneRemoteAction.REWIND -> KeyEvent.KEYCODE_MEDIA_REWIND
                     PhoneRemoteAction.FORWARD -> KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+                    PhoneRemoteAction.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                    PhoneRemoteAction.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
                     PhoneRemoteAction.CHANNEL_UP -> KeyEvent.KEYCODE_CHANNEL_UP
                     PhoneRemoteAction.CHANNEL_DOWN -> KeyEvent.KEYCODE_CHANNEL_DOWN
+                    PhoneRemoteAction.RED -> KeyEvent.KEYCODE_PROG_RED
+                    PhoneRemoteAction.GREEN -> KeyEvent.KEYCODE_PROG_GREEN
+                    PhoneRemoteAction.YELLOW -> KeyEvent.KEYCODE_PROG_YELLOW
+                    PhoneRemoteAction.BLUE -> KeyEvent.KEYCODE_PROG_BLUE
+                    PhoneRemoteAction.BOOKMARK -> KeyEvent.KEYCODE_BOOKMARK
+                    PhoneRemoteAction.BACKSPACE -> KeyEvent.KEYCODE_DEL
                     else -> null
                 }
                 if (keyCode != null) {
-                    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-                    dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                    dispatchPhoneRemoteKey(keyCode)
                 }
             }
+        }
+    }
+
+    private fun dispatchPhoneRemoteKey(keyCode: Int) {
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
+        val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
+        val dialogView = PhoneRemoteWindowRegistry.top()
+        if (dialogView != null) {
+            dialogView.rootView.dispatchKeyEvent(down)
+            dialogView.rootView.dispatchKeyEvent(up)
+        } else {
+            dispatchKeyEvent(down)
+            dispatchKeyEvent(up)
+        }
+    }
+
+    private fun handlePhoneRemoteText(text: String) {
+        if (text.isEmpty()) return
+        val dialogView = PhoneRemoteWindowRegistry.top()
+        val committed = runCatching {
+            val target = dialogView ?: currentFocus ?: window.decorView.findFocus()
+            target?.onCreateInputConnection(EditorInfo())?.commitText(text, 1) == true
+        }.getOrDefault(false)
+        if (committed) return
+        val events = runCatching {
+            KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())
+        }.getOrNull() ?: return
+        if (dialogView != null) {
+            events.forEach { event -> dialogView.rootView.dispatchKeyEvent(event) }
+        } else {
+            events.forEach { event -> dispatchKeyEvent(event) }
         }
     }
 }

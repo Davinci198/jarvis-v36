@@ -55,7 +55,7 @@ internal fun ImPhoneRemoteDialog(
     val latestOnStop by rememberUpdatedState(onStop)
     val latestOnDismiss by rememberUpdatedState(onDismiss)
 
-    Dialog(
+    PhoneRemoteDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,

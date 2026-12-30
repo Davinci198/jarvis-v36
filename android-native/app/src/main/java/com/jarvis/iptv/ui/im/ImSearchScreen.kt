@@ -59,6 +59,7 @@ import com.jarvis.iptv.R
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.ui.JarvisUiState
+import kotlinx.coroutines.delay
 
 private enum class SearchZone { TOP, LIST }
 
@@ -81,6 +82,8 @@ internal fun ImSearchScreen(
     onOpenDetails: (Channel, String?) -> Unit,
     onPlay: (Channel, String?) -> Unit,
     onRequestEpg: () -> Unit = {},
+    onSearchRemote: (String, ChannelKind?) -> Unit = { _, _ -> },
+    onClearRemoteSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -111,13 +114,29 @@ internal fun ImSearchScreen(
         )
     }
     val trimmed = query.trim()
-    val results = remember(candidates, trimmed, filter) {
+    val localResults = remember(candidates, trimmed, filter) {
         ImSearchModel.search(
             candidates = candidates,
             kind = filterKind(filter),
             query = trimmed,
         )
     }
+    val remoteResults = remember(ui.remoteSearch, trimmed, filter) {
+        val remote = ui.remoteSearch
+        if (trimmed.isEmpty() || remote.query != trimmed || remote.kind != filterKind(filter)) {
+            emptyList()
+        } else {
+            remote.results.map { ImSearchResult(it.listId, it.providerName, it.channel) }
+        }
+    }
+    val results = remember(localResults, remoteResults, filter) {
+        ImSearchModel.merge(localResults, remoteResults, filterKind(filter))
+    }
+    val remoteSearching = ui.remoteSearch.loading &&
+        ui.remoteSearch.query == trimmed &&
+        ui.remoteSearch.kind == filterKind(filter)
+    val remoteError = ui.remoteSearch.error
+        ?.takeIf { ui.remoteSearch.query == trimmed && ui.remoteSearch.kind == filterKind(filter) }
     val programResults = remember(candidates, ui.epg, trimmed, filter) {
         ImSearchModel.searchPrograms(
             candidates = candidates,
@@ -174,6 +193,15 @@ internal fun ImSearchScreen(
         runCatching { rootFocus.requestFocus() }
     }
     LaunchedEffect(Unit) { onRequestEpg() }
+    LaunchedEffect(trimmed, filter, ui.source.activeListIds) {
+        val kind = filterKind(filter)
+        if (trimmed.length < 2 || kind == ChannelKind.LIVE) {
+            onClearRemoteSearch()
+        } else {
+            delay(400)
+            onSearchRemote(trimmed, kind)
+        }
+    }
 
     fun activateResult(result: ImSearchResult) {
         val channel = result.channel
@@ -401,10 +429,16 @@ internal fun ImSearchScreen(
                     subtitle = stringResource(R.string.im_search_placeholder),
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
+                results.isEmpty() && programResults.isEmpty() && remoteSearching -> ImStatusView(
+                    iconRes = null,
+                    title = stringResource(R.string.im_search_loading),
+                    subtitle = stringResource(R.string.im_search_loading_hint),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
                 results.isEmpty() && programResults.isEmpty() -> ImStatusView(
                     iconRes = R.drawable.ic_search_menu,
                     title = stringResource(R.string.im_search_empty_title),
-                    subtitle = stringResource(R.string.im_search_empty_hint),
+                    subtitle = remoteError ?: stringResource(R.string.im_search_empty_hint),
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
                 else -> {
