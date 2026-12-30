@@ -123,6 +123,15 @@ class StalkerClientTest {
     }
 
     @Test
+    fun parseStalkerExpireHandlesSecondsMillisZeroAndBlank() {
+        assertEquals(1_767_225_600_000L, parseStalkerExpireMs("1767225600"))
+        assertEquals(1_767_225_600_000L, parseStalkerExpireMs("1767225600000"))
+        assertNull(parseStalkerExpireMs("0"))
+        assertNull(parseStalkerExpireMs(""))
+        assertNull(parseStalkerExpireMs(null))
+    }
+
+    @Test
     fun loadMapsChannelsAndSendsAuth() = runBlocking {
         val base = server.url("/").toString().trimEnd('/')
         server.dispatcher = object : Dispatcher() {
@@ -136,7 +145,7 @@ class StalkerClientTest {
                     stype == "stb" && action == "handshake" ->
                         json("""{"js":{"token":"TOKEN123"}}""")
                     stype == "stb" && action == "get_profile" ->
-                        json("""{"js":{"id":"42","status":"Active","blocked":"0"}}""")
+                        json("""{"js":{"id":"42","status":"Active","blocked":"0","expire":"1767225600"}}""")
                     stype == "itv" && action == "get_genres" ->
                         json("""{"js":[{"id":"1","title":"News"}]}""")
                     stype == "itv" && action == "get_all_channels" -> json(
@@ -173,6 +182,7 @@ class StalkerClientTest {
 
         assertEquals(base, result.portal)
         assertEquals("00:1A:79:AA:BB:CC", result.mac)
+        assertEquals(1_767_225_600_000L, result.expiresAt)
         assertEquals(4, result.channels.size)
         assertTrue(result.warnings.isEmpty())
 

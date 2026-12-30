@@ -78,6 +78,7 @@ data class SavedList(
     val channelCount: Int = 0,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
+    val expiresAt: Long? = null,
 )
 
 @Serializable
