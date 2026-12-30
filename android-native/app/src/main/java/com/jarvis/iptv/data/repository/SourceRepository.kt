@@ -16,6 +16,7 @@ import com.jarvis.iptv.data.model.RemoteSearchResult
 import com.jarvis.iptv.data.model.ResolvedCategoryEntry
 import com.jarvis.iptv.data.model.ResolvedCustomCategory
 import com.jarvis.iptv.data.model.SavedList
+import com.jarvis.iptv.data.model.SavedListEdit
 import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.WatchHistory
@@ -98,6 +99,7 @@ private data class LoadedSource(
     val source: SourceConfig,
     val channels: List<Channel>,
     val groups: ProviderGroups,
+    val expiresAt: Long? = null,
 )
 
 private data class SavedListWrite(
@@ -537,7 +539,14 @@ class SourceRepository(
                     current.providerGroups
                 }
                 JarvisLog.i("REPO loadStalker cache hit current channels=${current.channels.size}")
-                return LoadedSource(currentSource, current.channels, groups)
+                return LoadedSource(
+                    currentSource,
+                    current.channels,
+                    groups,
+                    expiresAt = current.savedLists
+                        .firstOrNull { it.id == current.currentListId }
+                        ?.expiresAt,
+                )
             }
             val saved = current.savedLists
                 .filter { it.source is SourceConfig.Stalker && it.channelCount > 0 }
@@ -554,7 +563,7 @@ class SourceRepository(
                     JarvisLog.i(
                         "REPO loadStalker cache hit saved id=${saved.id} channels=${stored.channels.size}"
                     )
-                    return LoadedSource(saved.source, stored.channels, groups)
+                    return LoadedSource(saved.source, stored.channels, groups, expiresAt = saved.expiresAt)
                 }
             }
         }
@@ -580,7 +589,7 @@ class SourceRepository(
         } else {
             loaded.groups
         }
-        return LoadedSource(source, loaded.channels, groups)
+        return LoadedSource(source, loaded.channels, groups, expiresAt = loaded.expiresAt)
     }
 
     private fun normalizeStalkerSource(source: SourceConfig.Stalker): Pair<String, String>? {
@@ -1011,6 +1020,7 @@ class SourceRepository(
                         source = loaded.source,
                         channelCount = loaded.channels.size,
                         updatedAt = now,
+                        expiresAt = loaded.expiresAt ?: list.expiresAt,
                     )
                     storage.saveListChannels(entry, loaded.channels, loaded.groups)
                     entry
@@ -1096,6 +1106,7 @@ class SourceRepository(
                     source = loaded.source,
                     channelCount = loaded.channels.size,
                     updatedAt = now,
+                    expiresAt = loaded.expiresAt ?: existing.expiresAt,
                 )
                 val stored = StoredChannels(loaded.channels, loaded.groups)
                 if (loaded.channels.isNotEmpty()) {
@@ -1212,7 +1223,7 @@ class SourceRepository(
                 } else {
                     result.groups
                 }
-                LoadedSource(updatedSource, result.channels, groups)
+                LoadedSource(updatedSource, result.channels, groups, expiresAt = result.expiresAt)
             }
 
             is SourceConfig.M3uFile -> throw IllegalStateException(
@@ -2039,12 +2050,17 @@ class SourceRepository(
     }
 
     suspend fun renameSavedList(id: String, newName: String): Result<Unit> =
-        updateSavedList(id, newName, newMac = null)
+        updateSavedList(id, SavedListEdit(name = newName))
 
     suspend fun updateSavedList(
         id: String,
         newName: String,
         newMac: String? = null,
+    ): Result<Unit> = updateSavedList(id, SavedListEdit(name = newName, mac = newMac))
+
+    suspend fun updateSavedList(
+        id: String,
+        edit: SavedListEdit,
     ): Result<Unit> = sourceMutex.withLock {
         val state = _state.value
         val list = state.savedLists.firstOrNull { it.id == id }
@@ -2053,7 +2069,7 @@ class SourceRepository(
                     AppMessages.t("The saved list does not exist.", "Lista salvată nu există."),
                 ),
             )
-        val trimmed = newName.trim()
+        val trimmed = edit.name.trim()
         if (trimmed.isEmpty()) {
             return@withLock Result.failure(
                 IllegalStateException(
@@ -2081,27 +2097,26 @@ class SourceRepository(
                 ),
             )
         }
-        val updatedSource = when (val source = list.source) {
-            is SourceConfig.Stalker -> {
-                if (newMac == null) {
-                    source
-                } else {
-                    val normalizedMac = try {
-                        StalkerUtils.normalizeMac(newMac)
-                    } catch (error: Exception) {
-                        return@withLock Result.failure(error)
-                    }
-                    source.copy(mac = normalizedMac)
-                }
-            }
-            else -> source
+        val sourceResult = applySavedListEdit(list.source, edit)
+        if (sourceResult.isFailure) {
+            return@withLock Result.failure(sourceResult.exceptionOrNull()!!)
         }
-        if (list.name.trim() == trimmed && updatedSource == list.source) {
+        val updatedSource = sourceResult.getOrThrow()
+        val sourceChanged = updatedSource != list.source
+        val updatedExpiresAt = if (sourceChanged && updatedSource is SourceConfig.Stalker) {
+            null
+        } else {
+            list.expiresAt
+        }
+        if (list.name.trim() == trimmed && !sourceChanged) {
             return@withLock Result.success(Unit)
         }
-        val updatedList = list.copy(name = trimmed, source = updatedSource)
+        val updatedList = list.copy(
+            name = trimmed,
+            source = updatedSource,
+            expiresAt = updatedExpiresAt,
+        )
         val updatedLists = state.savedLists.map { if (it.id == id) updatedList else it }
-        val sourceChanged = updatedSource != list.source
         val isCurrent = state.currentListId == id
         try {
             storage.saveSavedLists(updatedLists)
@@ -2126,6 +2141,73 @@ class SourceRepository(
             Result.failure(error)
         }
     }
+
+    private fun applySavedListEdit(source: SourceConfig, edit: SavedListEdit): Result<SourceConfig> =
+        try {
+            val updated = when (source) {
+                is SourceConfig.Stalker -> {
+                    val portal = if (edit.portal != null) {
+                        StalkerUtils.normalizePortal(edit.portal).root
+                    } else {
+                        source.portal
+                    }
+                    val mac = if (edit.mac != null) StalkerUtils.normalizeMac(edit.mac) else source.mac
+                    source.copy(portal = portal, mac = mac)
+                }
+                is SourceConfig.M3uUrl -> {
+                    val url = edit.url?.trim() ?: source.url
+                    if (url.isEmpty() || !UrlSafety.isHttpUrl(url)) {
+                        throw IllegalArgumentException(
+                            AppMessages.t(
+                                "Enter a valid playlist URL (http:// or https://).",
+                                "Introdu un URL valid de playlist (http:// sau https://).",
+                            ),
+                        )
+                    }
+                    val mac = if (edit.mac != null) {
+                        edit.mac.trim().takeIf { it.isNotEmpty() }?.let { MacUtils.normalize(it) }
+                    } else {
+                        source.mac
+                    }
+                    val epgUrl = if (edit.epgUrl != null) normalizeManualEpgUrl(edit.epgUrl) else source.epgUrl
+                    source.copy(url = url, mac = mac, epgUrl = epgUrl)
+                }
+                is SourceConfig.Xtream -> {
+                    val host = edit.host?.trim() ?: source.host
+                    if (host.isEmpty() || !UrlSafety.isHttpUrl(host)) {
+                        throw IllegalArgumentException(
+                            AppMessages.t(
+                                "Enter a valid Xtream server (http:// or https://).",
+                                "Introdu un server Xtream valid (http:// sau https://).",
+                            ),
+                        )
+                    }
+                    val username = edit.username?.trim() ?: source.username
+                    if (username.isEmpty()) {
+                        throw IllegalArgumentException(
+                            AppMessages.t(
+                                "The Xtream username cannot be empty.",
+                                "Utilizatorul Xtream nu poate fi gol.",
+                            ),
+                        )
+                    }
+                    val password = edit.password ?: source.password
+                    if (password.isBlank()) {
+                        throw IllegalArgumentException(
+                            AppMessages.t(
+                                "The Xtream password cannot be empty.",
+                                "Parola Xtream nu poate fi goală.",
+                            ),
+                        )
+                    }
+                    source.copy(host = host, username = username, password = password)
+                }
+                is SourceConfig.M3uFile -> source
+            }
+            Result.success(updated)
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
 
     /**
      * Builds (or refreshes) the encrypted per-list channel cache without activating the
@@ -2186,6 +2268,7 @@ class SourceRepository(
                 source = loaded.source,
                 channelCount = loaded.channels.size,
                 updatedAt = System.currentTimeMillis(),
+                expiresAt = loaded.expiresAt ?: existing.expiresAt,
             )
             val stored = StoredChannels(loaded.channels, loaded.groups)
             listStoredCache[id] = stored
@@ -2285,6 +2368,7 @@ class SourceRepository(
                     source = loaded.source,
                     channelCount = loaded.channels.size,
                     updatedAt = now,
+                    expiresAt = loaded.expiresAt ?: existing.expiresAt,
                 )
                 val stored = StoredChannels(loaded.channels, loaded.groups)
                 if (loaded.channels.isNotEmpty()) {
@@ -3018,7 +3102,10 @@ class SourceRepository(
         JarvisLog.i("REPO load $label begin (previous=${previous.source?.javaClass?.simpleName ?: "none"})")
         _state.update { it.copy(loading = true, error = null) }
         return try {
-            val (source, channels, groups) = block()
+            val loaded = block()
+            val source = loaded.source
+            val channels = loaded.channels
+            val groups = loaded.groups
             sourceMutex.withLock {
                 val beforeSwitch = _state.value
                 val existing = beforeSwitch.savedLists
@@ -3028,6 +3115,7 @@ class SourceRepository(
                     source = source,
                     channels = channels,
                     groups = groups,
+                    expiresAt = loaded.expiresAt,
                 )
                 val savedLists = written.lists
                 val saved = written.list
@@ -3087,6 +3175,7 @@ class SourceRepository(
         source: SourceConfig,
         channels: List<Channel>,
         groups: ProviderGroups,
+        expiresAt: Long? = null,
     ): SavedListWrite {
         val trimmed = requestedName?.trim().orEmpty()
         val match = if (trimmed.isNotEmpty()) {
@@ -3106,6 +3195,7 @@ class SourceRepository(
                 source = matchedSource,
                 channelCount = channels.size,
                 updatedAt = now,
+                expiresAt = expiresAt ?: match.expiresAt,
             )
         } else {
             val listSource = if (existing.any { it.source.sourceId == source.sourceId }) {
@@ -3120,6 +3210,7 @@ class SourceRepository(
                 channelCount = channels.size,
                 createdAt = now,
                 updatedAt = now,
+                expiresAt = expiresAt,
             )
         }
         storage.saveListChannels(list, channels, groups)

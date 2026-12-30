@@ -10,6 +10,7 @@ import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
+import com.jarvis.iptv.data.model.SavedListEdit
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.model.WatchHistoryEntry
@@ -2616,6 +2617,153 @@ class SourceRepositoryTest {
         assertEquals("Stalker B", repo.state.value.savedLists.first { it.id == id }.name)
         assertEquals("11:22:33:44:55:66", (repo.state.value.source as SourceConfig.Stalker).mac)
     }
+    @Test
+    fun stalkerLoadStoresExpiryAndRefreshUpdatesIt() = runTest {
+        val storage = FakeStorage()
+        val channels = listOf(
+            channel("stalker-live-1", "One", kind = ChannelKind.LIVE, cmd = "create_link x", stalker = true),
+        )
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.example/c/",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = channels,
+                warnings = emptyList(),
+                expiresAt = 1_767_225_600_000L,
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        assertTrue(repo.loadStalker("portal.example/c/", "00:1A:79:AA:BB:CC", "Stalker A").isSuccess)
+        val id = repo.state.value.currentListId!!
+        assertEquals(1_767_225_600_000L, repo.state.value.savedLists.first { it.id == id }.expiresAt)
+
+        stalker.result = stalker.result.copy(expiresAt = 1_800_000_000_000L)
+        assertTrue(repo.refreshSavedList(id).isSuccess)
+        assertEquals(1_800_000_000_000L, repo.state.value.savedLists.first { it.id == id }.expiresAt)
+        assertEquals(1_800_000_000_000L, storage.data.savedLists.first { it.id == id }.expiresAt)
+    }
+
+    @Test
+    fun updateSavedListEditsStalkerPortalMacAndClearsExpiry() = runTest {
+        val storage = FakeStorage()
+        val channels = listOf(
+            channel("stalker-live-1", "One", kind = ChannelKind.LIVE, cmd = "create_link x", stalker = true),
+        )
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.example/c/",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = channels,
+                warnings = emptyList(),
+                expiresAt = 1_767_225_600_000L,
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        assertTrue(repo.loadStalker("portal.example/c/", "00:1A:79:AA:BB:CC", "Stalker A").isSuccess)
+        val id = repo.state.value.currentListId!!
+        assertTrue(
+            repo.updateSavedList(
+                id,
+                SavedListEdit(
+                    name = "Stalker B",
+                    portal = "http://new.example:8080/c/",
+                    mac = "11-22-33-44-55-66",
+                ),
+            ).isSuccess,
+        )
+        val saved = repo.state.value.savedLists.first { it.id == id }
+        val source = saved.source as SourceConfig.Stalker
+        assertEquals("Stalker B", saved.name)
+        assertEquals("http://new.example:8080", source.portal)
+        assertEquals("11:22:33:44:55:66", source.mac)
+        assertNull(saved.expiresAt)
+        assertEquals("http://new.example:8080", (repo.state.value.source as SourceConfig.Stalker).portal)
+        assertEquals("11:22:33:44:55:66", (storage.data.source as SourceConfig.Stalker).mac)
+
+        val invalidPortal = repo.updateSavedList(id, SavedListEdit(name = "Stalker B", portal = "ftp://bad"))
+        assertTrue(invalidPortal.isFailure)
+        val invalidMac = repo.updateSavedList(id, SavedListEdit(name = "Stalker B", mac = "bad"))
+        assertTrue(invalidMac.isFailure)
+        assertEquals("http://new.example:8080", (repo.state.value.source as SourceConfig.Stalker).portal)
+        assertEquals("11:22:33:44:55:66", (repo.state.value.source as SourceConfig.Stalker).mac)
+    }
+
+    @Test
+    fun updateSavedListEditsM3uAndXtreamFields() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = m3uContent }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        assertTrue(repo.loadM3uUrl("http://old.example/a.m3u", null, "M3U A").isSuccess)
+        val m3uId = repo.state.value.currentListId!!
+        assertTrue(
+            repo.updateSavedList(
+                m3uId,
+                SavedListEdit(
+                    name = "M3U B",
+                    url = "http://new.example/b.m3u",
+                    mac = "11-22-33-44-55-66",
+                    epgUrl = "http://epg.example/guide.xml",
+                ),
+            ).isSuccess,
+        )
+        val updatedM3u = repo.state.value.savedLists.first { it.id == m3uId }.source as SourceConfig.M3uUrl
+        assertEquals("http://new.example/b.m3u", updatedM3u.url)
+        assertEquals("11:22:33:44:55:66", updatedM3u.mac)
+        assertEquals("http://epg.example/guide.xml", updatedM3u.epgUrl)
+        assertEquals("http://new.example/b.m3u", (repo.state.value.source as SourceConfig.M3uUrl).url)
+        assertTrue(repo.updateSavedList(m3uId, SavedListEdit(name = "M3U B", url = "ftp://bad")).isFailure)
+        assertTrue(repo.updateSavedList(m3uId, SavedListEdit(name = "M3U B", mac = "bad")).isFailure)
+
+        val channels = listOf(channel("x1", "One"))
+        val xtream = FakeXtream().apply { result = XtreamLoadResult(channels, emptyList()) }
+        val repo2 = SourceRepository(FakeStorage(), FakeM3u(), xtream, FakeStalker(), scope = this)
+        assertTrue(repo2.loadXtream("http://old.example:8080", "u1", "p1", "XT A").isSuccess)
+        val xtreamId = repo2.state.value.currentListId!!
+        assertTrue(
+            repo2.updateSavedList(
+                xtreamId,
+                SavedListEdit(
+                    name = "XT B",
+                    host = "http://new.example:9090",
+                    username = "u2",
+                    password = "p2",
+                ),
+            ).isSuccess,
+        )
+        val updatedXtream = repo2.state.value.savedLists.first { it.id == xtreamId }.source as SourceConfig.Xtream
+        assertEquals("http://new.example:9090", updatedXtream.host)
+        assertEquals("u2", updatedXtream.username)
+        assertEquals("p2", updatedXtream.password)
+        assertTrue(
+            repo2.updateSavedList(xtreamId, SavedListEdit(name = "XT B", host = "not-a-url")).isFailure,
+        )
+        assertTrue(
+            repo2.updateSavedList(xtreamId, SavedListEdit(name = "XT B", username = " ")).isFailure,
+        )
+    }
+
+    @Test
+    fun renameSavedListKeepsExpiry() = runTest {
+        val storage = FakeStorage()
+        val channels = listOf(
+            channel("stalker-live-1", "One", kind = ChannelKind.LIVE, cmd = "create_link x", stalker = true),
+        )
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.example/c/",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = channels,
+                warnings = emptyList(),
+                expiresAt = 1_767_225_600_000L,
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        assertTrue(repo.loadStalker("portal.example/c/", "00:1A:79:AA:BB:CC", "Stalker A").isSuccess)
+        val id = repo.state.value.currentListId!!
+        assertTrue(repo.renameSavedList(id, "Stalker Renamed").isSuccess)
+        assertEquals(1_767_225_600_000L, repo.state.value.savedLists.first { it.id == id }.expiresAt)
+    }
+
     @Test
     fun refreshSavedListUpdatesOnlyTargetAndKeepsOldOnFailure() = runTest {
         val storage = FakeStorage()

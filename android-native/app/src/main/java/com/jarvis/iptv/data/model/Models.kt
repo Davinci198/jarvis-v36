@@ -95,6 +95,17 @@ data class FormDraft(
     val listName: String = "",
 )
 
+data class SavedListEdit(
+    val name: String,
+    val portal: String? = null,
+    val mac: String? = null,
+    val url: String? = null,
+    val epgUrl: String? = null,
+    val host: String? = null,
+    val username: String? = null,
+    val password: String? = null,
+)
+
 @Serializable
 data class WatchHistoryEntry(
     val channelId: String,
