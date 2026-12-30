@@ -16,19 +16,22 @@ import java.security.SecureRandom
 data class PhoneListPayload(
     val name: String = "",
     val link: String = "",
+    val mac: String = "",
     val xtreamHost: String = "",
     val xtreamUser: String = "",
     val xtreamPassword: String = "",
 ) {
     val hasLink: Boolean get() = link.isNotBlank()
     val hasXtream: Boolean get() = xtreamHost.isNotBlank() && xtreamUser.isNotBlank() && xtreamPassword.isNotBlank()
-    val validLink: Boolean get() = hasLink && HTTP_URL.matches(link)
-    val validXtream: Boolean get() = !hasLink && hasXtream && HTTP_URL.matches(xtreamHost)
+    val validMac: Boolean get() = mac.isBlank() || MAC_REGEX.matches(mac.trim())
+    val validLink: Boolean get() = hasLink && HTTP_URL.matches(link) && validMac
+    val validXtream: Boolean get() = !hasLink && hasXtream && HTTP_URL.matches(xtreamHost) && validMac
     val isValid: Boolean get() = validLink || validXtream
 
     fun normalized(): PhoneListPayload = copy(
         name = name.trim().take(MAX_NAME),
         link = link.trim().take(MAX_URL),
+        mac = mac.trim().replace('-', ':').uppercase(),
         xtreamHost = xtreamHost.trim().take(MAX_URL),
         xtreamUser = xtreamUser.trim().take(MAX_CREDENTIAL),
         xtreamPassword = xtreamPassword.trim().take(MAX_CREDENTIAL),
@@ -39,6 +42,7 @@ data class PhoneListPayload(
         const val MAX_URL = 2048
         const val MAX_CREDENTIAL = 256
         val HTTP_URL = Regex("^https?://\\S+$", RegexOption.IGNORE_CASE)
+        val MAC_REGEX = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
     }
 }
 
@@ -140,26 +144,31 @@ class PhoneListServer(
             return
         }
         val fields = parseForm(request.body)
+        val rawMac = fields["mac"].orEmpty().trim()
         val payload = PhoneListPayload(
             name = fields["name"].orEmpty(),
             link = fields["link"].orEmpty(),
+            mac = rawMac,
             xtreamHost = fields["xhost"].orEmpty(),
             xtreamUser = fields["xuser"].orEmpty(),
             xtreamPassword = fields["xpass"].orEmpty(),
         ).normalized()
         if (!payload.isValid) {
-            val error = if (payload.hasLink) {
-                AppMessages.t(
+            val error = when {
+                !payload.validMac -> AppMessages.t(
+                    "The MAC address is invalid (AA:BB:CC:DD:EE:FF).",
+                    "Adresa MAC nu este validă (AA:BB:CC:DD:EE:FF).",
+                )
+                payload.hasLink -> AppMessages.t(
                     "The playlist link must start with http:// or https://.",
                     "Linkul listei trebuie să înceapă cu http:// sau https://.",
                 )
-            } else {
-                AppMessages.t(
+                else -> AppMessages.t(
                     "Paste a playlist link or fill in all Xtream fields.",
                     "Lipește un link de listă sau completează toate câmpurile Xtream.",
                 )
             }
-            respond(client, 400, phoneFormPage(token, payload, error))
+            respond(client, 400, phoneFormPage(token, payload.copy(mac = rawMac), error))
             return
         }
         respond(client, 200, successPage(payload))
@@ -261,6 +270,7 @@ class PhoneListServer(
         val action = "/r/$token/submit"
         val name = escapeHtml(values?.name.orEmpty())
         val link = escapeHtml(values?.link.orEmpty())
+        val mac = escapeHtml(values?.mac.orEmpty())
         val xhost = escapeHtml(values?.xtreamHost.orEmpty())
         val xuser = escapeHtml(values?.xtreamUser.orEmpty())
         val xpass = escapeHtml(values?.xtreamPassword.orEmpty())
@@ -285,6 +295,8 @@ class PhoneListServer(
                   <input name="name" maxlength="60" value="$name" placeholder="${escapeHtml(AppMessages.t("List from phone", "Lista de pe telefon"))}">
                   <label>${escapeHtml(AppMessages.t("Playlist link (M3U / MAC / portal)", "Link listă (M3U / MAC / portal)"))}</label>
                   <textarea name="link" rows="4" maxlength="2048" placeholder="http://…/playlist.m3u">$link</textarea>
+                  <label>${escapeHtml(AppMessages.t("MAC address (optional)", "Adresă MAC (opțional)"))}</label>
+                  <input name="mac" maxlength="17" value="$mac" placeholder="00:1A:79:12:34:56" autocapitalize="characters" autocomplete="off">
                   <div class="or">${escapeHtml(AppMessages.t("or Xtream Codes", "sau Xtream Codes"))}</div>
                   <label>${escapeHtml(AppMessages.t("Xtream server", "Server Xtream"))}</label>
                   <input name="xhost" maxlength="2048" value="$xhost" placeholder="http://server:8080">

@@ -501,7 +501,7 @@ class JarvisViewModel(
         val nextDraft = current.copy(
             mode = mode,
             m3uUrl = if (normalized.hasLink) normalized.link else current.m3uUrl,
-            m3uMac = if (normalized.hasLink) "" else current.m3uMac,
+            m3uMac = if (normalized.hasLink) normalized.mac else current.m3uMac,
             epgUrl = if (normalized.hasLink) "" else current.epgUrl,
             host = if (normalized.hasLink) current.host else normalized.xtreamHost,
             username = if (normalized.hasLink) current.username else normalized.xtreamUser,
@@ -516,7 +516,11 @@ class JarvisViewModel(
                 persistDraft(nextDraft.toFormDraft())
                 logLoaded(nextDraft, label = "phone")
                 val result = if (normalized.hasLink) {
-                    repo.loadM3uUrl(normalized.link, null, listName.ifEmpty { null })
+                    repo.loadM3uUrl(
+                        normalized.link,
+                        normalized.mac.ifEmpty { null },
+                        listName.ifEmpty { null },
+                    )
                 } else {
                     repo.loadXtream(
                         normalized.xtreamHost,

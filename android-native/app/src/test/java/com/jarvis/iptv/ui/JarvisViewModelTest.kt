@@ -621,6 +621,67 @@ class JarvisViewModelTest {
     }
 
     @Test
+    fun receiveListFromPhonePassesMacToStalkerPortal() = runTest {
+        val storage = FakeStorage()
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.example/c/",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = listOf(
+                    Channel(
+                        id = "stalker-live-1",
+                        name = "One",
+                        kind = ChannelKind.LIVE,
+                        cmd = "create_link x",
+                        stalker = true,
+                    ),
+                ),
+                warnings = emptyList(),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.receiveListFromPhone(
+            PhoneListPayload(
+                name = "Portal",
+                link = "http://portal.example/c/",
+                mac = "00:1a:79:aa:bb:cc",
+            ),
+        )
+        advanceUntilIdle()
+
+        val ui = vm.ui.value
+        assertEquals("00:1A:79:AA:BB:CC", stalker.loadCalls.last().second)
+        val source = ui.source.source as SourceConfig.Stalker
+        assertEquals("00:1A:79:AA:BB:CC", source.mac)
+        assertEquals("00:1A:79:AA:BB:CC", ui.draft.m3uMac)
+    }
+
+    @Test
+    fun receiveListFromPhonePassesMacToM3uFetch() = runTest {
+        val storage = FakeStorage()
+        val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one" }
+        val repo = SourceRepository(storage, m3u, FakeXtream(), FakeStalker(), scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+
+        vm.receiveListFromPhone(
+            PhoneListPayload(
+                name = "M3U",
+                link = "http://example.com/phone.m3u",
+                mac = "00-1a-79-aa-bb-cc",
+            ),
+        )
+        advanceUntilIdle()
+
+        val ui = vm.ui.value
+        assertEquals("http://example.com/phone.m3u" to "00:1A:79:AA:BB:CC", m3u.calls.last())
+        assertEquals("00:1A:79:AA:BB:CC", ui.draft.m3uMac)
+    }
+
+    @Test
     fun receiveListFromPhoneLoadsXtreamCredentials() = runTest {
         val storage = FakeStorage()
         val xtream = FakeXtream()

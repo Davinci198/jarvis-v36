@@ -3,6 +3,7 @@ package com.jarvis.iptv.data.remote
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.HttpURLConnection
@@ -141,10 +142,88 @@ class PhoneListServerTest {
     }
 
     @Test
+    fun acceptsMacWithPlaylistLinkAndNormalizesIt() {
+        val received = AtomicReference<PhoneListPayload?>(null)
+        val latch = CountDownLatch(1)
+        val server = PhoneListServer(
+            bindAddress = InetAddress.getByName("127.0.0.1"),
+            fixedToken = "mac-token",
+            onReceived = {
+                received.set(it)
+                latch.countDown()
+            },
+        )
+        val session = server.start()
+        try {
+            assertNotNull(session)
+            val resolved = session!!
+            val (pageCode, page) = get(resolved.url)
+            assertEquals(200, pageCode)
+            assertTrue(page.contains("name=\"mac\""))
+            val (code, _) = post(
+                resolved.url + "/submit",
+                listOf(
+                    "link" to "http://example.com/list.m3u",
+                    "mac" to "00:1a:79:aa:bb:cc",
+                ),
+            )
+            assertEquals(200, code)
+            assertTrue(latch.await(3, TimeUnit.SECONDS))
+            val payload = received.get()
+            assertNotNull(payload)
+            assertEquals("00:1A:79:AA:BB:CC", payload!!.mac)
+            assertTrue(payload.validLink)
+            assertTrue(payload.validMac)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun rejectsInvalidMacAndPreservesValueInForm() {
+        val received = AtomicReference<PhoneListPayload?>(null)
+        val latch = CountDownLatch(1)
+        val server = PhoneListServer(
+            bindAddress = InetAddress.getByName("127.0.0.1"),
+            fixedToken = "bad-mac",
+            onReceived = {
+                received.set(it)
+                latch.countDown()
+            },
+        )
+        val session = server.start()
+        try {
+            assertNotNull(session)
+            val resolved = session!!
+            val (code, page) = post(
+                resolved.url + "/submit",
+                listOf(
+                    "link" to "http://example.com/list.m3u",
+                    "mac" to "bad",
+                ),
+            )
+            assertEquals(400, code)
+            assertTrue(page.contains("error"))
+            assertTrue(page.contains("name=\"mac\""))
+            assertTrue(page.contains("value=\"bad\""))
+            assertEquals(1L, latch.count)
+            assertNull(received.get())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
     fun payloadValidationRequiresHttpAndCompleteXtream() {
         assertFalse(PhoneListPayload(link = "myvipmedia.com:8080/play/live.php").isValid)
         assertFalse(PhoneListPayload(link = "http://example.com/a b").isValid)
         assertTrue(PhoneListPayload(link = " https://example.com/list.m3u ").normalized().isValid)
+        assertFalse(PhoneListPayload(link = "http://example.com/list.m3u", mac = "bad").isValid)
+        assertTrue(
+            PhoneListPayload(link = "http://example.com/list.m3u", mac = "00:1a:79:aa:bb:cc")
+                .normalized()
+                .let { it.isValid && it.mac == "00:1A:79:AA:BB:CC" },
+        )
         assertFalse(PhoneListPayload(xtreamHost = "http://x", xtreamUser = "u").isValid)
         assertFalse(
             PhoneListPayload(
