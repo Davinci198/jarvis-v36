@@ -927,6 +927,48 @@ class JarvisViewModelTest {
     }
 
     @Test
+    fun updateSavedListChangesStalkerMacAndDraft() = runTest {
+        val storage = FakeStorage()
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.example/c/",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = listOf(
+                    Channel(
+                        id = "stalker-live-1",
+                        name = "One",
+                        kind = ChannelKind.LIVE,
+                        cmd = "create_link x",
+                        stalker = true,
+                    ),
+                ),
+                warnings = emptyList(),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        val vm = JarvisViewModel(repo)
+        advanceUntilIdle()
+        vm.onModeChange(SourceMode.STALKER)
+        vm.onPortalChange("http://portal.example/c/")
+        vm.onMacChange("00:1A:79:AA:BB:CC")
+        vm.onListNameChange("A")
+        vm.submit()
+        advanceUntilIdle()
+        val id = vm.ui.value.source.savedLists.single().id
+        val updated = vm.updateSavedList(id, "Renamed", "11-22-33-44-55-66")
+        advanceUntilIdle()
+        assertTrue(updated.isSuccess)
+        val saved = vm.ui.value.source.savedLists.single()
+        assertEquals("Renamed", saved.name)
+        assertEquals("11:22:33:44:55:66", (saved.source as SourceConfig.Stalker).mac)
+        assertEquals("Renamed", vm.ui.value.draft.listName)
+        assertEquals("11:22:33:44:55:66", vm.ui.value.draft.mac)
+        assertEquals("Listă actualizată", vm.ui.value.draft.toast)
+        val invalid = vm.updateSavedList(id, "Renamed", "bad")
+        advanceUntilIdle()
+        assertTrue(invalid.isFailure)
+    }
+    @Test
     fun deactivateSwitchesOrShowsLastActiveError() = runTest {
         val storage = FakeStorage()
         val m3u = FakeM3u().apply { content = "#EXTINF:-1,One\nhttp://example.com/one" }

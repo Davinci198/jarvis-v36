@@ -2510,6 +2510,38 @@ class SourceRepositoryTest {
     }
 
     @Test
+    fun updateSavedListChangesStalkerMacAndUpdatesCurrentSource() = runTest {
+        val storage = FakeStorage()
+        val channels = listOf(
+            channel("stalker-live-1", "One", kind = ChannelKind.LIVE, cmd = "create_link x", stalker = true),
+        )
+        val stalker = FakeStalker().apply {
+            result = StalkerLoadResult(
+                portal = "http://portal.example/c/",
+                mac = "00:1A:79:AA:BB:CC",
+                channels = channels,
+                warnings = emptyList(),
+            )
+        }
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), stalker, scope = this)
+        assertTrue(repo.loadStalker("portal.example/c/", "00:1A:79:AA:BB:CC", "Stalker A").isSuccess)
+        val id = repo.state.value.currentListId!!
+        assertTrue(repo.updateSavedList(id, "  Stalker B  ", "11-22-33-44-55-66").isSuccess)
+        val saved = repo.state.value.savedLists.first { it.id == id }
+        assertEquals("Stalker B", saved.name)
+        val savedSource = saved.source as SourceConfig.Stalker
+        assertEquals("11:22:33:44:55:66", savedSource.mac)
+        assertEquals("http://portal.example/c/", savedSource.portal)
+        val currentSource = repo.state.value.source as SourceConfig.Stalker
+        assertEquals("11:22:33:44:55:66", currentSource.mac)
+        assertEquals("11:22:33:44:55:66", (storage.data.source as SourceConfig.Stalker).mac)
+        assertEquals("Stalker B", storage.data.savedLists.first { it.id == id }.name)
+        val invalid = repo.updateSavedList(id, "Stalker C", "not-a-mac")
+        assertTrue(invalid.isFailure)
+        assertEquals("Stalker B", repo.state.value.savedLists.first { it.id == id }.name)
+        assertEquals("11:22:33:44:55:66", (repo.state.value.source as SourceConfig.Stalker).mac)
+    }
+    @Test
     fun refreshSavedListUpdatesOnlyTargetAndKeepsOldOnFailure() = runTest {
         val storage = FakeStorage()
         val m3u = FakeM3u().apply { content = m3uContent }
