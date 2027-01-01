@@ -1,5 +1,8 @@
 package com.jarvis.iptv.data.model
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class SeriesEpisode(
     val seasonNumber: Int,
     val episodeNumber: Int,

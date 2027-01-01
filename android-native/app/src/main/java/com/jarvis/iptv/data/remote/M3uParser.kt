@@ -3,8 +3,11 @@ package com.jarvis.iptv.data.remote
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import com.jarvis.iptv.data.model.ChannelOrdering
+import com.jarvis.iptv.data.model.SeriesEpisode
+import com.jarvis.iptv.data.model.seriesEpisodeName
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.text.Normalizer
 import java.util.Locale
 
 data class MacPlayLink(
@@ -23,6 +26,12 @@ object M3uParser {
         RegexOption.IGNORE_CASE,
     )
     private val EPISODE_RE = Regex("\\bS\\d{1,2}\\s*E\\d{1,3}\\b", RegexOption.IGNORE_CASE)
+    private val EPISODE_PATTERNS = listOf(
+        Regex("\\bS(\\d{1,2})\\s*E(\\d{1,3})\\b", RegexOption.IGNORE_CASE),
+        Regex("\\bSeason\\s*(\\d{1,2})\\s*Episode\\s*(\\d{1,3})\\b", RegexOption.IGNORE_CASE),
+        Regex("\\b(\\d{1,2})x(\\d{1,3})\\b", RegexOption.IGNORE_CASE),
+    )
+    private val WHITESPACE_RE = Regex("\\s+")
     private val VOD_RE = Regex(
         "\\b(?:vod|movies?|films?|filme?|cinema|desene|adult|xxx)\\b",
         RegexOption.IGNORE_CASE,
@@ -106,7 +115,158 @@ object M3uParser {
             }
             if (lineEnd == length) break
         }
-        return ChannelOrdering.normalize(channels)
+        return ChannelOrdering.normalize(regroupSeries(channels))
+    }
+
+    /**
+     * Collapses flat M3U series episodes into one parent entry per show (per group), with
+     * the ordered episodes embedded in [Channel.episodes]. Already grouped entries and
+     * non-series channels are left untouched.
+     */
+    fun regroupSeries(channels: List<Channel>): List<Channel> {
+        if (channels.isEmpty()) return channels
+        val episodesByKey = HashMap<String, EpisodeBox>()
+        val order = ArrayList<String>()
+        var hasGroupable = false
+        for (channel in channels) {
+            if (!isGroupableSeries(channel)) continue
+            val parts = parseEpisodeParts(channel.name) ?: continue
+            hasGroupable = true
+            val group = channel.group?.trim().orEmpty()
+            val showKey = seriesShowKey(parts.show)
+            val key = "$group\u0000$showKey"
+            val box = episodesByKey[key] ?: EpisodeBox(
+                key = key,
+                group = channel.group?.trim()?.ifEmpty { null },
+                showName = parts.show,
+                logo = channel.logo,
+                tvgId = channel.tvgId,
+            ).also {
+                episodesByKey[key] = it
+                order += key
+            }
+            if (box.logo == null && channel.logo != null) box.logo = channel.logo
+            if (box.tvgId == null && channel.tvgId != null) box.tvgId = channel.tvgId
+            box.rawEpisodes += channel to parts
+        }
+        if (!hasGroupable) return channels
+
+        val parents = HashMap<String, Channel>()
+        for (key in order) {
+            val box = episodesByKey.getValue(key)
+            val seriesId = stableHash16("m3u-series|${box.key}")
+            val episodes = box.rawEpisodes
+                .map { (raw, parts) ->
+                    val episodeChannel = raw.copy(
+                        name = seriesEpisodeName(
+                            box.showName,
+                            parts.season,
+                            parts.episode,
+                            parts.title,
+                        ),
+                        kind = ChannelKind.SERIES,
+                        seriesId = seriesId,
+                        seasonNumber = parts.season,
+                        episodeNumber = parts.episode,
+                        episodes = emptyList(),
+                    )
+                    SeriesEpisode(
+                        seasonNumber = parts.season,
+                        episodeNumber = parts.episode,
+                        title = parts.title,
+                        channel = episodeChannel,
+                    )
+                }
+                .sortedWith(
+                    compareBy<SeriesEpisode> { it.seasonNumber }.thenBy { it.episodeNumber },
+                )
+            parents[key] = Channel(
+                id = "series-$seriesId",
+                name = box.showName,
+                url = "",
+                logo = box.logo,
+                group = box.group,
+                tvgId = box.tvgId,
+                kind = ChannelKind.SERIES,
+                seriesId = seriesId,
+                episodes = episodes,
+            )
+        }
+
+        val result = ArrayList<Channel>(channels.size)
+        val emitted = HashSet<String>()
+        for (channel in channels) {
+            val parts = if (isGroupableSeries(channel)) parseEpisodeParts(channel.name) else null
+            if (parts == null) {
+                result += channel
+                continue
+            }
+            val group = channel.group?.trim().orEmpty()
+            val key = "$group\u0000${seriesShowKey(parts.show)}"
+            if (emitted.add(key)) {
+                result += parents.getValue(key)
+            }
+        }
+        return result
+    }
+
+    private fun isGroupableSeries(channel: Channel): Boolean =
+        channel.kind == ChannelKind.SERIES &&
+            channel.episodes.isEmpty() &&
+            channel.seasonNumber == null &&
+            channel.episodeNumber == null
+
+    private fun parseEpisodeParts(name: String): EpisodeParts? {
+        for (pattern in EPISODE_PATTERNS) {
+            val match = pattern.find(name) ?: continue
+            val season = match.groupValues[1].toIntOrNull() ?: continue
+            val episode = match.groupValues[2].toIntOrNull() ?: continue
+            val rawShow = name.substring(0, match.range.first)
+                .trim()
+                .trimEnd(' ', '-', ':', '–', '—', '|', '.', '_', '(', '[')
+                .trim()
+            val title = name.substring(match.range.last + 1)
+                .trim()
+                .trimStart(' ', '-', ':', '–', '—', '|', '.', '_')
+                .trim()
+                .ifEmpty { null }
+            return EpisodeParts(
+                show = rawShow.ifEmpty { name.trim() },
+                season = season,
+                episode = episode,
+                title = title,
+            )
+        }
+        return null
+    }
+
+    private fun seriesShowKey(name: String): String {
+        val decomposed = Normalizer.normalize(name.trim(), Normalizer.Form.NFD)
+        val folded = buildString(decomposed.length) {
+            for (char in decomposed) {
+                if (Character.getType(char) != Character.NON_SPACING_MARK.toInt()) {
+                    append(char.lowercaseChar())
+                }
+            }
+        }
+        return WHITESPACE_RE.replace(folded, " ").trim()
+    }
+
+    private data class EpisodeParts(
+        val show: String,
+        val season: Int,
+        val episode: Int,
+        val title: String?,
+    )
+
+    private class EpisodeBox(
+        val key: String,
+        val group: String?,
+        val showName: String,
+        var logo: String?,
+        var tvgId: String?,
+    ) {
+        val rawEpisodes = ArrayList<Pair<Channel, EpisodeParts>>()
     }
 
     fun detectKind(group: String, url: String, name: String = ""): ChannelKind =

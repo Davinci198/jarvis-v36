@@ -299,24 +299,36 @@ class SourceRepository(
 
             val activeList = currentListId?.let { id -> savedLists.firstOrNull { it.id == id } }
             val activeSource = activeList?.source ?: data.source
-            val activeChannels: List<Channel>
-            val activeProviderGroups: ProviderGroups
-            if (activeList != null) {
+            val rawActive = if (activeList != null) {
                 val storedActive = runCatching { storage.loadListChannels(activeList) }.getOrNull()
                 if (storedActive != null && storedActive.channels.isNotEmpty()) {
-                    activeChannels = storedActive.channels
-                    activeProviderGroups = if (storedActive.groups.isEmpty()) {
-                        withContext(workDispatcher) { deriveProviderGroups(storedActive.channels) }
-                    } else {
-                        storedActive.groups
-                    }
+                    StoredChannels(
+                        storedActive.channels,
+                        if (storedActive.groups.isEmpty()) {
+                            withContext(workDispatcher) { deriveProviderGroups(storedActive.channels) }
+                        } else {
+                            storedActive.groups
+                        },
+                    )
                 } else {
-                    activeChannels = data.channels
-                    activeProviderGroups = providerGroups
+                    StoredChannels(data.channels, providerGroups)
                 }
             } else {
-                activeChannels = data.channels
-                activeProviderGroups = providerGroups
+                StoredChannels(data.channels, providerGroups)
+            }
+            val activePrepared = prepareStoredChannels(activeSource, rawActive)
+            val activeChannels = activePrepared.channels
+            val activeProviderGroups = activePrepared.groups
+            if (activeList != null && activePrepared !== rawActive) {
+                val migratedList = activeList.copy(channelCount = activeChannels.size)
+                val listIndex = savedLists.indexOfFirst { it.id == activeList.id }
+                if (listIndex >= 0) {
+                    savedLists[listIndex] = migratedList
+                    runCatching {
+                        storage.saveListChannels(migratedList, activeChannels, activeProviderGroups)
+                        storage.saveSavedLists(savedLists)
+                    }
+                }
             }
 
             // Store internal.
@@ -904,6 +916,23 @@ class SourceRepository(
             JarvisLog.w("REPO loadEpisodes failed: series without id id=${series.id}")
             throw IllegalStateException(AppMessages.t("The series does not have a valid ID.", "Serialul nu are un ID valid."))
         }
+        val embedded = series.episodes
+        if (embedded.isNotEmpty()) {
+            JarvisLog.i("REPO loadEpisodes embedded series=${series.id} count=${embedded.size}")
+            return embedded
+        }
+        val storedParent = _state.value.channels.firstOrNull { channel ->
+            channel.kind == ChannelKind.SERIES &&
+                channel.episodeNumber == null &&
+                channel.episodes.isNotEmpty() &&
+                seriesIdOf(channel) == seriesId
+        }
+        if (storedParent != null) {
+            JarvisLog.i(
+                "REPO loadEpisodes stored series=${series.id} count=${storedParent.episodes.size}"
+            )
+            return storedParent.episodes
+        }
         val source = _state.value.source
         JarvisLog.i(
             "REPO loadEpisodes start series=${series.id} " +
@@ -1309,6 +1338,7 @@ class SourceRepository(
         val state = _state.value
         val listEntries = state.savedLists.map { list ->
             val stored = runCatching { storage.loadListChannels(list) }.getOrNull()
+                ?.let { prepareStoredChannels(list.source, it) }
             BackupListEntry(
                 list = list,
                 channels = stored?.channels.orEmpty(),
@@ -1637,11 +1667,28 @@ class SourceRepository(
         }
     }
 
+    private suspend fun prepareStoredChannels(
+        source: SourceConfig?,
+        stored: StoredChannels,
+    ): StoredChannels {
+        if (source !is SourceConfig.M3uUrl && source !is SourceConfig.M3uFile) return stored
+        if (stored.channels.isEmpty()) return stored
+        val regrouped = withContext(workDispatcher) { M3uParser.regroupSeries(stored.channels) }
+        if (regrouped === stored.channels) return stored
+        val groups = if (stored.groups.isEmpty()) {
+            withContext(workDispatcher) { deriveProviderGroups(regrouped) }
+        } else {
+            stored.groups
+        }
+        return StoredChannels(regrouped, groups)
+    }
+
     private suspend fun loadListForSwitch(list: SavedList): StoredChannels? {
         listStoredCache[list.id]?.takeIf { it.channels.isNotEmpty() }?.let { return it }
         val loaded = storage.loadListChannels(list) ?: return null
-        if (loaded.channels.isNotEmpty()) listStoredCache[list.id] = loaded
-        return loaded
+        val prepared = prepareStoredChannels(list.source, loaded)
+        if (prepared.channels.isNotEmpty()) listStoredCache[list.id] = prepared
+        return prepared
     }
 
     /**
@@ -3005,7 +3052,7 @@ class SourceRepository(
         if (listId == currentId) return currentChannels
         listStoredCache[listId]?.takeIf { it.channels.isNotEmpty() }?.let { return it.channels }
         val loaded = runCatching { storage.loadListChannels(list) }
-        val stored = loaded.getOrNull()
+        val stored = loaded.getOrNull()?.let { prepareStoredChannels(list.source, it) }
         if (loaded.isSuccess && stored != null) {
             if (stored.channels.isNotEmpty()) listStoredCache[listId] = stored
             return stored.channels

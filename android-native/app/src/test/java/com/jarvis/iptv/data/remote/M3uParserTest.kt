@@ -1,9 +1,12 @@
 package com.jarvis.iptv.data.remote
 
+import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -203,17 +206,76 @@ class M3uParserTest {
         """.trimIndent()
 
         val series = M3uParser.parse(p)
+        assertEquals(listOf("Alpha Show", "Beta Show"), series.map { it.name })
+        assertEquals(ChannelKind.SERIES, series[0].kind)
+        assertNull(series[0].seasonNumber)
+        assertNull(series[0].episodeNumber)
+        val alpha = series[0]
+        assertNotNull(alpha.seriesId)
+        assertEquals("series-${alpha.seriesId}", alpha.id)
+        assertEquals("Seriale", alpha.group)
+        assertEquals(listOf(1 to 1, 1 to 2), alpha.episodes.map { it.seasonNumber to it.episodeNumber })
+        assertEquals(
+            listOf("http://gold.test/series/u/p/1.mp4", "http://gold.test/series/u/p/2.mp4"),
+            alpha.episodes.map { it.channel.url },
+        )
+        assertTrue(alpha.episodes.all { it.channel.seriesId == alpha.seriesId })
+        assertTrue(alpha.episodes.all { it.channel.kind == ChannelKind.SERIES })
+        val beta = series[1]
+        assertEquals(
+            listOf(1 to 1, 2 to 1, 2 to 2),
+            beta.episodes.map { it.seasonNumber to it.episodeNumber },
+        )
         assertEquals(
             listOf(
-                "Alpha Show S01 E01",
-                "Alpha Show S01 E02",
-                "Beta Show S01 E01",
-                "Beta Show S02 E01",
-                "Beta Show S02 E02",
+                "http://gold.test/series/u/p/3.mp4",
+                "http://gold.test/series/u/p/4.mp4",
+                "http://gold.test/series/u/p/5.mp4",
             ),
-            series.map { it.name },
+            beta.episodes.map { it.channel.url },
         )
-        assertEquals(ChannelKind.SERIES, series[0].kind)
+    }
+
+    @Test
+    fun seriesEpisodeTitleAndAlternatePatternsAreGrouped() {
+        val p = """
+            #EXTINF:-1 group-title="Seriale",My Show 1x02
+            http://gold.test/series/u/p/2.mp4
+            #EXTINF:-1 group-title="Seriale",My Show S01 E01 - Pilot
+            http://gold.test/series/u/p/1.mp4
+        """.trimIndent()
+
+        val series = M3uParser.parse(p)
+        assertEquals(1, series.size)
+        val parent = series.single()
+        assertEquals("My Show", parent.name)
+        assertEquals(listOf(1 to 1, 1 to 2), parent.episodes.map { it.seasonNumber to it.episodeNumber })
+        assertEquals("Pilot", parent.episodes[0].title)
+        assertNull(parent.episodes[1].title)
+        assertEquals(
+            listOf("My Show · S01E01 · Pilot", "My Show · S01E02"),
+            parent.episodes.map { it.channel.name },
+        )
+    }
+
+    @Test
+    fun sameShowInDifferentGroupsCreatesSeparateSeriesParents() {
+        val p = """
+            #EXTINF:-1 group-title="Drama",Same Show S01 E01
+            http://gold.test/series/u/p/1.mp4
+            #EXTINF:-1 group-title="Comedy",Same Show S01 E01
+            http://gold.test/series/u/p/2.mp4
+        """.trimIndent()
+
+        val series = M3uParser.parse(p)
+        assertEquals(listOf("Drama", "Comedy"), series.map { it.group })
+        assertEquals(listOf("Same Show", "Same Show"), series.map { it.name })
+        assertEquals(2, series.map { it.id }.distinct().size)
+        assertEquals(2, series.map { it.seriesId }.distinct().size)
+        assertEquals(1, series[0].episodes.size)
+        assertEquals(1, series[1].episodes.size)
+        assertEquals("http://gold.test/series/u/p/1.mp4", series[0].episodes.single().channel.url)
+        assertEquals("http://gold.test/series/u/p/2.mp4", series[1].episodes.single().channel.url)
     }
 
     @Test
@@ -227,11 +289,44 @@ class M3uParserTest {
             http://gold.test/series/u/p/3.mp4
         """.trimIndent()
 
-        val names = M3uParser.parse(p).map { it.name }
-        assertEquals(
-            listOf("Alpha Show S01 E01", "Alpha Show S01 E02", "Beta Show S01 E01"),
-            names,
+        val series = M3uParser.parse(p)
+        assertEquals(listOf("Alpha Show", "Beta Show"), series.map { it.name })
+        assertEquals(listOf(1 to 1, 1 to 2), series[0].episodes.map { it.seasonNumber to it.episodeNumber })
+        assertEquals(listOf(1 to 1), series[1].episodes.map { it.seasonNumber to it.episodeNumber })
+    }
+
+    @Test
+    fun regroupSeriesMigratesLegacyFlatListsAndIsIdempotent() {
+        val legacy = listOf(
+            Channel(
+                id = "legacy-5",
+                name = "Beta Show S02 E02",
+                url = "http://gold.test/series/u/p/5.mp4",
+                group = "Seriale",
+                kind = ChannelKind.SERIES,
+            ),
+            Channel(
+                id = "legacy-3",
+                name = "Beta Show S01 E01",
+                url = "http://gold.test/series/u/p/3.mp4",
+                group = "Seriale",
+                kind = ChannelKind.SERIES,
+            ),
         )
+
+        val migrated = M3uParser.regroupSeries(legacy)
+        assertEquals(listOf("Beta Show"), migrated.map { it.name })
+        val parent = migrated.single()
+        assertEquals("series-${parent.seriesId}", parent.id)
+        assertEquals(
+            listOf(1 to 1, 2 to 2),
+            parent.episodes.map { it.seasonNumber to it.episodeNumber },
+        )
+        assertEquals(
+            listOf("legacy-3", "legacy-5"),
+            parent.episodes.map { it.channel.id },
+        )
+        assertSame(migrated, M3uParser.regroupSeries(migrated))
     }
 
     @Test

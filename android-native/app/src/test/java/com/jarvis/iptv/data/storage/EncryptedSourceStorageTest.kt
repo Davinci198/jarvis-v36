@@ -8,6 +8,7 @@ import com.jarvis.iptv.data.model.FormDraft
 import com.jarvis.iptv.data.model.PlaybackPositionEntry
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.SavedList
+import com.jarvis.iptv.data.model.SeriesEpisode
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
 import com.jarvis.iptv.data.model.WatchHistoryEntry
@@ -118,6 +119,49 @@ class EncryptedSourceStorageTest {
         assertFalse(storedText.contains("00:1A:79"))
         assertFalse(storedText.contains(portal))
         assertFalse(storedText.contains("Canal Secret One"))
+    }
+
+    @Test
+    fun nestedSeriesEpisodesRoundTrip() = runBlocking {
+        val prefs = MapKeyValueStore()
+        val storage = newStorage(prefs = prefs)
+        val source = SourceConfig.M3uUrl(
+            url = "http://m3u.example/list.m3u",
+            sourceId = "m3u-series-1",
+        )
+        val episode = Channel(
+            id = "episode-1",
+            name = "Show · S01E01",
+            url = "http://m3u.example/series/u/p/1.mp4",
+            group = "Seriale",
+            kind = ChannelKind.SERIES,
+            seriesId = "sid-1",
+            seasonNumber = 1,
+            episodeNumber = 1,
+        )
+        val parent = Channel(
+            id = "series-sid-1",
+            name = "Show",
+            group = "Seriale",
+            kind = ChannelKind.SERIES,
+            seriesId = "sid-1",
+            episodes = listOf(
+                SeriesEpisode(
+                    seasonNumber = 1,
+                    episodeNumber = 1,
+                    title = "Pilot",
+                    channel = episode,
+                ),
+            ),
+        )
+
+        storage.saveSource(source)
+        storage.saveChannels(source, listOf(parent))
+
+        val loaded = newStorage(prefs = prefs).loadAll()
+        assertEquals(listOf(parent), loaded.channels)
+        assertEquals("Pilot", loaded.channels.single().episodes.single().title)
+        assertEquals(episode.url, loaded.channels.single().episodes.single().channel.url)
     }
 
     @Test
