@@ -2,6 +2,7 @@ package com.jarvis.iptv.data.remote
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelOrdering
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.orderedGroupNames
 import com.jarvis.iptv.util.JarvisLog
@@ -258,16 +259,17 @@ class StalkerClient(private val http: HttpFetcher) : StalkerRemote {
         }
         JarvisLog.i("STALKER series done totalChannels=${channels.size} warnings=${warnings.size}")
 
+        val orderedChannels = ChannelOrdering.normalize(channels)
         val groups = ProviderGroups(
             live = orderedGroupNames(liveChannels, liveGenreOrder),
             vod = orderedGroupNames(vodChannels, vodGenreOrder),
             series = orderedGroupNames(seriesChannels, seriesGenreOrder),
         )
-        onProgress("STALKER_DONE", "channels=${channels.size}")
+        onProgress("STALKER_DONE", "channels=${orderedChannels.size}")
         return StalkerLoadResult(
             portal = portal.root,
             mac = mac,
-            channels = channels,
+            channels = orderedChannels,
             warnings = warnings,
             groups = groups,
             expiresAt = expiresAt,

@@ -72,7 +72,194 @@ class M3uParserTest {
     }
 
     @Test
-    fun macPlayLinksAreParsedAndDeduplicatedByStream() {
+    fun urlPathKindOverridesGroupTitle() {
+        assertEquals(
+            ChannelKind.LIVE,
+            M3uParser.detectKind("Canale cu Filme", "http://gold.test/live/user/pass/100.ts"),
+        )
+        assertEquals(
+            ChannelKind.LIVE,
+            M3uParser.detectKind("Desene Animate", "http://gold.test/live/user/pass/101.ts"),
+        )
+        assertEquals(
+            ChannelKind.VOD,
+            M3uParser.detectKind("Seriale", "http://gold.test/movie/user/pass/200.mkv"),
+        )
+        assertEquals(
+            ChannelKind.SERIES,
+            M3uParser.detectKind("Filme", "http://gold.test/series/user/pass/300.mp4"),
+        )
+        assertEquals(
+            ChannelKind.LIVE,
+            M3uParser.detectKind("Canale cu Filme", "http://gold.test/iptv/live/user/pass/102.ts"),
+        )
+    }
+
+    @Test
+    fun sameUrlIsKeptInDifferentGroupsButDeduplicatedInSameGroup() {
+        val p = """
+            #EXTINF:-1 group-title="Romania",PRO TV
+            http://gold.test/live/u/p/1.ts
+            #EXTINF:-1 group-title="Canale Generale",PRO TV
+            http://gold.test/live/u/p/1.ts
+            #EXTINF:-1 group-title="Romania",PRO TV duplicate
+            http://gold.test/live/u/p/1.ts#fragment
+        """.trimIndent()
+
+        val channels = M3uParser.parse(p)
+        assertEquals(listOf("Romania", "Canale Generale"), channels.map { it.group })
+        assertEquals(2, channels.map { it.id }.distinct().size)
+        assertEquals(ChannelKind.LIVE, channels[0].kind)
+        assertEquals(ChannelKind.LIVE, channels[1].kind)
+    }
+
+    @Test
+    fun chaoticMoviesAreSortedAlphabeticallyAndDuplicatesAreKept() {
+        val p = """
+            #EXTINF:-1 group-title="Filme",Zebra (2020)
+            http://gold.test/movie/u/p/4.mkv
+            #EXTINF:-1 group-title="Filme",Alpha (2019)
+            http://gold.test/movie/u/p/1.mkv
+            #EXTINF:-1 group-title="Filme",Beta (2021)
+            http://gold.test/movie/u/p/3.mkv
+            #EXTINF:-1 group-title="Filme",Alpha (2019)
+            http://gold.test/movie/u/p/2.mkv
+        """.trimIndent()
+
+        val movies = M3uParser.parse(p)
+        assertEquals(
+            listOf("Alpha (2019)", "Alpha (2019)", "Beta (2021)", "Zebra (2020)"),
+            movies.map { it.name },
+        )
+        assertEquals(
+            listOf(
+                "http://gold.test/movie/u/p/1.mkv",
+                "http://gold.test/movie/u/p/2.mkv",
+                "http://gold.test/movie/u/p/3.mkv",
+                "http://gold.test/movie/u/p/4.mkv",
+            ),
+            movies.map { it.url },
+        )
+    }
+
+    @Test
+    fun movieSortIgnoresLeadingPunctuationAndDiacritics() {
+        val p = """
+            #EXTINF:-1 group-title="Filme","Wuthering Heights" (2026)
+            http://gold.test/movie/u/p/1.mkv
+            #EXTINF:-1 group-title="Filme",Șapte (2024)
+            http://gold.test/movie/u/p/2.mkv
+            #EXTINF:-1 group-title="Filme",Zebra (2020)
+            http://gold.test/movie/u/p/3.mkv
+            #EXTINF:-1 group-title="Filme",#Selfie (2016)
+            http://gold.test/movie/u/p/4.mkv
+            #EXTINF:-1 group-title="Filme",Întregalde (2021)
+            http://gold.test/movie/u/p/5.mkv
+            #EXTINF:-1 group-title="Filme",Alpha (2019)
+            http://gold.test/movie/u/p/6.mkv
+        """.trimIndent()
+
+        assertEquals(
+            listOf(
+                "Alpha (2019)",
+                "Întregalde (2021)",
+                "Șapte (2024)",
+                "#Selfie (2016)",
+                "\"Wuthering Heights\" (2026)",
+                "Zebra (2020)",
+            ),
+            M3uParser.parse(p).map { it.name },
+        )
+    }
+
+    @Test
+    fun alreadySortedMoviesKeepProviderOrder() {
+        val p = """
+            #EXTINF:-1 group-title="Filme",Alpha (2019)
+            http://gold.test/movie/u/p/1.mkv
+            #EXTINF:-1 group-title="Filme",Beta (2021)
+            http://gold.test/movie/u/p/2.mkv
+            #EXTINF:-1 group-title="Filme",Zebra (2020)
+            http://gold.test/movie/u/p/3.mkv
+        """.trimIndent()
+
+        val names = M3uParser.parse(p).map { it.name }
+        assertEquals(listOf("Alpha (2019)", "Beta (2021)", "Zebra (2020)"), names)
+    }
+
+    @Test
+    fun seriesAreGroupedByShowAndOrderedBySeasonAndEpisode() {
+        val p = """
+            #EXTINF:-1 group-title="Seriale",Beta Show S02 E02
+            http://gold.test/series/u/p/5.mp4
+            #EXTINF:-1 group-title="Seriale",Alpha Show S01 E02
+            http://gold.test/series/u/p/2.mp4
+            #EXTINF:-1 group-title="Seriale",Beta Show S01 E01
+            http://gold.test/series/u/p/3.mp4
+            #EXTINF:-1 group-title="Seriale",Alpha Show S01 E01
+            http://gold.test/series/u/p/1.mp4
+            #EXTINF:-1 group-title="Seriale",Beta Show S02 E01
+            http://gold.test/series/u/p/4.mp4
+        """.trimIndent()
+
+        val series = M3uParser.parse(p)
+        assertEquals(
+            listOf(
+                "Alpha Show S01 E01",
+                "Alpha Show S01 E02",
+                "Beta Show S01 E01",
+                "Beta Show S02 E01",
+                "Beta Show S02 E02",
+            ),
+            series.map { it.name },
+        )
+        assertEquals(ChannelKind.SERIES, series[0].kind)
+    }
+
+    @Test
+    fun alreadyGroupedSeriesKeepProviderOrder() {
+        val p = """
+            #EXTINF:-1 group-title="Seriale",Alpha Show S01 E01
+            http://gold.test/series/u/p/1.mp4
+            #EXTINF:-1 group-title="Seriale",Alpha Show S01 E02
+            http://gold.test/series/u/p/2.mp4
+            #EXTINF:-1 group-title="Seriale",Beta Show S01 E01
+            http://gold.test/series/u/p/3.mp4
+        """.trimIndent()
+
+        val names = M3uParser.parse(p).map { it.name }
+        assertEquals(
+            listOf("Alpha Show S01 E01", "Alpha Show S01 E02", "Beta Show S01 E01"),
+            names,
+        )
+    }
+
+    @Test
+    fun normalizationLeavesLiveChannelsInTheirOriginalOrder() {
+        val p = """
+            #EXTINF:-1 group-title="News",Z Live
+            http://gold.test/live/u/p/9.ts
+            #EXTINF:-1 group-title="Filme",Zulu (2020)
+            http://gold.test/movie/u/p/2.mkv
+            #EXTINF:-1 group-title="News",A Live
+            http://gold.test/live/u/p/1.ts
+            #EXTINF:-1 group-title="Filme",Alpha (2019)
+            http://gold.test/movie/u/p/1.mkv
+        """.trimIndent()
+
+        val channels = M3uParser.parse(p)
+        assertEquals(
+            listOf("Z Live", "Alpha (2019)", "A Live", "Zulu (2020)"),
+            channels.map { it.name },
+        )
+        assertEquals(
+            listOf(ChannelKind.LIVE, ChannelKind.VOD, ChannelKind.LIVE, ChannelKind.VOD),
+            channels.map { it.kind },
+        )
+    }
+
+    @Test
+    fun macPlayLinksAreParsedAndDeduplicatedPerGroup() {
         val first = "http://portal.test:8080/play/live.php?mac=00-1a-79-8e-d8-a8&stream=375215&extension=ts&play_token=TOKEN_A"
         val duplicate = "http://portal.test:8080/play/live.php?mac=00:1A:79:8E:D8:A8&stream=375215&extension=m3u8&play_token=TOKEN_B"
         val another = "http://portal.test:8080/play/live.php?mac=00:1A:79:8E:D8:A8&stream=375216&extension=ts&play_token=TOKEN_C"
@@ -100,16 +287,20 @@ class M3uParserTest {
         assertEquals("375830", M3uParser.parseMacPlayLink(movie)?.streamKey)
 
         val channels = M3uParser.parse(p)
-        assertEquals(3, channels.size)
+        assertEquals(4, channels.size)
         val live = channels[0]
         assertEquals("Christmas Magic HD", live.name)
         assertEquals(first, live.url)
         assertEquals("[RO] Filme HD 24/7", live.group)
         assertEquals(ChannelKind.LIVE, live.kind)
-        assertEquals("Another", channels[1].name)
+        assertEquals("Christmas Magic HD", channels[1].name)
+        assertEquals(duplicate, channels[1].url)
+        assertEquals("[RO] Altele", channels[1].group)
         assertEquals(ChannelKind.LIVE, channels[1].kind)
-        assertEquals("Ballerina (2016)", channels[2].name)
-        assertEquals(ChannelKind.VOD, channels[2].kind)
+        assertEquals("Another", channels[2].name)
+        assertEquals(ChannelKind.LIVE, channels[2].kind)
+        assertEquals("Ballerina (2016)", channels[3].name)
+        assertEquals(ChannelKind.VOD, channels[3].kind)
     }
 
     @Test

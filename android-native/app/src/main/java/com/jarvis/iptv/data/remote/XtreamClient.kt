@@ -2,6 +2,7 @@ package com.jarvis.iptv.data.remote
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelOrdering
 import com.jarvis.iptv.data.model.ProviderGroups
 import com.jarvis.iptv.data.model.orderedGroupNames
 import com.jarvis.iptv.util.AppMessages
@@ -113,7 +114,7 @@ class XtreamClient(private val http: HttpFetcher) : XtreamRemote {
                 seriesId = sid,
             )
         }
-        val channels = liveChannels + vodChannels + seriesChannels
+        val channels = ChannelOrdering.normalize(liveChannels + vodChannels + seriesChannels)
         val groups = ProviderGroups(
             live = orderedGroupNames(liveChannels, categoryNames(liveCats)),
             vod = orderedGroupNames(vodChannels, categoryNames(vodCats)),

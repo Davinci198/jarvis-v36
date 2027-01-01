@@ -2,8 +2,10 @@ package com.jarvis.iptv.data.remote
 
 import com.jarvis.iptv.data.model.Channel
 import com.jarvis.iptv.data.model.ChannelKind
+import com.jarvis.iptv.data.model.ChannelOrdering
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.util.Locale
 
 data class MacPlayLink(
     val portal: String,
@@ -32,7 +34,7 @@ object M3uParser {
         var current: Draft? = null
         var pendingGroup: String? = null
         val seen = mutableMapOf<String, Int>()
-        val seenChannels = HashSet<String>()
+        val seenChannels = HashSet<Pair<String, String>>()
         val groupKinds = HashMap<String, ChannelKind?>()
         val length = content.length
 
@@ -85,7 +87,8 @@ object M3uParser {
                     if (draft != null) {
                         val url = line
                         val group = draft.group ?: pendingGroup
-                        if (seenChannels.add(dedupeKey(url))) {
+                        val dedupeGroup = group?.trim().orEmpty()
+                        if (seenChannels.add(dedupeGroup to dedupeKey(url))) {
                             channels += Channel(
                                 id = stableId(draft.tvgId, draft.name, url, seen),
                                 name = draft.name,
@@ -103,7 +106,7 @@ object M3uParser {
             }
             if (lineEnd == length) break
         }
-        return channels
+        return ChannelOrdering.normalize(channels)
     }
 
     fun detectKind(group: String, url: String, name: String = ""): ChannelKind =
@@ -204,6 +207,7 @@ object M3uParser {
         groupKinds: MutableMap<String, ChannelKind?>?,
     ): ChannelKind {
         parseMacPlayLink(url)?.kind?.let { return it }
+        detectUrlPathKind(url)?.let { return it }
         val groupKind = if (groupKinds != null) {
             if (groupKinds.containsKey(group)) {
                 groupKinds[group]
@@ -213,11 +217,22 @@ object M3uParser {
         } else {
             detectGroupKind(group)
         }
-        if (groupKind == ChannelKind.SERIES) return ChannelKind.SERIES
         if (EPISODE_RE.containsMatchIn(name)) return ChannelKind.SERIES
-        if (groupKind == ChannelKind.VOD) return ChannelKind.VOD
+        if (groupKind != null) return groupKind
         if (hasVodExtension(url)) return ChannelKind.VOD
         return ChannelKind.LIVE
+    }
+
+    private fun detectUrlPathKind(url: String): ChannelKind? {
+        val parsed = url.trim().toHttpUrlOrNull() ?: return null
+        for (segment in parsed.pathSegments) {
+            when (segment.lowercase(Locale.ROOT)) {
+                "live" -> return ChannelKind.LIVE
+                "movie" -> return ChannelKind.VOD
+                "series" -> return ChannelKind.SERIES
+            }
+        }
+        return null
     }
 
     private fun detectGroupKind(group: String): ChannelKind? {
