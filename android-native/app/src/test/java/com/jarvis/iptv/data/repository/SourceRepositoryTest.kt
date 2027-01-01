@@ -13,6 +13,7 @@ import com.jarvis.iptv.data.model.SavedList
 import com.jarvis.iptv.data.model.SavedListEdit
 import com.jarvis.iptv.data.model.SourceConfig
 import com.jarvis.iptv.data.model.SourceMode
+import com.jarvis.iptv.data.model.WatchHistory
 import com.jarvis.iptv.data.model.WatchHistoryEntry
 import com.jarvis.iptv.data.remote.M3uParser
 import com.jarvis.iptv.data.remote.M3uRemote
@@ -415,6 +416,62 @@ class SourceRepositoryTest {
             listOf(Triple(source, state.channels, state.providerGroups)),
             storage.savedChannels,
         )
+    }
+
+    @Test
+    fun loadM3uSeriesExposesGroupedSeriesAndEmbeddedEpisodes() = runTest {
+        val storage = FakeStorage()
+        val repo = SourceRepository(storage, FakeM3u(), FakeXtream(), FakeStalker(), scope = this)
+        val content = """
+            #EXTINF:-1 group-title="Seriale",Beta Show S01 E02
+            http://example.com/series/u/p/2.mp4
+            #EXTINF:-1 group-title="Seriale",Alpha Show S01 E02
+            http://example.com/series/u/p/4.mp4
+            #EXTINF:-1 group-title="Seriale",Beta Show S01 E01
+            http://example.com/series/u/p/1.mp4
+            #EXTINF:-1 group-title="Seriale",Alpha Show S01 E01
+            http://example.com/series/u/p/3.mp4
+        """.trimIndent()
+
+        assertTrue(repo.loadM3uRaw(content).isSuccess)
+        val state = repo.state.value
+        assertEquals(listOf("Alpha Show", "Beta Show"), state.channels.map { it.name })
+        assertEquals(ChannelKind.SERIES, state.channels[0].kind)
+
+        val alpha = state.channels[0]
+        val episodes = repo.loadEpisodes(alpha)
+        assertEquals(
+            listOf(
+                "http://example.com/series/u/p/3.mp4",
+                "http://example.com/series/u/p/4.mp4",
+            ),
+            episodes.map { it.channel.url },
+        )
+        assertEquals(listOf(1 to 1, 1 to 2), episodes.map { it.seasonNumber to it.episodeNumber })
+        assertTrue(episodes.all { it.channel.seriesId == alpha.seriesId })
+
+        val first = episodes.first().channel
+        val syntheticParent = first.copy(
+            id = "series-${first.seriesId}",
+            name = alpha.name,
+            seasonNumber = null,
+            episodeNumber = null,
+        )
+        assertEquals(
+            episodes.map { it.channel.url },
+            repo.loadEpisodes(syntheticParent).map { it.channel.url },
+        )
+
+        val entry = WatchHistory.record(
+            existing = emptyList(),
+            channel = first,
+            watchedAt = 1_000L,
+            listId = state.currentListId,
+        ).single()
+        val resolved = repo.resolveHistoryEpisodeWithEpisodes(entry)
+        assertNotNull(resolved)
+        assertEquals(first.url, resolved?.channel?.url)
+        assertEquals(2, resolved?.episodes?.size)
     }
 
     @Test

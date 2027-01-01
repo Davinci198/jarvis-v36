@@ -24,6 +24,7 @@ data class Channel(
     val archiveDays: Int = 0,
     val archiveStartMs: Long? = null,
     val archiveEndMs: Long? = null,
+    val episodes: List<SeriesEpisode> = emptyList(),
 ) {
     val hasArchive: Boolean get() = archiveDays > 0 && stalker && !cmd.isNullOrBlank()
     val isArchivePlayback: Boolean get() = archiveStartMs != null && archiveEndMs != null
