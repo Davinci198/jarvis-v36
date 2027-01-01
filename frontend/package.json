@@ -55,7 +55,7 @@
     "image-size": "2.4.0",
     "postcss": "8.5.35",
     "tar": "8.2.3",
-    "glob": "14.0.6",
+    "glob": "15.0.21",
     "expo-router/semver": "7.8.6",
     "**/@expo/cli/minimatch": "11.0.25",
     "**/@expo/fingerprint/minimatch": "11.0.25",
