@@ -1171,7 +1171,8 @@ private fun PlayerContent(
         }
     }
 
-    LaunchedEffect(isFullscreen, controlsVisible) {
+    LaunchedEffect(isFullscreen, controlsVisible, playbackError) {
+        if (playbackError != null) return@LaunchedEffect
         if (!isFullscreen || controlsVisible) {
             runCatching { playFocus.requestFocus() }
         } else {
@@ -2297,6 +2298,17 @@ private fun PlayerContent(
                     return@onPreviewKeyEvent true
                 }
 
+                if (
+                    PlayerErrorPolicy.errorActionsHandle(
+                        keyCode = keyCode,
+                        playbackError = playbackError,
+                        isFullscreen = isFullscreen,
+                        isInPip = isInPip,
+                    )
+                ) {
+                    return@onPreviewKeyEvent false
+                }
+
                 if (!isInPip && isFullscreen && channelListOpen) {
                     if (action == KeyEvent.ACTION_DOWN) {
                         if (!isCenterKey) pickerCenterHold.reset()
@@ -2944,7 +2956,7 @@ private fun PlayerContent(
                         ),
                 )
             }
-            if (controlsVisible) {
+            if (PlayerErrorPolicy.showControls(controlsVisible, playbackError)) {
                 PlayerControlsOverlay(
                     clockTopReserve = clockTopReserve,
                     clockBottomReserve = clockBottomReserve,
@@ -5413,6 +5425,22 @@ private fun PlayerStatusOverlay(
         resumePromptVisible = resumePromptVisible,
         hasError = false,
     )
+    val vlcFocus = remember { FocusRequester() }
+    val chooserFocus = remember { FocusRequester() }
+    val initialAction = PlayerErrorPolicy.initialErrorAction(
+        hasVlc = onOpenVlc != null,
+        hasChooser = onChooseExternalPlayer != null,
+    )
+    LaunchedEffect(playbackError, initialAction) {
+        if (playbackError == null) return@LaunchedEffect
+        withFrameNanos { }
+        val target = when (initialAction) {
+            PlayerErrorAction.VLC -> vlcFocus
+            PlayerErrorAction.CHOOSER -> chooserFocus
+            null -> null
+        }
+        runCatching { target?.requestFocus() }
+    }
     Box(modifier = modifier) {
         if (playbackError != null) {
             Column(
@@ -5453,6 +5481,7 @@ private fun PlayerStatusOverlay(
                             HudButton(
                                 label = stringResource(R.string.player_error_open_vlc),
                                 onClick = onOpenVlc,
+                                modifier = Modifier.focusRequester(vlcFocus),
                                 compact = true,
                             )
                         }
@@ -5460,6 +5489,7 @@ private fun PlayerStatusOverlay(
                             HudButton(
                                 label = stringResource(R.string.player_error_choose_player),
                                 onClick = onChooseExternalPlayer,
+                                modifier = Modifier.focusRequester(chooserFocus),
                                 compact = true,
                             )
                         }
